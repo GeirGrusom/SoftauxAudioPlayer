@@ -1,0 +1,5 @@
+//! Audio Engine: drives decoder plugins, converts to the pipeline format, runs
+//! the DSP chain on a render thread ahead of the device, and delivers audio to
+//! the output device.
+//!
+//! Design: "Audio Pipeline and Threading" in Nornheim Architect.

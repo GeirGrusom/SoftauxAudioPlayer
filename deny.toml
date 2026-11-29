@@ -1,0 +1,39 @@
+# Dependency licence policy. See LICENSING.md.
+#
+# The player is GPL-3.0-only, and Slint is used under its GPL-3.0-only option.
+# Every dependency must therefore be available under a licence that may be
+# combined into a GPLv3 work. Slint's other two options (royalty-free and
+# commercial) are deliberately absent from this list, so the check fails if a
+# Slint crate could only be satisfied through one of them.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
+
+[licenses]
+# Each entry is a licence that may be combined into a GPLv3 work. Add to this
+# list only after checking that, and record the reason in LICENSING.md.
+allow = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

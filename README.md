@@ -1,0 +1,80 @@
+# Softaux Audio Player
+
+A native desktop audio player for local files, in which file format decoders,
+audio effects and visualizations are sandboxed WebAssembly plugins.
+
+The design lives in Nornheim Architect (system "Softaux Audio Player"). Linux
+is the first platform; Windows and macOS follow.
+
+## Building
+
+Requires [rustup](https://rustup.rs). The Rust toolchain is pinned in
+`rust-toolchain.toml` and is installed automatically on first use.
+
+On Linux the build also needs the development files for fontconfig, Wayland,
+X11 and xkbcommon. On Debian or Ubuntu:
+
+```sh
+sudo apt-get install pkg-config libfontconfig1-dev libwayland-dev libx11-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
+```
+
+Build everything and run all tests:
+
+```sh
+cargo test --workspace
+```
+
+Run the player:
+
+```sh
+cargo run -p softaux-player
+```
+
+## Checks
+
+Continuous integration runs these on every change; run them before handing
+work over.
+
+| Check | Command |
+| --- | --- |
+| Formatting | `cargo fmt --all --check` |
+| Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Tests | `cargo test --workspace --locked` |
+| Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
+| Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
+
+CI also compiles the workspace on Windows and macOS.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `crates/player` | The application binary |
+| `crates/ui-shell` | The Slint user interface |
+| `crates/playback-core` | Transport, queue, plugin configuration, persistence |
+| `crates/audio-engine` | Decode, convert, DSP chain, device output |
+| `crates/plugin-host` | Wasmtime, plugin packages, sandbox and limits |
+| `crates/visualization-host` | Analysis frames, visualizer scheduling, the WebGPU interface |
+| `crates/library` | Sources, tags, cover art, playlists |
+| `crates/platform` | Operating system layers behind platform-neutral interfaces |
+| `wit` | The plugin interface package `softaux:plugin` |
+
+Code that depends on an operating system belongs in `crates/platform` and
+nowhere else.
+
+## Dependency versions
+
+Wasmtime, wgpu and Slint are pinned to exact versions in the root `Cargo.toml`
+under `[workspace.dependencies]`. Crates refer to them with `workspace = true`
+and never state a version of their own.
+
+## Rules for contributors and agents
+
+See [CLAUDE.md](CLAUDE.md): when unsafe Rust is allowed, how tests are written,
+and the git rules.
+
+## Licence
+
+GPL-3.0-only. See [LICENSING.md](LICENSING.md) for the Slint licence choice and
+the dependency licence policy.

@@ -1,0 +1,16 @@
+[package]
+name = "softaux-ui-shell"
+description = "UI Shell: the Slint user interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+slint.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true
