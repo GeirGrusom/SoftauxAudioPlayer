@@ -1,0 +1,34 @@
+# Rust build output
+/target/
+**/target/
+*.rs.bk
+*.pdb
+
+# Compiled WebAssembly and packaged plugins produced by builds
+*.wasm
+*.cwasm
+
+# Profiling and coverage output
+perf.data*
+flamegraph.svg
+*.profraw
+*.profdata
+/coverage/
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+.env
+.env.*
+
+# Claude Code: personal, per-machine settings (project settings are committed)
+.claude/settings.local.json
