@@ -8,7 +8,11 @@
 # It looks in the player's crates and in the library crates of the fixture
 # workspace. The fixture plugins themselves are not included: their only unsafe
 # code is the bindings wit-bindgen generates, and they are built only for
-# WebAssembly. A test that Miri cannot execute (foreign
+# WebAssembly.
+#
+# A module whose unsafe code Miri cannot execute at all says so with a comment
+# line starting `// miri-skip:` followed by the reason. Such a module is
+# listed and skipped. A test that Miri cannot execute (foreign
 # calls, generated machine code) is marked `#[cfg_attr(miri, ignore)]` with the
 # reason next to it.
 #
@@ -34,6 +38,12 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 for file in "${files[@]}"; do
+    if reason="$(grep -m 1 -oE '// miri-skip: .*' "$file")"; then
+        echo "==> $file"
+        echo "    skipped${reason#// miri-skip}"
+        continue
+    fi
+
     crate_dir="${file%%/src/*}"
     package="$(sed -nE 's/^name = "(.*)"$/\1/p' "$crate_dir/Cargo.toml" | head -n 1)"
 
