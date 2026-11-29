@@ -38,6 +38,12 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "unstable-wgpu-30",
 ] }
 
+# Audio output on every platform. On Linux it is built with its PipeWire host
+# as well as ALSA; see crates/platform/Cargo.toml.
+cpal = "0.18"
+# Lock-free single-producer single-consumer queues for the audio path.
+rtrb = "0.4"
+
 # General-purpose dependencies. Versions here are ordinary semver ranges; only
 # the three above are pinned exactly.
 semver = "1"
@@ -57,6 +63,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 softaux-fixture-model = { path = "fixtures/model" }
 
 # Workspace crates.
+softaux-platform = { path = "crates/platform" }
 softaux-test-fixtures = { path = "crates/test-fixtures" }
 
 [workspace.lints.rust]

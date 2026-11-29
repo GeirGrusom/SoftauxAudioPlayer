@@ -17,10 +17,13 @@ env:
   # Nightly used only for Miri. The workspace itself builds with the stable
   # toolchain pinned in rust-toolchain.toml.
   MIRI_TOOLCHAIN: nightly-2026-11-28
-  # Build-time system libraries for Slint, winit and fontconfig on Linux.
+  # Build-time system libraries on Linux: for Slint, winit and fontconfig, and
+  # for audio output through ALSA and PipeWire. The PipeWire bindings are
+  # generated at build time, which needs libclang.
   LINUX_PACKAGES: >-
     pkg-config libfontconfig1-dev libwayland-dev libx11-dev libxkbcommon-dev
     libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang
 
 jobs:
   format:

@@ -3,3 +3,6 @@
 //! the output device.
 //!
 //! Design: "Audio Pipeline and Threading" in Nornheim Architect.
+
+pub mod output;
+pub mod output_device;

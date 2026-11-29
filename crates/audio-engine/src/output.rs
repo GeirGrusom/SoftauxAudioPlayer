@@ -1,0 +1,600 @@
+//! The device callback: the last stage of the pipeline, run by the operating
+//! system's audio thread.
+//!
+//! It copies finished audio from the rendered-audio buffer, applies the
+//! listener's volume and the track gain, converts to the device's sample
+//! format, and nothing else. No plugin code runs here, and nothing here
+//! blocks, locks, allocates or performs I/O: its inputs are a lock-free ring
+//! buffer and a few atomics, and its outputs are the device buffer, a counter
+//! and a lock-free event queue.
+//!
+//! When the rendered-audio buffer runs dry the callback fades to silence
+//! instead of cutting off, reports an underrun, and fades back in once enough
+//! audio has arrived.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
+
+use softaux_platform::audio_device::{CallbackTiming, OutputBuffer, OutputCallback};
+
+/// Length of every fade and gain change. Short enough to feel immediate, long
+/// enough not to click.
+pub const RAMP: Duration = Duration::from_millis(5);
+
+/// Audio that must be buffered before playback resumes after an underrun.
+pub const REFILL: Duration = Duration::from_millis(20);
+
+/// The shortest, default and longest rendered-audio buffer.
+pub const MIN_BUFFER: Duration = Duration::from_millis(50);
+pub const DEFAULT_BUFFER: Duration = Duration::from_millis(150);
+pub const MAX_BUFFER: Duration = Duration::from_millis(500);
+
+/// Frames a rendered-audio buffer of `length` holds at `sample_rate`. The
+/// length is brought within the allowed range.
+pub fn rendered_buffer_frames(sample_rate: u32, length: Duration) -> usize {
+    let length = length.clamp(MIN_BUFFER, MAX_BUFFER);
+    (u128::from(sample_rate) * length.as_micros() / 1_000_000) as usize
+}
+
+fn frames_in(sample_rate: u32, duration: Duration) -> usize {
+    ((u128::from(sample_rate) * duration.as_micros() / 1_000_000) as usize).max(1)
+}
+
+/// What the rest of the engine sets for the callback and reads from it.
+/// Everything is an atomic: neither side ever waits for the other.
+#[derive(Debug)]
+pub struct OutputControls {
+    volume: AtomicU32,
+    track_gain: AtomicU32,
+    muted: AtomicBool,
+    expecting_audio: AtomicBool,
+    frames_played: AtomicU64,
+}
+
+impl OutputControls {
+    pub fn new(volume: f32) -> Self {
+        Self {
+            volume: AtomicU32::new(volume.to_bits()),
+            track_gain: AtomicU32::new(1.0f32.to_bits()),
+            muted: AtomicBool::new(false),
+            expecting_audio: AtomicBool::new(true),
+            frames_played: AtomicU64::new(0),
+        }
+    }
+
+    /// The listener's volume as a linear factor. Takes effect with the next
+    /// device buffer.
+    pub fn set_volume(&self, volume: f32) {
+        self.volume.store(volume.to_bits(), Relaxed);
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Relaxed);
+    }
+
+    /// The gain of the playing track, such as its ReplayGain, as a linear
+    /// factor.
+    pub fn set_track_gain(&self, gain: f32) {
+        self.track_gain.store(gain.to_bits(), Relaxed);
+    }
+
+    /// Whether more audio is on its way. While it is not (playback stopped, or
+    /// the queue has ended), an empty buffer is simply silence and is not
+    /// reported as an underrun.
+    pub fn set_expecting_audio(&self, expecting: bool) {
+        self.expecting_audio.store(expecting, Relaxed);
+    }
+
+    /// Frames of audio the device has taken since the stream was opened.
+    pub fn frames_played(&self) -> u64 {
+        self.frames_played.load(Relaxed)
+    }
+
+    fn target_gain(&self) -> f32 {
+        if self.muted.load(Relaxed) {
+            0.0
+        } else {
+            f32::from_bits(self.volume.load(Relaxed))
+                * f32::from_bits(self.track_gain.load(Relaxed))
+        }
+    }
+}
+
+/// What the callback tells the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputEvent {
+    /// The rendered-audio buffer ran dry. Output faded to silence.
+    Underrun { frames_played: u64 },
+    /// Audio is flowing again after an underrun.
+    Recovered { frames_played: u64 },
+}
+
+/// Triangular dither for conversion to 16 bits: the sum of two uniform random
+/// values, each spanning one step. It turns the rounding error, which would
+/// otherwise follow the signal, into noise at a constant level.
+#[derive(Debug)]
+struct Dither {
+    state: u32,
+}
+
+impl Dither {
+    fn new() -> Self {
+        Self { state: 0x9E37_79B9 }
+    }
+
+    /// A uniform value in -0.5..0.5.
+    fn uniform(&mut self) -> f32 {
+        // Xorshift: a few shifts per value, no state beyond one word.
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 17;
+        self.state ^= self.state << 5;
+        (self.state >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+    }
+
+    /// A value in -1..1 steps with a triangular distribution.
+    fn triangular(&mut self) -> f32 {
+        self.uniform() + self.uniform()
+    }
+}
+
+/// A sample type a device takes.
+trait DeviceSample: Copy {
+    const SILENCE: Self;
+    fn from_f32(value: f32, dither: &mut Dither) -> Self;
+}
+
+impl DeviceSample for f32 {
+    const SILENCE: Self = 0.0;
+
+    fn from_f32(value: f32, _dither: &mut Dither) -> Self {
+        value
+    }
+}
+
+impl DeviceSample for i16 {
+    const SILENCE: Self = 0;
+
+    fn from_f32(value: f32, dither: &mut Dither) -> Self {
+        let scaled = value * f32::from(i16::MAX) + dither.triangular();
+        scaled
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    }
+}
+
+impl DeviceSample for i32 {
+    const SILENCE: Self = 0;
+
+    fn from_f32(value: f32, _dither: &mut Dither) -> Self {
+        // 32 bits hold more than a float's precision, so there is no rounding
+        // error worth dithering.
+        let scaled = f64::from(value) * f64::from(i32::MAX);
+        scaled
+            .round()
+            .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
+    }
+}
+
+/// The callback of one output stream.
+pub struct DeviceCallback {
+    /// Finished audio from the render thread: whole frames, the channels of
+    /// each frame next to each other.
+    rendered: rtrb::Consumer<f32>,
+    events: rtrb::Producer<OutputEvent>,
+    controls: Arc<OutputControls>,
+    channels: usize,
+    ramp_frames: usize,
+    refill_frames: usize,
+    /// The gain the previous buffer ended at.
+    gain: f32,
+    /// Outputting silence after an underrun, waiting for audio.
+    starved: bool,
+    dither: Dither,
+}
+
+impl DeviceCallback {
+    pub fn new(
+        rendered: rtrb::Consumer<f32>,
+        events: rtrb::Producer<OutputEvent>,
+        controls: Arc<OutputControls>,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Self {
+        let gain = controls.target_gain();
+        Self {
+            rendered,
+            events,
+            controls,
+            channels: usize::from(channels.max(1)),
+            ramp_frames: frames_in(sample_rate, RAMP),
+            refill_frames: frames_in(sample_rate, REFILL),
+            gain,
+            starved: false,
+            dither: Dither::new(),
+        }
+    }
+
+    fn report(&mut self, event: OutputEvent) {
+        // A full queue means the engine is not reading; the event is lost
+        // before the audio thread is made to wait.
+        let _ = self.events.push(event);
+    }
+
+    fn fill<T: DeviceSample>(&mut self, out: &mut [T]) {
+        let frames = out.len() / self.channels;
+        let available = self.rendered.slots() / self.channels;
+        let expecting = self.controls.expecting_audio.load(Relaxed);
+        let target = self.controls.target_gain();
+        let ramp = self.ramp_frames;
+
+        let mut fade_in = false;
+        if self.starved {
+            let enough = available >= frames + ramp && available >= self.refill_frames;
+            if expecting && !enough {
+                out.fill(T::SILENCE);
+                return;
+            }
+            self.starved = false;
+            fade_in = true;
+            self.report(OutputEvent::Recovered {
+                frames_played: self.controls.frames_played(),
+            });
+        }
+
+        // If, after this buffer, less than a fade's worth of audio would be
+        // left, the buffer is as good as dry: fade out over the end of what
+        // there is, while there is still something to fade.
+        let running_dry = expecting && available < frames + ramp;
+        let take = frames.min(available);
+
+        let chunk = self
+            .rendered
+            .read_chunk(take * self.channels)
+            .expect("no more than the slots just counted are read");
+        let (first, second) = chunk.as_slices();
+        let samples = first.iter().chain(second);
+
+        let start_gain = self.gain;
+        let mut gain = start_gain;
+        let mut envelope = 1.0;
+        for (index, (slot, sample)) in out.iter_mut().zip(samples).enumerate() {
+            if index % self.channels == 0 {
+                let frame = index / self.channels;
+                let progress = ((frame + 1) as f32 / ramp as f32).min(1.0);
+                gain = start_gain + (target - start_gain) * progress;
+                envelope = if fade_in { progress } else { 1.0 };
+                if running_dry {
+                    envelope *= ((take - 1 - frame) as f32 / ramp as f32).min(1.0);
+                }
+            }
+            *slot = T::from_f32(*sample * gain * envelope, &mut self.dither);
+        }
+        chunk.commit_all();
+        out[take * self.channels..].fill(T::SILENCE);
+
+        self.gain = gain;
+        self.controls.frames_played.fetch_add(take as u64, Relaxed);
+        if running_dry {
+            self.starved = true;
+            self.report(OutputEvent::Underrun {
+                frames_played: self.controls.frames_played(),
+            });
+        }
+    }
+}
+
+impl OutputCallback for DeviceCallback {
+    fn render(&mut self, buffer: OutputBuffer<'_>, _timing: CallbackTiming) {
+        match buffer {
+            OutputBuffer::F32(samples) => self.fill(samples),
+            OutputBuffer::I16(samples) => self.fill(samples),
+            OutputBuffer::I32(samples) => self.fill(samples),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+    /// Frames in one fade at the test rate.
+    const RAMP_FRAMES: usize = 240;
+    const REFILL_FRAMES: usize = 960;
+
+    struct Rig {
+        callback: DeviceCallback,
+        rendered: rtrb::Producer<f32>,
+        events: rtrb::Consumer<OutputEvent>,
+        controls: Arc<OutputControls>,
+    }
+
+    fn rig(channels: u16) -> Rig {
+        let (rendered, consumer) = rtrb::RingBuffer::new(1 << 20);
+        let (producer, events) = rtrb::RingBuffer::new(16);
+        let controls = Arc::new(OutputControls::new(1.0));
+        Rig {
+            callback: DeviceCallback::new(
+                consumer,
+                producer,
+                Arc::clone(&controls),
+                RATE,
+                channels,
+            ),
+            rendered,
+            events,
+            controls,
+        }
+    }
+
+    impl Rig {
+        fn push(&mut self, samples: &[f32]) {
+            for sample in samples {
+                self.rendered.push(*sample).unwrap();
+            }
+        }
+
+        fn render_f32(&mut self, samples: usize) -> Vec<f32> {
+            let mut out = vec![9.0; samples];
+            self.callback
+                .render(OutputBuffer::F32(&mut out), CallbackTiming::default());
+            out
+        }
+
+        fn render_i16(&mut self, samples: usize) -> Vec<i16> {
+            let mut out = vec![99; samples];
+            self.callback
+                .render(OutputBuffer::I16(&mut out), CallbackTiming::default());
+            out
+        }
+
+        fn events(&mut self) -> Vec<OutputEvent> {
+            std::iter::from_fn(|| self.events.pop().ok()).collect()
+        }
+    }
+
+    /// Plenty of audio at a constant level.
+    fn level(value: f32, frames: usize) -> Vec<f32> {
+        vec![value; frames]
+    }
+
+    #[test]
+    fn device_buffer_receives_the_rendered_samples_in_order() {
+        let mut rig = rig(1);
+        let audio: Vec<f32> = (0..2000).map(|index| index as f32 / 4000.0).collect();
+        rig.push(&audio);
+
+        assert_eq!(rig.render_f32(500), audio[..500]);
+    }
+
+    #[test]
+    fn second_buffer_continues_where_the_first_ended() {
+        let mut rig = rig(2);
+        let audio: Vec<f32> = (0..4000).map(|index| index as f32 / 8000.0).collect();
+        rig.push(&audio);
+        rig.render_f32(600);
+
+        assert_eq!(rig.render_f32(600), audio[600..1200]);
+    }
+
+    #[test]
+    fn frames_played_counts_the_frames_the_device_took() {
+        let mut rig = rig(2);
+        rig.push(&level(0.5, 4000));
+        rig.render_f32(600);
+        rig.render_f32(600);
+
+        assert_eq!(rig.controls.frames_played(), 600);
+    }
+
+    #[test]
+    fn volume_set_before_a_buffer_is_reached_within_one_ramp_of_that_buffer() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_volume(0.5);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out[RAMP_FRAMES - 1..], level(0.4, 500 - RAMP_FRAMES + 1));
+    }
+
+    #[test]
+    fn volume_change_starts_from_the_level_the_previous_buffer_ended_at() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_volume(0.0);
+
+        let out = rig.render_f32(500);
+
+        // The first frame of the ramp is one step below the old level.
+        assert_eq!(out[0], 0.8 * (1.0 - 1.0 / RAMP_FRAMES as f32));
+    }
+
+    #[test]
+    fn mute_brings_the_output_to_silence_within_one_ramp() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_muted(true);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out[RAMP_FRAMES - 1..], level(0.0, 500 - RAMP_FRAMES + 1));
+    }
+
+    #[test]
+    fn track_gain_multiplies_with_the_volume() {
+        let mut rig = rig(1);
+        rig.controls.set_volume(0.5);
+        rig.controls.set_track_gain(0.5);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+
+        assert_eq!(rig.render_f32(100), level(0.2, 100));
+    }
+
+    #[test]
+    fn full_scale_converts_to_the_largest_16_bit_value() {
+        let mut rig = rig(1);
+        rig.push(&level(1.0, 4000));
+
+        // Dither moves a value by at most one step either way, and the top of
+        // the range is clamped.
+        let out = rig.render_i16(100);
+
+        assert!(out.iter().all(|sample| *sample >= i16::MAX - 1));
+    }
+
+    #[test]
+    fn level_between_two_16_bit_steps_is_preserved_in_the_average() {
+        let mut rig = rig(1);
+        let quarter_step = 0.25 / f32::from(i16::MAX);
+        rig.push(&level(quarter_step, 200_000));
+
+        let out = rig.render_i16(190_000);
+
+        let mean = out.iter().map(|sample| f64::from(*sample)).sum::<f64>() / out.len() as f64;
+        assert!((mean - 0.25).abs() < 0.01, "mean was {mean}");
+    }
+
+    #[test]
+    fn rounding_error_of_16_bit_output_is_uncorrelated_from_sample_to_sample() {
+        let mut rig = rig(1);
+        let quarter_step = 0.25 / f32::from(i16::MAX);
+        rig.push(&level(quarter_step, 200_000));
+
+        let out = rig.render_i16(190_000);
+
+        let error: Vec<f64> = out.iter().map(|sample| f64::from(*sample) - 0.25).collect();
+        let variance = error.iter().map(|e| e * e).sum::<f64>();
+        let lag_one = error.windows(2).map(|pair| pair[0] * pair[1]).sum::<f64>();
+        let correlation = lag_one / variance;
+        assert!(correlation.abs() < 0.02, "correlation was {correlation}");
+    }
+
+    #[test]
+    fn full_scale_converts_to_the_largest_32_bit_value() {
+        let mut rig = rig(1);
+        rig.push(&level(1.0, 4000));
+        let mut out = vec![0i32; 100];
+
+        rig.callback
+            .render(OutputBuffer::I32(&mut out), CallbackTiming::default());
+
+        assert_eq!(out, vec![i32::MAX; 100]);
+    }
+
+    #[test]
+    fn buffer_running_dry_ends_the_output_in_a_fade_to_silence() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 300));
+
+        let out = rig.render_f32(500);
+
+        // 300 frames were there: the last of them is silent, the one a full
+        // ramp before it is at full level, and nothing follows.
+        assert_eq!(
+            (out[299 - RAMP_FRAMES], out[299], &out[300..]),
+            (0.8, 0.0, &level(0.0, 200)[..])
+        );
+    }
+
+    #[test]
+    fn buffer_running_dry_is_reported_as_an_underrun_with_the_frames_played() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 300));
+
+        rig.render_f32(500);
+
+        assert_eq!(rig.events(), [OutputEvent::Underrun { frames_played: 300 }]);
+    }
+
+    #[test]
+    fn output_stays_silent_until_the_refill_amount_has_arrived() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 300));
+        rig.render_f32(500);
+        rig.push(&level(0.8, REFILL_FRAMES - 100));
+
+        assert_eq!(rig.render_f32(200), level(0.0, 200));
+    }
+
+    #[test]
+    fn output_resumes_with_a_fade_in_once_the_refill_amount_has_arrived() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 300));
+        rig.render_f32(500);
+        rig.push(&level(0.8, REFILL_FRAMES + 2000));
+
+        let out = rig.render_f32(500);
+
+        // The first frame is one ramp step up from silence, the last frame of
+        // the ramp is at full level.
+        assert_eq!(
+            (out[0], out[RAMP_FRAMES - 1]),
+            (0.8 * (1.0 / RAMP_FRAMES as f32), 0.8)
+        );
+    }
+
+    #[test]
+    fn resuming_after_an_underrun_is_reported_as_recovered() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 300));
+        rig.render_f32(500);
+        rig.events();
+        rig.push(&level(0.8, REFILL_FRAMES + 2000));
+
+        rig.render_f32(500);
+
+        assert_eq!(
+            rig.events(),
+            [OutputEvent::Recovered { frames_played: 300 }]
+        );
+    }
+
+    #[test]
+    fn buffer_emptying_when_no_audio_is_expected_plays_out_at_full_level() {
+        let mut rig = rig(1);
+        rig.controls.set_expecting_audio(false);
+        rig.push(&level(0.8, 300));
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out, [level(0.8, 300), level(0.0, 200)].concat());
+    }
+
+    #[test]
+    fn buffer_emptying_when_no_audio_is_expected_reports_nothing() {
+        let mut rig = rig(1);
+        rig.controls.set_expecting_audio(false);
+        rig.push(&level(0.8, 300));
+
+        rig.render_f32(500);
+
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn rendered_buffer_at_the_default_length_holds_150_ms() {
+        assert_eq!(rendered_buffer_frames(48_000, DEFAULT_BUFFER), 7200);
+    }
+
+    #[test]
+    fn rendered_buffer_shorter_than_the_minimum_is_the_minimum() {
+        assert_eq!(
+            rendered_buffer_frames(48_000, Duration::from_millis(1)),
+            2400
+        );
+    }
+
+    #[test]
+    fn rendered_buffer_longer_than_the_maximum_is_the_maximum() {
+        assert_eq!(
+            rendered_buffer_frames(48_000, Duration::from_secs(10)),
+            24_000
+        );
+    }
+}

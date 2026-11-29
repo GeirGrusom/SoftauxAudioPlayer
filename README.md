@@ -12,12 +12,22 @@ Requires [rustup](https://rustup.rs). The Rust toolchain is pinned in
 `rust-toolchain.toml` and is installed automatically on first use.
 
 On Linux the build also needs the development files for fontconfig, Wayland,
-X11 and xkbcommon. On Debian or Ubuntu:
+X11, xkbcommon, ALSA and PipeWire, and clang (the PipeWire bindings are
+generated at build time with libclang). On Debian or Ubuntu:
 
 ```sh
 sudo apt-get install pkg-config libfontconfig1-dev libwayland-dev libx11-dev \
-    libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
+    libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev \
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang
 ```
+
+If libclang is somewhere the build does not find it, point `LIBCLANG_PATH` at
+its directory, in the environment or in a `.cargo/config.toml` of your own
+(which is not committed). To build without PipeWire, with audio going through
+ALSA only: `cargo build --no-default-features -p softaux-platform`.
+
+The fixture plugins used by the tests are built for WebAssembly; the pinned
+toolchain installs that target itself.
 
 Build everything and run all tests:
 
