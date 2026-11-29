@@ -20,7 +20,8 @@ use wasmtime::{Engine, Store, Trap};
 
 use crate::bindings::{host, io};
 use crate::catalog::ValidatedPlugin;
-use crate::host_state::{Assets, HostState, LogBuffer, MemoryDenied, Phase};
+use crate::diagnostics::Diagnostics;
+use crate::host_state::{Assets, HostState, MemoryDenied, Phase};
 use crate::manifest::{Manifest, PluginKind};
 use crate::package::PackageLimits;
 
@@ -211,6 +212,8 @@ impl PluginRuntime {
                 None => Failure::Instantiation(format!("{error:#}")),
             }
         })?;
+        let state = store.data();
+        state.diagnostics.set_memory_bytes(state.memory.current());
         Ok(Sandbox {
             store,
             instance,
@@ -262,6 +265,8 @@ impl Sandbox {
         self.store.set_epoch_deadline(ticks(limit));
 
         let result = call(&mut self.store, &self.instance);
+        let state = self.store.data();
+        state.diagnostics.set_memory_bytes(state.memory.current());
 
         // A refused request for memory is the plugin's failure whether or not
         // the plugin went on to trap because of it.
@@ -274,6 +279,7 @@ impl Sandbox {
                 _ => Failure::Trap(format!("{error:#}")),
             },
         };
+        self.store.data().diagnostics.set_failure(failure.clone());
         self.failure = Some(failure.clone());
         Err(failure)
     }
@@ -304,9 +310,10 @@ impl Sandbox {
         self.store.data_mut().memory.set_frozen(frozen);
     }
 
-    /// The instance's recent log lines.
-    pub fn log(&self) -> &LogBuffer {
-        &self.store.data().log
+    /// The instance's diagnostics. The handle can be cloned and read from
+    /// another thread while the instance is in use.
+    pub fn diagnostics(&self) -> &Diagnostics {
+        &self.store.data().diagnostics
     }
 }
 
@@ -324,7 +331,7 @@ mod tests {
     use crate::bindings::dsp_plugin::exports::softaux::plugin::dsp::StreamConfig;
     use crate::bindings::types::{ParamChange, ParamValue};
     use crate::engine;
-    use crate::host_state::{LogLevel, LogLine};
+    use crate::host_state::{LogBuffer, LogLevel, LogLine};
     use crate::package::{Asset, read_package};
 
     const LIMIT: Duration = Duration::from_secs(5);
@@ -609,11 +616,11 @@ mod tests {
         let runtime = runtime();
         let (dsp, _package) = host_calls(&runtime, 0, 0);
 
-        let lines: Vec<&LogLine> = dsp.sandbox.log().lines().collect();
+        let lines = dsp.sandbox.diagnostics().log_lines();
 
         assert_eq!(
             lines,
-            [&LogLine {
+            [LogLine {
                 level: LogLevel::Info,
                 message: "asset read at prepare".into(),
             }]
@@ -665,7 +672,7 @@ mod tests {
         dsp.process_in(Phase::RealTime, LIMIT, &[0.0; 8], &[])
             .unwrap();
 
-        assert_eq!(dsp.sandbox.log().dropped(), 5);
+        assert_eq!(dsp.sandbox.diagnostics().snapshot().dropped_log_lines, 5);
     }
 
     #[test]
@@ -675,8 +682,11 @@ mod tests {
 
         dsp.process(&[0.0; 8]).unwrap();
 
-        let last = dsp.sandbox.log().lines().last().unwrap();
-        assert_eq!(last.message.chars().count(), LogBuffer::MAX_CHARS);
+        let lines = dsp.sandbox.diagnostics().log_lines();
+        assert_eq!(
+            lines.last().unwrap().message.chars().count(),
+            LogBuffer::MAX_CHARS
+        );
     }
 
     #[test]
@@ -688,8 +698,11 @@ mod tests {
 
         // 10 000 lines arrive within the call. At most the burst, plus what
         // the rate allows over the few milliseconds the call takes, are kept.
-        let kept = dsp.sandbox.log().lines().len() as u64;
-        assert_eq!(dsp.sandbox.log().dropped(), 10_001 - kept);
+        let kept = dsp.sandbox.diagnostics().log_lines().len() as u64;
+        assert_eq!(
+            dsp.sandbox.diagnostics().snapshot().dropped_log_lines,
+            10_001 - kept
+        );
     }
 
     #[test]
@@ -725,6 +738,39 @@ mod tests {
 
         // The fixture allocates 8 MiB in this mode.
         assert!(dsp.sandbox.memory_bytes() - before >= 8 * MIB);
+    }
+
+    #[test]
+    fn failure_of_an_instance_is_readable_through_its_diagnostics_from_another_thread() {
+        let runtime = runtime();
+        let mut dsp = Dsp::prepared(
+            &runtime,
+            Fixture::FaultyDsp,
+            &[mode(faulty_dsp::Mode::Trap)],
+        );
+        let diagnostics = dsp.sandbox.diagnostics().clone();
+
+        let failure = thread::spawn(move || dsp.process(&ramp(64)).unwrap_err())
+            .join()
+            .unwrap();
+
+        assert_eq!(diagnostics.snapshot().failure, Some(failure));
+    }
+
+    #[test]
+    fn memory_in_diagnostics_is_the_memory_the_instance_has() {
+        let runtime = runtime();
+        let mut dsp = Dsp::prepared(
+            &runtime,
+            Fixture::FaultyDsp,
+            &[mode(faulty_dsp::Mode::GrowMemory)],
+        );
+        dsp.process(&ramp(64)).unwrap();
+
+        assert_eq!(
+            dsp.sandbox.diagnostics().snapshot().memory_bytes,
+            dsp.sandbox.memory_bytes() as u64
+        );
     }
 
     fn manifest(memory: &str) -> Manifest {

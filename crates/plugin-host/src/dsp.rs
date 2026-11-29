@@ -9,7 +9,7 @@
 //! Once prepared, an instance may not grow its memory. A plugin that asks for
 //! more fails.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::{Component, TypedFunc, WasmList};
 
@@ -151,6 +151,7 @@ impl DspInstance {
         limit: Duration,
     ) -> Result<BlockOutcome, Failure> {
         let process = &self.process;
+        let start = Instant::now();
         let outcome = self.sandbox.call(Phase::RealTime, limit, |store, _| {
             let (returned,) = process.call(&mut *store, (&*block, changes))?;
             if returned.len() != block.len() {
@@ -172,8 +173,19 @@ impl DspInstance {
                 }
             })
         })?;
-        if outcome != BlockOutcome::Processed {
-            block.fill(0.0);
+        let diagnostics = self.sandbox.diagnostics();
+        diagnostics.record_call(start.elapsed());
+        match outcome {
+            BlockOutcome::Processed => {}
+            BlockOutcome::SilencedNonFinite { samples } => {
+                diagnostics.count_sanitized_samples(samples as u64);
+                diagnostics.count_silenced_block();
+                block.fill(0.0);
+            }
+            BlockOutcome::SilencedWrongLength { .. } => {
+                diagnostics.count_silenced_block();
+                block.fill(0.0);
+            }
         }
         Ok(outcome)
     }
@@ -523,6 +535,48 @@ mod tests {
         let output = processed(&mut instance, &ramp(64), &[]);
 
         assert_eq!(output, [0.0; 64]);
+    }
+
+    #[test]
+    fn diagnostics_count_one_call_per_block_processed() {
+        let runtime = runtime();
+        let mut instance = gain_at(&runtime, 1.0);
+        for _ in 0..5 {
+            processed(&mut instance, &ramp(64), &[]);
+        }
+
+        assert_eq!(instance.sandbox().diagnostics().snapshot().calls, 5);
+    }
+
+    #[test]
+    fn diagnostics_count_a_silenced_block_and_its_non_finite_samples() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::NonFinite);
+        processed(&mut instance, &ramp(64), &[]);
+
+        let snapshot = instance.sandbox().diagnostics().snapshot();
+
+        assert_eq!(
+            (snapshot.silenced_blocks, snapshot.sanitized_samples),
+            (1, 64)
+        );
+    }
+
+    #[test]
+    fn diagnostics_are_readable_from_another_thread_while_the_instance_processes() {
+        let runtime = runtime();
+        let mut instance = gain_at(&runtime, 1.0);
+        let diagnostics = instance.sandbox().diagnostics().clone();
+
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                processed(&mut instance, &ramp(64), &[]);
+            }
+        })
+        .join()
+        .unwrap();
+
+        assert_eq!(diagnostics.snapshot().calls, 3);
     }
 
     #[test]

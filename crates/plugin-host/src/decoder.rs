@@ -5,7 +5,7 @@
 //! are replaced with silence and counted, and tags, pictures and descriptive
 //! text are cut to limits.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wasmtime::component::Component;
 
@@ -263,14 +263,16 @@ impl DecoderInstance {
     pub fn decode(&mut self, max_frames: u32) -> Result<Vec<f32>, DecodeError> {
         let channels = self.channels.ok_or(DecodeError::NotOpen)?;
         let plugin = &self.plugin;
-        let mut block = self
+        let start = Instant::now();
+        let result = self
             .sandbox
             .call(Phase::Running, self.times.decode, |store, _| {
                 plugin
                     .softaux_plugin_decoder()
                     .call_decode(store, max_frames)
-            })?
-            .map_err(DecodeError::Plugin)?;
+            });
+        self.sandbox.diagnostics().record_call(start.elapsed());
+        let mut block = result?.map_err(DecodeError::Plugin)?;
 
         let whole_frames = block.len() % channels as usize == 0;
         if !whole_frames || block.len() / channels as usize > max_frames as usize {
@@ -280,10 +282,15 @@ impl DecoderInstance {
                 max_frames,
             });
         }
+        let mut sanitized = 0;
         for sample in block.iter_mut().filter(|sample| !sample.is_finite()) {
             *sample = 0.0;
-            self.sanitized_samples += 1;
+            sanitized += 1;
         }
+        self.sanitized_samples += sanitized;
+        self.sandbox
+            .diagnostics()
+            .count_sanitized_samples(sanitized);
         Ok(block)
     }
 
@@ -868,6 +875,16 @@ mod tests {
         decoder.decode(10).unwrap();
 
         assert_eq!(decoder.sanitized_samples(), 20);
+    }
+
+    #[test]
+    fn diagnostics_count_one_call_per_decode() {
+        let runtime = runtime();
+        let mut decoder = open_pcm(&runtime);
+        decoder.decode(2).unwrap();
+        decoder.decode(2).unwrap();
+
+        assert_eq!(decoder.sandbox().diagnostics().snapshot().calls, 2);
     }
 
     #[test]

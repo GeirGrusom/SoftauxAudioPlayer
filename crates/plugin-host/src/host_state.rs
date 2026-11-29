@@ -16,6 +16,7 @@ use wasmtime::component::ResourceTable;
 use zip::ZipArchive;
 
 use crate::bindings::host;
+use crate::diagnostics::Diagnostics;
 use crate::package::Asset;
 
 /// What the instance is being called for, which decides what it may ask of
@@ -259,7 +260,7 @@ impl ResourceLimiter for MemoryGuard {
 /// The host's side of one plugin instance.
 pub struct HostState {
     pub(crate) memory: MemoryGuard,
-    pub(crate) log: LogBuffer,
+    pub(crate) diagnostics: Diagnostics,
     pub(crate) assets: Assets,
     pub(crate) phase: Phase,
     /// The host-side objects the instance holds handles to: its input stream.
@@ -270,7 +271,7 @@ impl HostState {
     pub(crate) fn new(memory_ceiling: usize, assets: Assets) -> Self {
         Self {
             memory: MemoryGuard::new(memory_ceiling),
-            log: LogBuffer::new(),
+            diagnostics: Diagnostics::new(),
             assets,
             phase: Phase::Setup,
             table: ResourceTable::new(),
@@ -280,9 +281,8 @@ impl HostState {
 
 impl host::Host for HostState {
     fn log(&mut self, level: host::LogLevel, message: String) {
-        let suppressed = self.phase == Phase::RealTime;
-        self.log
-            .record(level.into(), &message, Instant::now(), suppressed);
+        self.diagnostics
+            .log(level.into(), &message, self.phase == Phase::RealTime);
     }
 
     fn asset(&mut self, name: String) -> Option<Vec<u8>> {
