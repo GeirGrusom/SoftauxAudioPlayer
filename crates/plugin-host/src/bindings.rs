@@ -14,6 +14,7 @@ pub mod dsp_plugin {
     wasmtime::component::bindgen!({
         path: "../../wit",
         world: "dsp-plugin",
+        additional_derives: [PartialEq],
     });
 }
 
@@ -25,12 +26,17 @@ pub mod decoder_plugin {
     wasmtime::component::bindgen!({
         path: "../../wit",
         world: "decoder-plugin",
+        additional_derives: [PartialEq],
         with: {
             "softaux:plugin/host": super::host,
             "softaux:plugin/types": super::types,
+            "softaux:plugin/io.input-stream": crate::io::InputStream,
         },
     });
 }
+
+/// The read-only input stream interface, imported only by decoders.
+pub use decoder_plugin::softaux::plugin::io;
 
 /// Bindings for the `visualizer-plugin` world.
 ///
@@ -39,6 +45,7 @@ pub mod visualizer_plugin {
     wasmtime::component::bindgen!({
         path: "../../wit",
         world: "visualizer-plugin",
+        additional_derives: [PartialEq],
         with: {
             "softaux:plugin/host": super::host,
             "softaux:plugin/types": super::types,

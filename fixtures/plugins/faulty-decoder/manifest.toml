@@ -17,7 +17,7 @@ extensions = ["sxfault"]
 id = "mode"
 name = "Mode"
 type = "enum"
-choices = ["good", "open-fails", "error-mid-track", "trap-mid-track", "malformed-block", "hang", "slow", "too-many-frames"]
+choices = ["good", "open-fails", "error-mid-track", "trap-mid-track", "malformed-block", "hang", "slow", "too-many-frames", "non-finite"]
 default = "good"
 
 [[param]]

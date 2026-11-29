@@ -37,6 +37,8 @@ pub enum Mode {
     Slow = 6,
     /// `decode` returns one frame more than it was asked for.
     TooManyFrames = 7,
+    /// `decode` returns blocks of NaN after the good frames.
+    NonFinite = 8,
 }
 
 impl Mode {
@@ -50,6 +52,7 @@ impl Mode {
             5 => Self::Hang,
             6 => Self::Slow,
             7 => Self::TooManyFrames,
+            8 => Self::NonFinite,
             _ => Self::Good,
         }
     }

@@ -18,7 +18,7 @@ use std::time::Duration;
 use wasmtime::component::{Component, HasSelf, Instance, Linker};
 use wasmtime::{Engine, Store, Trap};
 
-use crate::bindings::host;
+use crate::bindings::{host, io};
 use crate::catalog::ValidatedPlugin;
 use crate::host_state::{Assets, HostState, LogBuffer, MemoryDenied, Phase};
 use crate::manifest::{Manifest, PluginKind};
@@ -126,6 +126,8 @@ impl Drop for EpochTicker {
 
 /// What an instance is created with.
 pub struct InstanceConfig {
+    /// The kind of plugin, which decides what the instance may import.
+    pub kind: PluginKind,
     /// Ceiling on the instance's linear memory, in bytes.
     pub memory_ceiling: usize,
     pub assets: Assets,
@@ -140,6 +142,7 @@ impl InstanceConfig {
         limits: &PackageLimits,
     ) -> Self {
         Self {
+            kind: plugin.manifest.kind,
             memory_ceiling: policy.ceiling(&plugin.manifest),
             assets: Assets::of_package(package, plugin.assets.clone(), limits.asset),
         }
@@ -149,20 +152,35 @@ impl InstanceConfig {
 /// Creates plugin instances. One exists per engine.
 pub struct PluginRuntime {
     engine: Engine,
-    linker: Linker<HostState>,
+    /// One linker per plugin kind, each holding exactly the imports of that
+    /// kind's world.
+    dsp: Linker<HostState>,
+    decoder: Linker<HostState>,
+    visualizer: Linker<HostState>,
     _ticker: EpochTicker,
 }
 
 impl PluginRuntime {
     pub fn new(engine: Engine) -> wasmtime::Result<Self> {
-        // Only the interfaces of the plugin worlds are linked. A component
+        // Only the interfaces of a kind's world are linked for it. A component
         // that imports anything else, WASI included, cannot be instantiated.
-        let mut linker = Linker::new(&engine);
-        host::add_to_linker::<HostState, HasSelf<HostState>>(&mut linker, |state| state)?;
+        let with_host = || -> wasmtime::Result<Linker<HostState>> {
+            let mut linker = Linker::new(&engine);
+            host::add_to_linker::<HostState, HasSelf<HostState>>(&mut linker, |state| state)?;
+            Ok(linker)
+        };
+        let dsp = with_host()?;
+        let mut decoder = with_host()?;
+        io::add_to_linker::<HostState, HasSelf<HostState>>(&mut decoder, |state| state)?;
+        // The GPU interface is added with SOFT-27. Until then a visualizer
+        // that uses it cannot be instantiated.
+        let visualizer = with_host()?;
         Ok(Self {
             _ticker: EpochTicker::start(engine.clone()),
             engine,
-            linker,
+            dsp,
+            decoder,
+            visualizer,
         })
     }
 
@@ -182,13 +200,17 @@ impl PluginRuntime {
         );
         store.limiter(|state| &mut state.memory);
         store.set_epoch_deadline(ticks(INSTANTIATION_LIMIT));
-        let instance =
-            self.linker
-                .instantiate(&mut store, component)
-                .map_err(|error| match store.data_mut().memory.take_denied() {
-                    Some(denied) => memory_failure(denied),
-                    None => Failure::Instantiation(format!("{error:#}")),
-                })?;
+        let linker = match config.kind {
+            PluginKind::Dsp => &self.dsp,
+            PluginKind::Decoder => &self.decoder,
+            PluginKind::Visualizer => &self.visualizer,
+        };
+        let instance = linker.instantiate(&mut store, component).map_err(|error| {
+            match store.data_mut().memory.take_denied() {
+                Some(denied) => memory_failure(denied),
+                None => Failure::Instantiation(format!("{error:#}")),
+            }
+        })?;
         Ok(Sandbox {
             store,
             instance,
@@ -337,6 +359,7 @@ mod tests {
                 .instantiate(
                     &component(runtime, fixture),
                     InstanceConfig {
+                        kind: PluginKind::Dsp,
                         memory_ceiling,
                         assets,
                     },
@@ -676,6 +699,7 @@ mod tests {
         let result = runtime.instantiate(
             &component(&runtime, Fixture::ExtraImport),
             InstanceConfig {
+                kind: PluginKind::Dsp,
                 memory_ceiling: 64 * MIB,
                 assets: Assets::none(),
             },

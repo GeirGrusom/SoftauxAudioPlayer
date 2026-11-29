@@ -117,6 +117,10 @@ impl Guest for Plugin {
                     }
                     black_box(accumulator);
                 }
+                Mode::NonFinite => {
+                    POSITION.set(position + frames as u64);
+                    return Ok(vec![f32::NAN; frames * channels]);
+                }
                 Mode::Good | Mode::OpenFails => {}
             }
         }

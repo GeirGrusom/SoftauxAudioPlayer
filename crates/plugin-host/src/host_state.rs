@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use wasmtime::ResourceLimiter;
+use wasmtime::component::ResourceTable;
 use zip::ZipArchive;
 
 use crate::bindings::host;
@@ -261,6 +262,8 @@ pub struct HostState {
     pub(crate) log: LogBuffer,
     pub(crate) assets: Assets,
     pub(crate) phase: Phase,
+    /// The host-side objects the instance holds handles to: its input stream.
+    pub(crate) table: ResourceTable,
 }
 
 impl HostState {
@@ -270,6 +273,7 @@ impl HostState {
             log: LogBuffer::new(),
             assets,
             phase: Phase::Setup,
+            table: ResourceTable::new(),
         }
     }
 }
