@@ -1,0 +1,21 @@
+package softaux:plugin@0.1.0;
+
+/// PLACEHOLDER. The real interface is a pinned, reduced copy of the upstream
+/// `wasi:webgpu` proposal and is added by SOFT-27.
+///
+/// Until then this file declares only the three types `visualizer.wit` refers
+/// to, so that the `visualizer-plugin` world resolves and host bindings can be
+/// generated. The resources have no methods and the format list is not final.
+/// Nothing can be drawn through this interface.
+interface gpu {
+    resource gpu-device;
+
+    resource gpu-texture-view;
+
+    enum gpu-texture-format {
+        rgba8unorm,
+        rgba8unorm-srgb,
+        bgra8unorm,
+        bgra8unorm-srgb,
+    }
+}

@@ -1,0 +1,39 @@
+package softaux:plugin@0.1.0;
+
+/// An audio effect in the DSP chain.
+interface dsp {
+    use types.{param-value, param-change, plugin-error};
+
+    record stream-config {
+        sample-rate: u32,
+        channels: u32,
+        /// No block passed to `process` will have more frames than this.
+        max-block-frames: u32,
+    }
+
+    record stream-info {
+        /// Delay the plugin introduces. Fixed until the next `prepare`.
+        latency-frames: u32,
+        /// How long output continues after input stops.
+        tail-frames: u32,
+    }
+
+    /// Allocate everything needed for this configuration.
+    /// `params` holds the current value of every parameter, in manifest order.
+    prepare: func(config: stream-config, params: list<param-value>) -> result<stream-info, plugin-error>;
+
+    /// `samples` holds the block channel after channel: all frames of channel 0,
+    /// then all frames of channel 1, and so on. The result must have the same length.
+    process: func(samples: list<f32>, changes: list<param-change>) -> list<f32>;
+
+    /// Clear delay lines and filter history. Must not allocate.
+    reset: func();
+
+    save-state: func() -> list<u8>;
+    load-state: func(state: list<u8>) -> result<_, plugin-error>;
+}
+
+world dsp-plugin {
+    import host;
+    export dsp;
+}

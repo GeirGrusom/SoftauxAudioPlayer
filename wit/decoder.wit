@@ -1,0 +1,94 @@
+package softaux:plugin@0.1.0;
+
+/// A source of audio for one file. Nothing here assumes the file holds
+/// samples: a decoder may synthesize its output, as a MIDI or tracker module
+/// player does.
+interface decoder {
+    use types.{param-value, plugin-error};
+    use io.{input-stream};
+
+    /// What the host knows about the file besides its bytes.
+    record source-hint {
+        /// Lowercase, without the dot.
+        extension: option<string>,
+        media-type: option<string>,
+    }
+
+    enum probe-match { no, possible, certain }
+
+    record open-config {
+        /// The player's current output format. A decoder that synthesizes its
+        /// audio should render at this rate and channel count. A decoder for
+        /// recorded audio ignores both and reports the file's own format.
+        output-sample-rate: u32,
+        output-channels: u32,
+        /// Which piece to play in a file that holds several. 0 is the default one.
+        subsong: u32,
+        /// True when only `metadata` and `pictures` will be called.
+        metadata-only: bool,
+    }
+
+    record source-info {
+        /// The format `decode` will produce. Fixed for the life of the instance.
+        sample-rate: u32,
+        channels: u32,
+        /// Total length in frames at `sample-rate`. None when the length is
+        /// unknown or the source does not end by itself.
+        frames: option<u64>,
+        seekable: bool,
+        /// Number of pieces in the file; 1 for ordinary audio files.
+        subsongs: u32,
+        /// For display, such as "FLAC" or "ProTracker module".
+        format-name: string,
+        /// Recorded audio only: the source's bit depth and bit rate.
+        bits-per-sample: option<u32>,
+        bit-rate: option<u32>,
+        lossless: bool,
+    }
+
+    record tag {
+        /// One of the standard keys, or the format's own key in lowercase.
+        key: string,
+        value: string,
+    }
+
+    enum picture-kind { front-cover, back-cover, artist, other }
+
+    record picture {
+        kind: picture-kind,
+        media-type: string,
+        /// The encoded image as stored in the file. The host decodes it.
+        data: list<u8>,
+    }
+
+    /// Looks at the start of the file. Must not read all of it.
+    probe: func(input: borrow<input-stream>, hint: source-hint) -> probe-match;
+
+    /// Takes the stream for the life of the instance.
+    /// `params` holds the current value of every parameter, in manifest order.
+    open: func(
+        input: input-stream,
+        hint: source-hint,
+        config: open-config,
+        params: list<param-value>,
+    ) -> result<source-info, plugin-error>;
+
+    metadata: func() -> list<tag>;
+    pictures: func() -> list<picture>;
+
+    /// Returns up to `max-frames` frames, channel after channel as in `dsp.process`.
+    /// Fewer frames than asked for is fine. An empty list means the end.
+    decode: func(max-frames: u32) -> result<list<f32>, plugin-error>;
+
+    /// Repositions so that the next `decode` starts at `frame`, and returns
+    /// the frame actually reached.
+    seek: func(frame: u64) -> result<u64, plugin-error>;
+
+    set-param: func(param: u32, value: param-value);
+}
+
+world decoder-plugin {
+    import host;
+    import io;
+    export decoder;
+}

@@ -1,0 +1,13 @@
+package softaux:plugin@0.1.0;
+
+/// Functions every plugin may import.
+interface host {
+    enum log-level { debug, info, warning, error }
+
+    /// Rate-limited. Calls made during `process` are dropped and counted.
+    log: func(level: log-level, message: string);
+
+    /// Reads an entry under `assets/` in the plugin's own package.
+    /// Available during `prepare`, `init` and `open` only; returns none otherwise.
+    asset: func(name: string) -> option<list<u8>>;
+}

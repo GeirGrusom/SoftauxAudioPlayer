@@ -1,0 +1,38 @@
+package softaux:plugin@0.1.0;
+
+/// Types shared by every plugin kind.
+interface types {
+    /// A parameter value. The case must match the type declared in the manifest.
+    variant param-value {
+        number(f32),
+        integer(s32),
+        toggle(bool),
+        /// Index into the choices of an enum parameter.
+        choice(u32),
+    }
+
+    record param-change {
+        /// Index of the parameter, in the order parameters appear in the manifest.
+        param: u32,
+        value: param-value,
+        /// Frame within the current block at which the change takes effect.
+        offset: u32,
+    }
+
+    record track-info {
+        title: option<string>,
+        artist: option<string>,
+        album: option<string>,
+        duration-seconds: option<f64>,
+    }
+
+    variant plugin-error {
+        /// The plugin cannot work with the format, surface or file it was given.
+        unsupported(string),
+        /// Saved state could not be understood.
+        bad-state(string),
+        /// The file is damaged or ends early.
+        bad-data(string),
+        failed(string),
+    }
+}

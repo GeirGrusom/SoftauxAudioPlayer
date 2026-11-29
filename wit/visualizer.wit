@@ -1,0 +1,57 @@
+package softaux:plugin@0.1.0;
+
+/// A visualization drawn once per display frame.
+interface visualizer {
+    use types.{param-value, track-info, plugin-error};
+    use gpu.{gpu-device, gpu-texture-view, gpu-texture-format};
+
+    record surface-info {
+        width: u32,
+        height: u32,
+        /// Physical pixels per logical pixel.
+        scale: f32,
+        format: gpu-texture-format,
+    }
+
+    record audio-frame {
+        sample-rate: u32,
+        channels: u32,
+        /// Most recent samples, channel after channel, time-aligned to this frame.
+        waveform: list<f32>,
+        /// Linear magnitude spectrum of the mixed-down signal.
+        spectrum: list<f32>,
+        /// The spectrum reduced to logarithmically spaced bands.
+        bands: list<f32>,
+        /// One value per channel.
+        peak: list<f32>,
+        rms: list<f32>,
+    }
+
+    record frame-info {
+        /// Seconds since the visualizer was started. Advances while paused.
+        time: f64,
+        /// Seconds since the previous frame.
+        delta: f64,
+        playing: bool,
+        position-seconds: f64,
+    }
+
+    /// Create pipelines, shaders and resources. Shader modules and pipelines
+    /// can only be created here and in `resize`.
+    init: func(device: gpu-device, surface: surface-info, params: list<param-value>) -> result<_, plugin-error>;
+
+    resize: func(surface: surface-info) -> result<_, plugin-error>;
+
+    track-changed: func(track: track-info);
+
+    set-param: func(param: u32, value: param-value);
+
+    /// Render this frame into `target`. The view is valid only during the call.
+    frame: func(info: frame-info, audio: audio-frame, target: borrow<gpu-texture-view>);
+}
+
+world visualizer-plugin {
+    import host;
+    import gpu;
+    export visualizer;
+}
