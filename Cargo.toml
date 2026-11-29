@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Prototypes are self-contained experiments with their own manifests.
+exclude = ["prototypes"]
 
 [workspace.package]
 version = "0.1.0"

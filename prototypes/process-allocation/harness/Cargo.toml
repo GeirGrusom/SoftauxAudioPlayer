@@ -1,0 +1,21 @@
+[package]
+name = "prototype-process-harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Keep in step with the pin in the player's root Cargo.toml.
+wasmtime = { version = "=51.0.0", default-features = false, features = [
+    "std",
+    "runtime",
+    "cranelift",
+    "component-model",
+    "parallel-compilation",
+] }
+
+[profile.release]
+opt-level = 3
+
+# A prototype, kept out of the player's workspace.
+[workspace]

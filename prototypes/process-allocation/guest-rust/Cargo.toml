@@ -1,0 +1,25 @@
+[package]
+name = "prototype-gain-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.63.0"
+
+[features]
+# Leaves the arena unreserved, so every request goes to the general allocator.
+# Exists to show what the host observes from a plugin without an arena.
+no-arena = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# A prototype, kept out of the player's workspace.
+[workspace]
