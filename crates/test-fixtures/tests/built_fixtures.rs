@@ -20,14 +20,17 @@ fn exports(fixture: Fixture) -> Vec<String> {
         .collect()
 }
 
+/// The names of what a fixture imports, in name order.
 fn imports(fixture: Fixture) -> Vec<String> {
     let engine = Engine::default();
     let component = Component::new(&engine, fixture.component()).unwrap();
-    component
+    let mut names: Vec<String> = component
         .component_type()
         .imports(&engine)
         .map(|(name, _)| name.to_owned())
-        .collect()
+        .collect();
+    names.sort();
+    names
 }
 
 fn package_entries(fixture: Fixture) -> Vec<String> {
@@ -77,10 +80,13 @@ fn pcm_decoder_component_imports_the_input_stream_and_the_shared_types() {
 }
 
 #[test]
-fn extra_import_component_imports_the_interface_outside_its_world() {
+fn extra_import_component_imports_a_wasi_interface() {
     assert_eq!(
         imports(Fixture::ExtraImport),
-        ["fixture:extra/secret", "softaux:plugin/types@0.1.0"]
+        [
+            "softaux:plugin/types@0.1.0",
+            "wasi:clocks/monotonic-clock@0.2.0"
+        ]
     );
 }
 
@@ -90,6 +96,22 @@ fn package_holds_the_manifest_and_the_component() {
     entries.sort();
 
     assert_eq!(entries, ["manifest.toml", "plugin.wasm"]);
+}
+
+#[test]
+fn package_of_a_fixture_with_assets_holds_them_under_assets() {
+    let mut entries = package_entries(Fixture::HostCalls);
+    entries.sort();
+
+    assert_eq!(entries, ["assets/data.bin", "manifest.toml", "plugin.wasm"]);
+}
+
+#[test]
+fn host_calls_component_imports_the_host_interface() {
+    assert_eq!(
+        imports(Fixture::HostCalls),
+        ["softaux:plugin/host@0.1.0", "softaux:plugin/types@0.1.0"]
+    );
 }
 
 #[test]

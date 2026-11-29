@@ -9,6 +9,8 @@ pub mod catalog;
 pub mod compile;
 pub mod component;
 pub mod engine;
+pub mod host_state;
 pub mod manifest;
 mod native_code;
 pub mod package;
+pub mod sandbox;

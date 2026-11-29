@@ -9,5 +9,6 @@
 pub mod faulty_decoder;
 pub mod faulty_dsp;
 pub mod gain;
+pub mod host_calls;
 pub mod sxpcm;
 pub mod sxtone;

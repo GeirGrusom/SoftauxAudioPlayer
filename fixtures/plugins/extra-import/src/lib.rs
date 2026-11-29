@@ -1,5 +1,6 @@
-//! Fixture DSP plugin that imports an interface no world of `softaux:plugin`
-//! offers. The player must refuse to load it and name the import.
+//! Fixture DSP plugin that imports a WASI interface, as a plugin built with a
+//! toolchain that assumes WASI would. No world of `softaux:plugin` offers it:
+//! the player must refuse to load the plugin and name the import.
 
 use bindings::exports::softaux::plugin::dsp::{Guest, StreamConfig, StreamInfo};
 use bindings::softaux::plugin::types::{ParamChange, ParamValue, PluginError};
@@ -9,7 +10,7 @@ struct Plugin;
 impl Guest for Plugin {
     fn prepare(_config: StreamConfig, _params: Vec<ParamValue>) -> Result<StreamInfo, PluginError> {
         // Using the import keeps it in the component.
-        bindings::fixture::extra::secret::leak("prepared");
+        std::hint::black_box(bindings::wasi::clocks::monotonic_clock::now());
         Ok(StreamInfo {
             latency_frames: 0,
             tail_frames: 0,
@@ -41,7 +42,7 @@ mod bindings {
     )]
 
     wit_bindgen::generate!({
-    path: ["../../../wit", "wit"],
+    path: ["../../../wit", "wasi-clocks", "wit"],
     world: "fixture:extra/dsp-with-extra-import",
     generate_all,
     });

@@ -1,11 +1,6 @@
 package fixture:extra;
 
-/// An interface the player does not provide.
-interface secret {
-    leak: func(data: string);
-}
-
 world dsp-with-extra-import {
     include softaux:plugin/dsp-plugin@0.1.0;
-    import secret;
+    import wasi:clocks/monotonic-clock@0.2.0;
 }

@@ -14,10 +14,11 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 /// Directory under `fixtures/plugins` and the name of the module Cargo builds.
-const PLUGINS: [(&str, &str); 6] = [
+const PLUGINS: [(&str, &str); 7] = [
     ("gain", "fixture_gain"),
     ("faulty-dsp", "fixture_faulty_dsp"),
     ("extra-import", "fixture_extra_import"),
+    ("host-calls", "fixture_host_calls"),
     ("pcm-decoder", "fixture_pcm_decoder"),
     ("tone-decoder", "fixture_tone_decoder"),
     ("faulty-decoder", "fixture_faulty_decoder"),
@@ -58,19 +59,32 @@ fn main() {
         fs::write(out_dir.join(format!("{directory}.wasm")), &component)
             .expect("writing the component");
 
-        let manifest = fs::read(
-            fixtures
-                .join("plugins")
-                .join(directory)
-                .join("manifest.toml"),
-        )
-        .unwrap_or_else(|error| panic!("reading the manifest of {directory}: {error}"));
+        let plugin_directory = fixtures.join("plugins").join(directory);
+        let manifest = fs::read(plugin_directory.join("manifest.toml"))
+            .unwrap_or_else(|error| panic!("reading the manifest of {directory}: {error}"));
         write_package(
             &out_dir.join(format!("{directory}.package")),
             &manifest,
             &component,
+            &assets_of(&plugin_directory),
         );
     }
+}
+
+/// The files in a plugin's `assets` directory, by name, in name order.
+fn assets_of(plugin_directory: &Path) -> Vec<(String, Vec<u8>)> {
+    let Ok(listing) = fs::read_dir(plugin_directory.join("assets")) else {
+        return Vec::new();
+    };
+    let mut assets: Vec<(String, Vec<u8>)> = listing
+        .map(|entry| {
+            let entry = entry.expect("listing the assets");
+            let name = entry.file_name().into_string().expect("a UTF-8 asset name");
+            (name, fs::read(entry.path()).expect("reading an asset"))
+        })
+        .collect();
+    assets.sort();
+    assets
 }
 
 fn build_plugins(fixtures: &Path, target_dir: &Path) {
@@ -100,10 +114,17 @@ fn build_plugins(fixtures: &Path, target_dir: &Path) {
     assert!(status.success(), "building the fixture plugins failed");
 }
 
-fn write_package(path: &Path, manifest: &[u8], component: &[u8]) {
+fn write_package(path: &Path, manifest: &[u8], component: &[u8], assets: &[(String, Vec<u8>)]) {
     let mut archive = ZipWriter::new(File::create(path).expect("creating the package"));
     let options = SimpleFileOptions::default();
-    for (name, contents) in [("manifest.toml", manifest), ("plugin.wasm", component)] {
+    let mut entries = vec![
+        ("manifest.toml".to_owned(), manifest),
+        ("plugin.wasm".to_owned(), component),
+    ];
+    for (name, contents) in assets {
+        entries.push((format!("assets/{name}"), contents));
+    }
+    for (name, contents) in entries {
         archive
             .start_file(name, options)
             .expect("starting a package entry");

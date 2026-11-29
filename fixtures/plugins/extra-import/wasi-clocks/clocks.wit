@@ -1,0 +1,7 @@
+/// A cut-down copy of the WASI clock interface, enough for the fixture to
+/// import it. The player provides no WASI interface at all.
+package wasi:clocks@0.2.0;
+
+interface monotonic-clock {
+    now: func() -> u64;
+}

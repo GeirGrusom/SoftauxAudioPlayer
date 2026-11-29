@@ -54,6 +54,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fixture-host-calls"
+version = "0.0.0"
+dependencies = [
+ "softaux-fixture-model",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "fixture-pcm-decoder"
 version = "0.0.0"
 dependencies = [

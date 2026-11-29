@@ -1,0 +1,27 @@
+[plugin]
+id = "org.softaux.fixture.host-calls"
+name = "Fixture: host calls"
+version = "0.0.0"
+kind = "dsp"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Calls the host's log and asset functions and reports what it saw."
+
+[limits]
+memory_mib = 16
+
+[[param]]
+id = "lines"
+name = "Lines logged per block"
+type = "int"
+min = 0
+max = 100000
+default = 0
+
+[[param]]
+id = "line-length"
+name = "Length of each line"
+type = "int"
+min = 0
+max = 100000
+default = 0

@@ -87,10 +87,13 @@ fn allowed_imports(kind: PluginKind) -> &'static [&'static str] {
     }
 }
 
+/// What is added to the message when a plugin imports WASI.
+pub(crate) const WASI_HINT: &str = " WASI imports usually come from the toolchain: build for a target without WASI, such as wasm32-unknown-unknown for Rust";
+
 /// What usually causes a set of foreign imports, for the error message.
 fn hint_for(imports: &[String]) -> &'static str {
     if imports.iter().any(|import| import.starts_with("wasi:")) {
-        " WASI imports usually come from the toolchain: build for a target without WASI, such as wasm32-unknown-unknown for Rust"
+        WASI_HINT
     } else {
         ""
     }
@@ -219,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn component_importing_outside_its_world_is_rejected_naming_the_import() {
+    fn component_importing_wasi_is_rejected_naming_the_import_and_the_usual_cause() {
         assert_eq!(
             check_component(
                 &manifest(Fixture::ExtraImport),
@@ -227,8 +230,8 @@ mod tests {
             ),
             Err(ComponentError::ForeignImports {
                 kind: PluginKind::Dsp,
-                imports: "fixture:extra/secret".into(),
-                hint: "",
+                imports: "wasi:clocks/monotonic-clock@0.2.0".into(),
+                hint: WASI_HINT,
             })
         );
     }
@@ -281,13 +284,8 @@ mod tests {
     }
 
     #[test]
-    fn wasi_among_foreign_imports_adds_the_toolchain_hint() {
-        let hint = hint_for(&["wasi:cli/environment@0.2.0".to_owned()]);
-
-        assert_eq!(
-            hint,
-            " WASI imports usually come from the toolchain: build for a target without WASI, such as wasm32-unknown-unknown for Rust"
-        );
+    fn foreign_import_that_is_not_wasi_gets_no_hint() {
+        assert_eq!(hint_for(&["vendor:thing/secret".to_owned()]), "");
     }
 
     #[test]

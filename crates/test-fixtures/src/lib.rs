@@ -19,8 +19,11 @@ pub enum Fixture {
     Gain,
     /// DSP: passes audio through or misbehaves. See [`model::faulty_dsp`].
     FaultyDsp,
-    /// DSP: imports an interface outside its world and must be rejected.
+    /// DSP: imports a WASI interface, which is outside its world, and must be
+    /// rejected.
     ExtraImport,
+    /// DSP: calls the host's log and asset functions. See [`model::host_calls`].
+    HostCalls,
     /// Decoder for uncompressed test audio. See [`model::sxpcm`].
     PcmDecoder,
     /// Decoder that synthesizes a tone. See [`model::sxtone`].
@@ -53,10 +56,11 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 6] = [
+    pub const ALL: [Fixture; 7] = [
         Fixture::Gain,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
+        Fixture::HostCalls,
         Fixture::PcmDecoder,
         Fixture::ToneDecoder,
         Fixture::FaultyDecoder,
@@ -67,6 +71,7 @@ impl Fixture {
             Fixture::Gain => built!("gain"),
             Fixture::FaultyDsp => built!("faulty-dsp"),
             Fixture::ExtraImport => built!("extra-import"),
+            Fixture::HostCalls => built!("host-calls"),
             Fixture::PcmDecoder => built!("pcm-decoder"),
             Fixture::ToneDecoder => built!("tone-decoder"),
             Fixture::FaultyDecoder => built!("faulty-decoder"),
@@ -88,8 +93,8 @@ impl Fixture {
         self.built().manifest
     }
 
-    /// The fixture as a plugin package: a zip archive holding `manifest.toml`
-    /// and `plugin.wasm`.
+    /// The fixture as a plugin package: a zip archive holding `manifest.toml`,
+    /// `plugin.wasm` and the fixture's assets, if it has any.
     pub fn package(self) -> &'static [u8] {
         self.built().package
     }

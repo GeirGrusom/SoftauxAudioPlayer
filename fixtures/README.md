@@ -9,7 +9,8 @@ with the player, are developed in their own projects.
 | --- | --- | --- |
 | `gain` | DSP | A well-behaved effect: a gain parameter, 64 frames of latency, a 128 frame tail, sample-accurate parameter changes, and state that can be saved and restored |
 | `faulty-dsp` | DSP | Passes audio through, or misbehaves in the way its mode parameter selects: trap, never return, grow memory, non-finite output, wrong block length, slower than real time |
-| `extra-import` | DSP | Imports an interface outside its world. The player must refuse it |
+| `extra-import` | DSP | Imports a WASI interface, which is outside its world. The player must refuse it |
+| `host-calls` | DSP | Calls the host's log and asset functions and reports what it saw. Its package carries an asset |
 | `pcm-decoder` | Decoder | Uncompressed audio in a made-up container (SXPCM) with tags, a picture, a known length and exact seeking |
 | `tone-decoder` | Decoder | Synthesizes a tone at the output rate (SXTONE): no length, no seeking, several subsongs. Stands in for MIDI and tracker module players |
 | `faulty-decoder` | Decoder | Decodes one second of a constant value, or misbehaves: open fails, error or trap or hang mid-track, malformed block, too many frames, slower than real time |

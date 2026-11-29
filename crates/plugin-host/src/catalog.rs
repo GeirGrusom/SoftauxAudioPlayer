@@ -280,8 +280,8 @@ mod tests {
                 origin: Origin::Installed,
                 state: EntryState::Failed(Rejection::Component(ComponentError::ForeignImports {
                     kind: PluginKind::Dsp,
-                    imports: "fixture:extra/secret".into(),
-                    hint: "",
+                    imports: "wasi:clocks/monotonic-clock@0.2.0".into(),
+                    hint: crate::component::WASI_HINT,
                 })),
             }]
         );
@@ -322,13 +322,13 @@ mod tests {
     fn rejection_message_names_the_offending_import() {
         let rejection = Rejection::Component(ComponentError::ForeignImports {
             kind: PluginKind::Dsp,
-            imports: "fixture:extra/secret".into(),
+            imports: "vendor:thing/secret".into(),
             hint: "",
         });
 
         assert_eq!(
             rejection.to_string(),
-            "the component imports what a dsp plugin may not use: fixture:extra/secret."
+            "the component imports what a dsp plugin may not use: vendor:thing/secret."
         );
     }
 }
