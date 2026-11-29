@@ -1,0 +1,22 @@
+package softaux:plugin@0.1.0;
+
+/// Read-only access to the one file a decoder was asked to open.
+interface io {
+    variant io-error {
+        /// A seek beyond the end of the file.
+        out-of-range,
+        failed(string),
+    }
+
+    /// A read-only view of one file. The host creates it; the plugin cannot
+    /// obtain a stream any other way.
+    resource input-stream {
+        /// Reads up to `max-bytes` from the current position and advances it.
+        /// An empty list means the end of the file.
+        read: func(max-bytes: u32) -> result<list<u8>, io-error>;
+        /// Moves to an absolute byte position.
+        seek: func(position: u64) -> result<_, io-error>;
+        position: func() -> u64;
+        size: func() -> u64;
+    }
+}
