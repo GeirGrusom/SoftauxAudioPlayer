@@ -1,0 +1,1186 @@
+//! The decode thread: turns queued tracks into audio in the pipeline format.
+//!
+//! It opens a track's file, gets a decoder plugin instance for it, pulls
+//! decoded audio, converts it to the output's rate and channel count, and
+//! keeps the decoded-audio buffer filled. The next track is opened before the
+//! current one ends, and its audio follows the current track's last frame
+//! directly, so tracks join without a gap.
+//!
+//! This is the only playback thread that performs I/O or creates plugin
+//! instances. A decoder that fails ends its track, with the reason reported,
+//! and the next track plays.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use softaux_plugin_host::decoder::{
+    DecodeError, DecoderInstance, OpenConfig, ParamValue, SourceHint, SourceInfo,
+};
+use softaux_plugin_host::decoders::{Decoders, OpenError};
+use softaux_plugin_host::io::Source;
+use softaux_plugin_host::sandbox::PluginRuntime;
+
+use crate::convert::Converter;
+
+/// The name of the decode thread.
+pub const THREAD_NAME: &str = "decode";
+
+/// Frames asked of a decoder per call.
+const DECODE_FRAMES: u32 = 4096;
+
+/// How long the thread sleeps when the decoded-audio buffer is full or there
+/// is nothing to decode.
+const IDLE_WAIT: Duration = Duration::from_millis(5);
+
+/// Audio a track must have produced before its decoder's speed is judged.
+const SPEED_JUDGED_AFTER: Duration = Duration::from_millis(100);
+
+/// A track to decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackRequest {
+    /// Chosen by the caller; comes back in every event and marker about the
+    /// track.
+    pub id: u64,
+    pub path: PathBuf,
+    pub subsong: u32,
+}
+
+/// The format the decode thread converts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PipelineFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodeCommand {
+    /// Decode this track, now.
+    Play(TrackRequest),
+    /// The track to continue with when the current one ends, or none.
+    SetNext(Option<TrackRequest>),
+    Shutdown,
+}
+
+/// Why a track could not be played, or not to its end.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum TrackFailure {
+    #[error("the file could not be opened: {0}")]
+    File(String),
+    #[error("no decoder plugin accepts this file")]
+    NoDecoder,
+    #[error("the decoder could not open the file: {0}")]
+    Open(DecodeError),
+    #[error("decoding stopped: {0}")]
+    Decode(DecodeError),
+}
+
+/// What the decode thread tells the control thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DecodeEvent {
+    /// A track's file was opened by a decoder.
+    TrackOpened {
+        track: u64,
+        /// The id of the decoder plugin.
+        decoder: String,
+        info: SourceInfo,
+        /// The name of the thread that opened the file and created the
+        /// decoder instance.
+        thread: String,
+    },
+    /// A track could not be opened, or stopped before its end. What it had
+    /// produced until then is in the buffer and plays out.
+    TrackFailed {
+        track: u64,
+        decoder: Option<String>,
+        failure: TrackFailure,
+    },
+    /// A track was decoded to its end.
+    TrackDecoded { track: u64 },
+    /// A track's decoder produces audio more slowly than it plays, and the
+    /// decoded-audio buffer has run empty because of it.
+    DecoderSlow {
+        track: u64,
+        decoder: String,
+        /// Audio produced per unit of time spent decoding. Below 1 is slower
+        /// than real time.
+        speed: f32,
+    },
+}
+
+/// A position in the stream of frames written to the decoded-audio buffer,
+/// counted from the start of the stream, where something begins or ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamMarker {
+    /// The first frame of a track is at this position.
+    TrackStart { at_frame: u64, track: u64 },
+    /// The track's audio ends just before this position.
+    TrackEnd { at_frame: u64, track: u64 },
+    /// Nothing follows this position until another track is played.
+    EndOfStream { at_frame: u64 },
+}
+
+/// Gives the current parameter values of a decoder plugin, by plugin id.
+pub type DecoderParams = Arc<dyn Fn(&str) -> Vec<ParamValue> + Send + Sync>;
+
+/// What the decode thread works with.
+pub struct DecodeSetup {
+    pub runtime: Arc<PluginRuntime>,
+    pub decoders: Arc<RwLock<Decoders>>,
+    pub params: DecoderParams,
+    pub format: PipelineFormat,
+    /// The decoded-audio buffer: whole frames in the pipeline format, the
+    /// channels of each frame next to each other.
+    pub decoded: rtrb::Producer<f32>,
+    pub markers: rtrb::Producer<StreamMarker>,
+    pub commands: Receiver<DecodeCommand>,
+    pub events: Sender<DecodeEvent>,
+}
+
+/// Starts the decode thread. It runs until it is told to shut down or its
+/// command channel is closed.
+pub fn spawn(setup: DecodeSetup) -> JoinHandle<()> {
+    thread::Builder::new()
+        .name(THREAD_NAME.into())
+        .spawn(move || Worker::new(setup).run())
+        .expect("the decode thread starts")
+}
+
+/// A track that is open and being decoded.
+struct Open {
+    track: u64,
+    decoder: String,
+    instance: DecoderInstance,
+    converter: Converter,
+    source_rate: u32,
+    source_channels: u32,
+    /// Time spent inside the decoder, and the audio it produced in that time.
+    decode_time: Duration,
+    audio_time: Duration,
+    slow_reported: bool,
+}
+
+struct Worker {
+    setup: DecodeSetup,
+    current: Option<Open>,
+    /// The current track has no more audio to decode. It ends once what it
+    /// produced has been written to the buffer.
+    current_done: bool,
+    /// The next track, opened ahead of time.
+    next: Option<Open>,
+    next_request: Option<TrackRequest>,
+    /// Converted audio waiting for room in the decoded-audio buffer.
+    pending: Vec<f32>,
+    /// How much of `pending` has been written.
+    pending_written: usize,
+    /// Frames written to the decoded-audio buffer since the thread started.
+    frames_written: u64,
+    /// An end-of-stream marker has been placed and nothing has played since.
+    stream_ended: bool,
+}
+
+fn extension_of(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+}
+
+impl Worker {
+    fn new(setup: DecodeSetup) -> Self {
+        Self {
+            setup,
+            current: None,
+            current_done: false,
+            next: None,
+            next_request: None,
+            pending: Vec::new(),
+            pending_written: 0,
+            frames_written: 0,
+            stream_ended: true,
+        }
+    }
+
+    fn run(mut self) {
+        loop {
+            // With work to do, commands are only looked for; without, the
+            // thread waits for one.
+            let busy = self.current.is_some() || !self.pending.is_empty();
+            let command = if busy {
+                match self.setup.commands.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            } else {
+                match self.setup.commands.recv_timeout(Duration::from_millis(100)) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            };
+            if let Some(command) = command {
+                if !self.handle(command) {
+                    return;
+                }
+                continue;
+            }
+            if busy && !self.step() {
+                thread::sleep(IDLE_WAIT);
+            }
+        }
+    }
+
+    fn event(&self, event: DecodeEvent) {
+        // Nobody listening is not this thread's concern.
+        let _ = self.setup.events.send(event);
+    }
+
+    fn marker(&mut self, marker: StreamMarker) {
+        // If the reader has stopped reading, markers are lost before this
+        // thread is made to wait.
+        let _ = self.setup.markers.push(marker);
+    }
+
+    /// Opens a track's file with the decoder chosen for it. Reports the
+    /// outcome, and returns the open track on success.
+    fn open(&self, request: &TrackRequest) -> Option<Open> {
+        let failed = |decoder: Option<String>, failure: TrackFailure| {
+            self.event(DecodeEvent::TrackFailed {
+                track: request.id,
+                decoder,
+                failure,
+            });
+        };
+
+        // Checked first so that a missing file is reported as that, and not
+        // as a file no decoder accepts.
+        if let Err(error) = File::open(&request.path) {
+            failed(None, TrackFailure::File(error.to_string()));
+            return None;
+        }
+        let hint = SourceHint {
+            extension: extension_of(&request.path),
+            media_type: None,
+        };
+        let config = OpenConfig {
+            output_sample_rate: self.setup.format.sample_rate,
+            output_channels: u32::from(self.setup.format.channels),
+            subsong: request.subsong,
+            metadata_only: false,
+        };
+        let open_source =
+            || -> std::io::Result<Box<dyn Source>> { Ok(Box::new(File::open(&request.path)?)) };
+        let opened = {
+            let decoders = self
+                .setup
+                .decoders
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            decoders.open(
+                &self.setup.runtime,
+                &open_source,
+                &hint,
+                config,
+                self.setup.params.as_ref(),
+            )
+        };
+        match opened {
+            Ok(source) => {
+                self.event(DecodeEvent::TrackOpened {
+                    track: request.id,
+                    decoder: source.decoder.clone(),
+                    info: source.info.clone(),
+                    thread: thread::current().name().unwrap_or_default().to_owned(),
+                });
+                Some(Open {
+                    track: request.id,
+                    converter: Converter::new(
+                        source.info.sample_rate,
+                        source.info.channels,
+                        self.setup.format.sample_rate,
+                        self.setup.format.channels,
+                    ),
+                    source_rate: source.info.sample_rate,
+                    source_channels: source.info.channels,
+                    decoder: source.decoder,
+                    instance: source.instance,
+                    decode_time: Duration::ZERO,
+                    audio_time: Duration::ZERO,
+                    slow_reported: false,
+                })
+            }
+            Err(OpenError::NoDecoder) => {
+                failed(None, TrackFailure::NoDecoder);
+                None
+            }
+            Err(OpenError::Source(error)) => {
+                failed(None, TrackFailure::File(error));
+                None
+            }
+            Err(OpenError::Decoder { decoder, error }) => {
+                failed(Some(decoder), TrackFailure::Open(error));
+                None
+            }
+        }
+    }
+
+    /// Makes `track` the current one and marks where its audio starts. With
+    /// no track, marks the end of the stream.
+    fn start(&mut self, track: Option<Open>) {
+        self.current_done = false;
+        match &track {
+            Some(open) => {
+                self.stream_ended = false;
+                self.marker(StreamMarker::TrackStart {
+                    at_frame: self.frames_written,
+                    track: open.track,
+                });
+            }
+            None if !self.stream_ended => {
+                self.stream_ended = true;
+                self.marker(StreamMarker::EndOfStream {
+                    at_frame: self.frames_written,
+                });
+            }
+            None => {}
+        }
+        self.current = track;
+    }
+
+    /// Ends the current track where the stream now stands.
+    fn end_current(&mut self) {
+        if let Some(ended) = self.current.take() {
+            self.marker(StreamMarker::TrackEnd {
+                at_frame: self.frames_written,
+                track: ended.track,
+            });
+        }
+    }
+
+    /// Handles one command. Returns false when the thread should end.
+    fn handle(&mut self, command: DecodeCommand) -> bool {
+        match command {
+            DecodeCommand::Play(request) => {
+                // Audio of the track being replaced that has not reached the
+                // buffer yet is dropped.
+                self.pending.clear();
+                self.pending_written = 0;
+                self.end_current();
+                self.next = None;
+                self.next_request = None;
+                self.stream_ended = false;
+                let opened = self.open(&request);
+                self.start(opened);
+            }
+            DecodeCommand::SetNext(request) => {
+                // A track already opened ahead is kept only if it is still
+                // the one wanted.
+                let kept = matches!(
+                    (&self.next, &request),
+                    (Some(open), Some(request)) if open.track == request.id
+                );
+                if !kept {
+                    self.next = None;
+                    self.next_request = request;
+                }
+            }
+            DecodeCommand::Shutdown => return false,
+        }
+        true
+    }
+
+    /// Does one piece of work. Returns false when there was nothing to do but
+    /// wait for room in the decoded-audio buffer.
+    fn step(&mut self) -> bool {
+        self.open_next_ahead();
+
+        if !self.pending.is_empty() && !self.write_pending() {
+            return false;
+        }
+        if self.current_done {
+            self.end_current();
+            let following = self.next.take().or_else(|| {
+                let request = self.next_request.take()?;
+                self.open(&request)
+            });
+            self.start(following);
+            return true;
+        }
+        self.decode_block();
+        true
+    }
+
+    /// Opens the next track while the current one is still playing, so that
+    /// it is ready when the current one ends.
+    fn open_next_ahead(&mut self) {
+        if self.current.is_some()
+            && self.next.is_none()
+            && let Some(request) = self.next_request.take()
+        {
+            self.next = self.open(&request);
+        }
+    }
+
+    /// Writes as much pending audio as the decoded-audio buffer has room for.
+    /// Returns whether all of it has been written.
+    fn write_pending(&mut self) -> bool {
+        let channels = usize::from(self.setup.format.channels.max(1));
+        let waiting = &self.pending[self.pending_written..];
+        let room = self.setup.decoded.slots() / channels * channels;
+        let count = waiting.len().min(room);
+        if count > 0 {
+            let chunk = self
+                .setup
+                .decoded
+                .write_chunk_uninit(count)
+                .expect("no more than the slots just counted are written");
+            chunk.fill_from_iter(waiting[..count].iter().copied());
+            self.pending_written += count;
+            self.frames_written += (count / channels) as u64;
+        }
+        if self.pending_written == self.pending.len() {
+            self.pending.clear();
+            self.pending_written = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Decodes one block of the current track into `pending`.
+    fn decode_block(&mut self) {
+        let Some(open) = &mut self.current else {
+            return;
+        };
+        let start = Instant::now();
+        let result = open.instance.decode(DECODE_FRAMES);
+        open.decode_time += start.elapsed();
+
+        let event = match result {
+            Ok(block) if block.is_empty() => Some(DecodeEvent::TrackDecoded { track: open.track }),
+            Ok(block) => {
+                let frames = block.len() as u64 / u64::from(open.source_channels.max(1));
+                open.audio_time +=
+                    Duration::from_micros(frames * 1_000_000 / u64::from(open.source_rate.max(1)));
+                open.converter.push(&block, &mut self.pending);
+                None
+            }
+            Err(error) => Some(DecodeEvent::TrackFailed {
+                track: open.track,
+                decoder: Some(open.decoder.clone()),
+                failure: TrackFailure::Decode(error),
+            }),
+        };
+        match event {
+            Some(event) => {
+                // The end of the track, by its own account or by failure.
+                // What it produced until now is kept and plays out.
+                open.converter.finish(&mut self.pending);
+                self.current_done = true;
+                self.event(event);
+            }
+            None => self.judge_speed(),
+        }
+    }
+
+    /// Reports the current decoder as slow when it produces audio more slowly
+    /// than it plays and the reader has emptied the decoded-audio buffer.
+    fn judge_speed(&mut self) {
+        let buffer_empty = self.setup.decoded.slots() == self.setup.decoded.buffer().capacity();
+        let Some(open) = &mut self.current else {
+            return;
+        };
+        let slow = open.audio_time >= SPEED_JUDGED_AFTER && open.decode_time > open.audio_time;
+        if slow && buffer_empty && !open.slow_reported {
+            open.slow_reported = true;
+            let event = DecodeEvent::DecoderSlow {
+                track: open.track,
+                decoder: open.decoder.clone(),
+                speed: open.audio_time.as_secs_f32() / open.decode_time.as_secs_f32(),
+            };
+            self.event(event);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use softaux_plugin_host::catalog::{Origin, load_package};
+    use softaux_plugin_host::decoder::PluginError;
+    use softaux_plugin_host::decoders::CompiledDecoder;
+    use softaux_plugin_host::engine;
+    use softaux_plugin_host::package::{PACKAGE_EXTENSION, PackageLimits};
+    use softaux_plugin_host::sandbox::Failure;
+    use softaux_test_fixtures::Fixture;
+    use softaux_test_fixtures::model::{faulty_decoder, sxpcm, sxtone};
+    use tempfile::TempDir;
+    use wasmtime::component::Component;
+
+    use super::*;
+
+    const STEREO_48K: PipelineFormat = PipelineFormat {
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// A decode thread over the fixture decoders, with the far ends of its
+    /// buffer and queues.
+    struct Rig {
+        directory: TempDir,
+        commands: mpsc::Sender<DecodeCommand>,
+        events: mpsc::Receiver<DecodeEvent>,
+        decoded: rtrb::Consumer<f32>,
+        markers: rtrb::Consumer<StreamMarker>,
+        thread: Option<JoinHandle<()>>,
+        next_id: u64,
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = self.commands.send(DecodeCommand::Shutdown);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    struct RigOptions {
+        format: PipelineFormat,
+        buffer_frames: usize,
+        decode_limit: Duration,
+        faulty_params: Vec<ParamValue>,
+    }
+
+    impl Default for RigOptions {
+        fn default() -> Self {
+            Self {
+                format: STEREO_48K,
+                buffer_frames: 1 << 19,
+                decode_limit: Duration::from_secs(20),
+                faulty_params: Vec::new(),
+            }
+        }
+    }
+
+    fn rig(options: RigOptions) -> Rig {
+        let directory = TempDir::new().unwrap();
+        let runtime = Arc::new(PluginRuntime::new(engine::new().unwrap()).unwrap());
+        let compiled = [
+            Fixture::PcmDecoder,
+            Fixture::ToneDecoder,
+            Fixture::FaultyDecoder,
+        ]
+        .into_iter()
+        .map(|fixture| {
+            let package = directory
+                .path()
+                .join(format!("{}.{PACKAGE_EXTENSION}", fixture.id()));
+            std::fs::write(&package, fixture.package()).unwrap();
+            let (plugin, component) = load_package(&package, &PackageLimits::default()).unwrap();
+            CompiledDecoder {
+                plugin,
+                origin: Origin::Bundled,
+                package,
+                component: Component::new(runtime.engine(), component).unwrap(),
+            }
+        })
+        .collect();
+        let mut decoders = Decoders::new(compiled);
+        decoders.times.decode = options.decode_limit;
+
+        let channels = usize::from(options.format.channels);
+        let (decoded_in, decoded) = rtrb::RingBuffer::new(options.buffer_frames * channels);
+        let (markers_in, markers) = rtrb::RingBuffer::new(256);
+        let (commands, commands_out) = mpsc::channel();
+        let (events_in, events) = mpsc::channel();
+        let faulty_params = options.faulty_params;
+        let thread = spawn(DecodeSetup {
+            runtime,
+            decoders: Arc::new(RwLock::new(decoders)),
+            params: Arc::new(move |id| {
+                if id == Fixture::FaultyDecoder.id() {
+                    faulty_params.clone()
+                } else {
+                    Vec::new()
+                }
+            }),
+            format: options.format,
+            decoded: decoded_in,
+            markers: markers_in,
+            commands: commands_out,
+            events: events_in,
+        });
+        Rig {
+            directory,
+            commands,
+            events,
+            decoded,
+            markers,
+            thread: Some(thread),
+            next_id: 1,
+        }
+    }
+
+    impl Rig {
+        /// Writes a file into the rig's directory and returns a request for it.
+        fn track(&mut self, name: &str, contents: &[u8]) -> TrackRequest {
+            let path = self.directory.path().join(name);
+            std::fs::write(&path, contents).unwrap();
+            let id = self.next_id;
+            self.next_id += 1;
+            TrackRequest {
+                id,
+                path,
+                subsong: 0,
+            }
+        }
+
+        fn send(&self, command: DecodeCommand) {
+            self.commands.send(command).unwrap();
+        }
+
+        /// The events up to and including the first that `last` accepts.
+        fn events_until(&self, last: impl Fn(&DecodeEvent) -> bool) -> Vec<DecodeEvent> {
+            let mut events = Vec::new();
+            loop {
+                let event = self
+                    .events
+                    .recv_timeout(WAIT)
+                    .expect("the decode thread reports within the wait");
+                let done = last(&event);
+                events.push(event);
+                if done {
+                    return events;
+                }
+            }
+        }
+
+        /// Reads until the stream has ended, and returns all the audio and all
+        /// the markers written.
+        fn stream(&mut self) -> (Vec<f32>, Vec<StreamMarker>) {
+            let mut audio = Vec::new();
+            let mut markers = Vec::new();
+            let deadline = Instant::now() + WAIT;
+            while !matches!(markers.last(), Some(StreamMarker::EndOfStream { .. })) {
+                assert!(
+                    Instant::now() < deadline,
+                    "the stream did not end: {markers:?}"
+                );
+                audio.extend(self.read_all());
+                match self.markers.pop() {
+                    Ok(marker) => markers.push(marker),
+                    Err(_) => thread::sleep(Duration::from_millis(1)),
+                }
+            }
+            audio.extend(self.read_all());
+            (audio, markers)
+        }
+
+        fn read_all(&mut self) -> Vec<f32> {
+            let count = self.decoded.slots();
+            self.decoded
+                .read_chunk(count)
+                .unwrap()
+                .into_iter()
+                .collect()
+        }
+
+        /// Reads exactly `samples` samples, waiting for them to arrive.
+        fn read(&mut self, samples: usize) -> Vec<f32> {
+            let mut audio = Vec::with_capacity(samples);
+            let deadline = Instant::now() + WAIT;
+            while audio.len() < samples {
+                assert!(
+                    Instant::now() < deadline,
+                    "only {} samples arrived",
+                    audio.len()
+                );
+                let count = self.decoded.slots().min(samples - audio.len());
+                if count == 0 {
+                    thread::sleep(Duration::from_millis(1));
+                } else {
+                    audio.extend(self.decoded.read_chunk(count).unwrap());
+                }
+            }
+            audio
+        }
+    }
+
+    fn pcm(sample_rate: u32, channels: u16, bits: u16, samples: &[i32]) -> Vec<u8> {
+        let header = sxpcm::Header {
+            sample_rate,
+            channels,
+            bits_per_sample: bits,
+            frames: (samples.len() / usize::from(channels)) as u64,
+            tags: Vec::new(),
+            picture: None,
+        };
+        sxpcm::write_file(&header, samples)
+    }
+
+    /// Stereo samples, frame by frame, that range over all of `bits`.
+    fn stereo_ramp(bits: u16, frames: usize) -> Vec<i32> {
+        let top = (1i32 << (bits - 1)) - 1;
+        (0..frames as i32)
+            .flat_map(|frame| [top - (frame * 3) % top, (frame * 5) % top - top])
+            .collect()
+    }
+
+    /// Where two streams of audio first differ, or `None` when they are the
+    /// same. Compared this way so that a failure names one position and does
+    /// not print both streams.
+    fn first_difference(actual: &[f32], expected: &[f32]) -> Option<String> {
+        if actual.len() != expected.len() {
+            return Some(format!(
+                "{} samples, expected {}",
+                actual.len(),
+                expected.len()
+            ));
+        }
+        actual
+            .iter()
+            .zip(expected)
+            .position(|(actual, expected)| actual != expected)
+            .map(|index| format!("sample {index}: {} and {}", actual[index], expected[index]))
+    }
+
+    fn as_f32(samples: &[i32], bits: u16) -> Vec<f32> {
+        samples
+            .iter()
+            .map(|sample| sxpcm::sample_to_f32(*sample, bits))
+            .collect()
+    }
+
+    fn tone() -> Vec<u8> {
+        sxtone::write_file(&[sxtone::Subsong {
+            period_at_48k: 96,
+            amplitude: 0.5,
+        }])
+    }
+
+    /// What the tone fixture renders, frame by frame, for stereo.
+    fn tone_frames(sample_rate: u32, frames: usize) -> Vec<f32> {
+        let subsong = sxtone::parse(&tone()).unwrap()[0];
+        (0..frames as u64)
+            .flat_map(|frame| [sxtone::sample(subsong, sample_rate, frame); 2])
+            .collect()
+    }
+
+    fn failure_of(events: &[DecodeEvent]) -> Option<&TrackFailure> {
+        events.iter().find_map(|event| match event {
+            DecodeEvent::TrackFailed { failure, .. } => Some(failure),
+            _ => None,
+        })
+    }
+
+    fn is_end_of(track: u64) -> impl Fn(&DecodeEvent) -> bool {
+        move |event| {
+            matches!(
+                event,
+                DecodeEvent::TrackDecoded { track: ended } | DecodeEvent::TrackFailed { track: ended, .. }
+                    if *ended == track
+            )
+        }
+    }
+
+    #[test]
+    fn sixteen_bit_file_in_the_output_format_reaches_the_buffer_bit_for_bit() {
+        let mut rig = rig(RigOptions::default());
+        let samples = stereo_ramp(16, 5000);
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &samples));
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.stream().0, &as_f32(&samples, 16)),
+            None
+        );
+    }
+
+    #[test]
+    fn twenty_four_bit_file_in_the_output_format_reaches_the_buffer_bit_for_bit() {
+        let mut rig = rig(RigOptions::default());
+        let samples = stereo_ramp(24, 5000);
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 24, &samples));
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.stream().0, &as_f32(&samples, 24)),
+            None
+        );
+    }
+
+    #[test]
+    fn file_at_another_rate_arrives_at_the_output_rate() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("a.sxpcm", &pcm(44_100, 2, 16, &stereo_ramp(16, 4410)));
+
+        rig.send(DecodeCommand::Play(track));
+
+        // A tenth of a second, which at 48 kHz stereo is 9600 samples.
+        assert_eq!(rig.stream().0.len(), 9600);
+    }
+
+    #[test]
+    fn mono_file_arrives_in_both_channels_of_a_stereo_output() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("a.sxpcm", &pcm(48_000, 1, 16, &[8192, 16384]));
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(rig.stream().0, [0.25, 0.25, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn synthesizing_decoder_is_given_the_output_format_and_its_audio_arrives_sample_for_sample() {
+        let format = PipelineFormat {
+            sample_rate: 96_000,
+            channels: 2,
+        };
+        let mut rig = rig(RigOptions {
+            format,
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxtone", &tone());
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.read(20_000), &tone_frames(96_000, 10_000)),
+            None
+        );
+    }
+
+    #[test]
+    fn source_without_a_length_keeps_producing_audio() {
+        let mut rig = rig(RigOptions {
+            buffer_frames: 4096,
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxtone", &tone());
+
+        rig.send(DecodeCommand::Play(track));
+
+        // Ten seconds of audio, read through a buffer that holds a fraction
+        // of a second.
+        assert_eq!(
+            rig.read(960_000)[950_000..],
+            tone_frames(48_000, 480_000)[950_000..]
+        );
+    }
+
+    #[test]
+    fn opened_track_is_reported_with_its_decoder_and_format() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("a.sxpcm", &pcm(44_100, 1, 16, &[1, 2, 3]));
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(|event| matches!(event, DecodeEvent::TrackOpened { .. }));
+        let DecodeEvent::TrackOpened {
+            track,
+            decoder,
+            info,
+            ..
+        } = &events[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (*track, decoder.as_str(), info.sample_rate, info.frames),
+            (1, Fixture::PcmDecoder.id(), 44_100, Some(3))
+        );
+    }
+
+    #[test]
+    fn file_is_opened_and_its_decoder_created_on_the_decode_thread() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("a.sxpcm", &pcm(48_000, 1, 16, &[1]));
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(|event| matches!(event, DecodeEvent::TrackOpened { .. }));
+        assert!(matches!(
+            &events[0],
+            DecodeEvent::TrackOpened { thread, .. } if thread == THREAD_NAME
+        ));
+    }
+
+    #[test]
+    fn track_decoded_to_its_end_is_reported_as_decoded() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("a.sxpcm", &pcm(48_000, 1, 16, &[1, 2, 3]));
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert_eq!(events.last(), Some(&DecodeEvent::TrackDecoded { track: 1 }));
+    }
+
+    #[test]
+    fn next_track_follows_the_current_one_without_a_frame_between_them() {
+        let mut rig = rig(RigOptions::default());
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &[100, 200, 300, 400]));
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[500, 600]));
+
+        rig.send(DecodeCommand::Play(first));
+        rig.send(DecodeCommand::SetNext(Some(second)));
+
+        assert_eq!(rig.stream().0, as_f32(&[100, 200, 300, 400, 500, 600], 16));
+    }
+
+    #[test]
+    fn markers_place_each_track_at_its_frames_in_the_stream() {
+        let mut rig = rig(RigOptions::default());
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &[100, 200, 300, 400]));
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[500, 600]));
+
+        rig.send(DecodeCommand::Play(first));
+        rig.send(DecodeCommand::SetNext(Some(second)));
+
+        assert_eq!(
+            rig.stream().1,
+            [
+                StreamMarker::TrackStart {
+                    at_frame: 0,
+                    track: 1
+                },
+                StreamMarker::TrackEnd {
+                    at_frame: 2,
+                    track: 1
+                },
+                StreamMarker::TrackStart {
+                    at_frame: 2,
+                    track: 2
+                },
+                StreamMarker::TrackEnd {
+                    at_frame: 3,
+                    track: 2
+                },
+                StreamMarker::EndOfStream { at_frame: 3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn tracks_of_different_rates_join_at_the_output_rate() {
+        let mut rig = rig(RigOptions::default());
+        let first = rig.track("a.sxpcm", &pcm(44_100, 2, 16, &stereo_ramp(16, 4410)));
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 100)));
+
+        rig.send(DecodeCommand::Play(first));
+        rig.send(DecodeCommand::SetNext(Some(second)));
+
+        // The first track is 4800 frames at the output rate; the second
+        // follows it untouched.
+        assert_eq!(
+            first_difference(&rig.stream().0[9600..], &as_f32(&stereo_ramp(16, 100), 16)),
+            None
+        );
+    }
+
+    #[test]
+    fn missing_file_fails_the_track_as_a_file_error() {
+        let rig = rig(RigOptions::default());
+        let track = TrackRequest {
+            id: 7,
+            path: rig.directory.path().join("gone.sxpcm"),
+            subsong: 0,
+        };
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(7));
+        assert!(matches!(failure_of(&events), Some(TrackFailure::File(_))));
+    }
+
+    #[test]
+    fn file_no_decoder_accepts_fails_the_track_as_no_decoder() {
+        let mut rig = rig(RigOptions::default());
+        let track = rig.track("notes.txt", b"just text");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert_eq!(failure_of(&events), Some(&TrackFailure::NoDecoder));
+    }
+
+    #[test]
+    fn open_refused_by_the_decoder_fails_the_track_with_the_decoders_error() {
+        let mut rig = rig(RigOptions {
+            faulty_params: vec![ParamValue::Choice(faulty_decoder::Mode::OpenFails.choice())],
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert_eq!(
+            failure_of(&events),
+            Some(&TrackFailure::Open(DecodeError::Plugin(
+                PluginError::BadData("fixture: open fails".into())
+            )))
+        );
+    }
+
+    fn faulty_after(mode: faulty_decoder::Mode, good_frames: i32) -> Vec<ParamValue> {
+        vec![
+            ParamValue::Choice(mode.choice()),
+            ParamValue::Integer(0),
+            ParamValue::Integer(good_frames),
+        ]
+    }
+
+    #[test]
+    fn error_mid_track_fails_the_track_with_the_decoders_error() {
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::ErrorMidTrack, 100),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert_eq!(
+            failure_of(&events),
+            Some(&TrackFailure::Decode(DecodeError::Plugin(
+                PluginError::BadData("fixture: error mid-track".into())
+            )))
+        );
+    }
+
+    #[test]
+    fn audio_decoded_before_a_fault_is_followed_directly_by_the_next_track() {
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::ErrorMidTrack, 100),
+            ..RigOptions::default()
+        });
+        let failing = rig.track("a.sxfault", b"");
+        let following = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[8192, 8192]));
+
+        rig.send(DecodeCommand::Play(failing));
+        rig.send(DecodeCommand::SetNext(Some(following)));
+
+        let mut expected = vec![faulty_decoder::SAMPLE; 200];
+        expected.extend([0.25, 0.25]);
+        assert_eq!(rig.stream().0, expected);
+    }
+
+    #[test]
+    fn trap_mid_track_fails_the_track_as_a_trap() {
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::TrapMidTrack, 100),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert!(matches!(
+            failure_of(&events),
+            Some(TrackFailure::Decode(DecodeError::Failed(Failure::Trap(_))))
+        ));
+    }
+
+    #[test]
+    fn malformed_block_fails_the_track_as_a_malformed_block() {
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::MalformedBlock, 100),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert!(matches!(
+            failure_of(&events),
+            Some(TrackFailure::Decode(DecodeError::MalformedBlock { .. }))
+        ));
+    }
+
+    #[test]
+    fn decode_call_that_does_not_return_fails_the_track_with_its_time_limit() {
+        let limit = Duration::from_millis(50);
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::Hang, 100),
+            decode_limit: limit,
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let events = rig.events_until(is_end_of(1));
+        assert_eq!(
+            failure_of(&events),
+            Some(&TrackFailure::Decode(DecodeError::Failed(
+                Failure::TimeLimit { limit }
+            )))
+        );
+    }
+
+    #[test]
+    fn next_track_given_after_one_failed_to_open_follows_the_current_track() {
+        // A buffer too small for the first track, so that it is still being
+        // decoded while the next one is replaced.
+        let mut rig = rig(RigOptions {
+            buffer_frames: 1024,
+            ..RigOptions::default()
+        });
+        let first_samples = stereo_ramp(16, 20_000);
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &first_samples));
+        let failing = rig.track("notes.txt", b"just text");
+        let following = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[8192, 8192]));
+
+        rig.send(DecodeCommand::Play(first));
+        rig.send(DecodeCommand::SetNext(Some(failing)));
+        rig.events_until(is_end_of(2));
+        rig.send(DecodeCommand::SetNext(Some(following)));
+
+        let mut expected = as_f32(&first_samples, 16);
+        expected.extend([0.25, 0.25]);
+        assert_eq!(first_difference(&rig.stream().0, &expected), None);
+    }
+
+    #[test]
+    fn decoder_slower_than_real_time_with_the_buffer_empty_is_reported_by_name() {
+        let mut rig = rig(RigOptions {
+            // Enough work per frame that a block takes longer to decode than
+            // it lasts.
+            faulty_params: vec![
+                ParamValue::Choice(faulty_decoder::Mode::Slow.choice()),
+                ParamValue::Integer(40_000),
+                ParamValue::Integer(0),
+            ],
+            decode_limit: Duration::from_secs(120),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        let slow = loop {
+            // The reader takes everything at once, as a starved render thread would.
+            rig.read_all();
+            match rig.events.recv_timeout(Duration::from_millis(5)) {
+                Ok(DecodeEvent::DecoderSlow { decoder, speed, .. }) => {
+                    break (decoder, speed < 1.0);
+                }
+                Ok(DecodeEvent::TrackDecoded { .. }) => panic!("the track ended without a report"),
+                _ => {}
+            }
+        };
+        assert_eq!(slow, (Fixture::FaultyDecoder.id().to_owned(), true));
+    }
+}

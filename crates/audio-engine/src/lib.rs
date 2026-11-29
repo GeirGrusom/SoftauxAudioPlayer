@@ -4,5 +4,7 @@
 //!
 //! Design: "Audio Pipeline and Threading" in Nornheim Architect.
 
+pub mod convert;
+pub mod decode;
 pub mod output;
 pub mod output_device;

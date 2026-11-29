@@ -19,4 +19,5 @@ pub mod io;
 pub mod manifest;
 mod native_code;
 pub mod package;
+pub mod params;
 pub mod sandbox;
