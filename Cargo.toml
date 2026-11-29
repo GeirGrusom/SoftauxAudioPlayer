@@ -38,13 +38,25 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "unstable-wgpu-30",
 ] }
 
-# Building and packaging the test fixture plugins. wit-component follows the
+# General-purpose dependencies. Versions here are ordinary semver ranges; only
+# the three above are pinned exactly.
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+toml = "1"
+
+# Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
 # version of the WebAssembly tooling that Wasmtime itself depends on.
 wit-component = "0.263"
+wit-parser = "0.263"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Shared with the fixture plugins, which live in their own workspace.
 softaux-fixture-model = { path = "fixtures/model" }
+
+# Workspace crates.
+softaux-test-fixtures = { path = "crates/test-fixtures" }
 
 [workspace.lints.rust]
 # Unsafe code is denied everywhere by default. A module that needs it opts in

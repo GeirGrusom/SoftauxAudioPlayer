@@ -4485,7 +4485,15 @@ version = "0.1.0"
 name = "softaux-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "semver",
+ "serde",
+ "softaux-test-fixtures",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
  "wasmtime",
+ "wit-parser",
+ "zip",
 ]
 
 [[package]]

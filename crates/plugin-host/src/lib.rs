@@ -5,3 +5,7 @@
 //! Design: "Plugin System Design" in Nornheim Architect.
 
 pub mod bindings;
+pub mod catalog;
+pub mod component;
+pub mod manifest;
+pub mod package;
