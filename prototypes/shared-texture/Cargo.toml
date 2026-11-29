@@ -1,0 +1,20 @@
+[package]
+name = "prototype-shared-texture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Keep in step with the pins in the player's root Cargo.toml.
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg-wgpu",
+    "unstable-wgpu-30",
+] }
+wgpu = "=30.0.2"
+pollster = "0.4"
+
+# A prototype, kept out of the player's workspace.
+[workspace]
