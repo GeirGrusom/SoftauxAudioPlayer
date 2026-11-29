@@ -41,6 +41,7 @@ work over.
 | Formatting | `cargo fmt --all --check` |
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
+| Fixture plugins | The same three commands with `--manifest-path fixtures/Cargo.toml`; see `.github/workflows/ci.yml` for the exact packages and target |
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
@@ -58,7 +59,10 @@ CI also compiles the workspace on Windows and macOS.
 | `crates/visualization-host` | Analysis frames, visualizer scheduling, the WebGPU interface |
 | `crates/library` | Sources, tags, cover art, playlists |
 | `crates/platform` | Operating system layers behind platform-neutral interfaces |
+| `crates/test-fixtures` | Builds the fixture plugins and hands them to tests |
 | `wit` | The plugin interface package `softaux:plugin` |
+| `fixtures` | Test fixture plugins, a workspace of their own built for WebAssembly. Never shipped |
+| `prototypes` | The experiments that settled open design questions, with their write-ups |
 
 Code that depends on an operating system belongs in `crates/platform` and
 nowhere else.

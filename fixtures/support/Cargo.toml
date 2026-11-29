@@ -1,0 +1,12 @@
+[package]
+name = "softaux-fixture-support"
+description = "Guest-side support for the test fixture plugins: the block arena allocator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

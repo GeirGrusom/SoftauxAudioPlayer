@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Prototypes are self-contained experiments with their own manifests.
-exclude = ["prototypes"]
+# The fixture plugins are a workspace of their own, built for WebAssembly by
+# crates/test-fixtures. Prototypes are self-contained experiments.
+exclude = ["fixtures", "prototypes"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,6 +37,14 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "renderer-femtovg-wgpu",
     "unstable-wgpu-30",
 ] }
+
+# Building and packaging the test fixture plugins. wit-component follows the
+# version of the WebAssembly tooling that Wasmtime itself depends on.
+wit-component = "0.263"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Shared with the fixture plugins, which live in their own workspace.
+softaux-fixture-model = { path = "fixtures/model" }
 
 [workspace.lints.rust]
 # Unsafe code is denied everywhere by default. A module that needs it opts in

@@ -1,0 +1,12 @@
+[package]
+name = "softaux-fixture-model"
+description = "File formats and reference behaviour of the test fixture plugins, shared with the tests that use them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

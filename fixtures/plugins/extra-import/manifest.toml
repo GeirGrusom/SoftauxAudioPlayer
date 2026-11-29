@@ -1,0 +1,8 @@
+[plugin]
+id = "org.softaux.fixture.extra-import"
+name = "Fixture: extra import"
+version = "0.0.0"
+kind = "dsp"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Imports an interface outside the dsp-plugin world and must be rejected."

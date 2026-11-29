@@ -1,0 +1,19 @@
+[plugin]
+id = "org.softaux.fixture.tone-decoder"
+name = "Fixture: SXTONE synthesizer"
+version = "0.0.0"
+kind = "decoder"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Synthesizes a tone at the output rate; no length, no seeking, several subsongs."
+
+[limits]
+memory_mib = 16
+
+[decoder]
+extensions = ["sxtone"]
+media_types = ["audio/x-sxtone"]
+
+[[decoder.formats]]
+name = "SXTONE"
+description = "Synthesized test tone"

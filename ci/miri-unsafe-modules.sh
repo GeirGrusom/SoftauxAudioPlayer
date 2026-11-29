@@ -3,7 +3,12 @@
 #
 # A module opts in with `#[allow(unsafe_code, reason = "...")]` (or `expect`).
 # This script finds the source files that do so and runs the unit tests of each
-# one's module with `cargo miri test`. A test that Miri cannot execute (foreign
+# one's module with `cargo miri test`.
+#
+# It looks in the player's crates and in the library crates of the fixture
+# workspace. The fixture plugins themselves are not included: their only unsafe
+# code is the bindings wit-bindgen generates, and they are built only for
+# WebAssembly. A test that Miri cannot execute (foreign
 # calls, generated machine code) is marked `#[cfg_attr(miri, ignore)]` with the
 # reason next to it.
 #
@@ -17,7 +22,7 @@ cd "$(dirname "$0")/.."
 
 # Source files with a line that names the unsafe_code lint, comments excluded.
 mapfile -t files < <(
-    grep -rnE '\bunsafe_code\b' crates --include='*.rs' \
+    grep -rnE '\bunsafe_code\b' crates fixtures/model fixtures/support --include='*.rs' \
         | grep -vE '^[^:]+:[0-9]+:\s*//' \
         | cut -d: -f1 \
         | sort -u
@@ -43,6 +48,9 @@ for file in "${files[@]}"; do
     module="${module//\//::}"
 
     command=(cargo "+$toolchain" miri test --package "$package")
+    if [[ "$file" == fixtures/* ]]; then
+        command+=(--manifest-path fixtures/Cargo.toml)
+    fi
     if [ -n "$module" ]; then
         command+=(-- "$module::")
     fi
