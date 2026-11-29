@@ -11,6 +11,7 @@ pub mod component;
 pub mod decoder;
 pub mod decoder_registry;
 pub mod decoders;
+pub mod dsp;
 pub mod engine;
 pub mod host_state;
 pub mod io;
