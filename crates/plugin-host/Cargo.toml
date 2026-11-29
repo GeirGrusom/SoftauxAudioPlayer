@@ -1,0 +1,15 @@
+[package]
+name = "softaux-plugin-host"
+description = "Plugin Host: WebAssembly plugin packages, sandbox, limits and instance lifecycle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+wasmtime.workspace = true
+
+[lints]
+workspace = true

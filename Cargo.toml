@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/GeirGrusom/SoftauxAudioPlayer"
+publish = false
+
+[workspace.dependencies]
+# The three dependencies the architecture is built on are pinned to exact
+# versions, here and nowhere else. They are upgraded deliberately:
+#
+# - Wasmtime: an upgrade invalidates every compiled-plugin cache.
+# - wgpu and Slint must agree. Slint 1.19 supports wgpu 30 through its
+#   `unstable-wgpu-30` feature; change the two together.
+# - `slint-build`, when it is added, takes exactly the same version as `slint`.
+wasmtime = { version = "=51.0.0", default-features = false, features = [
+    "std",
+    "runtime",
+    "cranelift",
+    "component-model",
+    "parallel-compilation",
+] }
+wgpu = "=30.0.2"
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "accessibility",
+    "backend-winit",
+    "renderer-femtovg-wgpu",
+    "unstable-wgpu-30",
+] }
+
+[workspace.lints.rust]
+# Unsafe code is denied everywhere by default. A module that needs it opts in
+# with `#[allow(unsafe_code, reason = "...")]` on the smallest item possible.
+# See CLAUDE.md for when that is acceptable.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Every unsafe block states its invariants; every unsafe fn documents its contract.
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+# An `allow` or `expect` must say why, which is what makes the unsafe opt-in explicit.
+allow_attributes_without_reason = "deny"
