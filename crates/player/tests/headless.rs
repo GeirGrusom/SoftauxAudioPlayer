@@ -11,6 +11,34 @@ use softaux_test_fixtures::Fixture;
 use softaux_test_fixtures::model::sxpcm;
 use tempfile::TempDir;
 
+/// A player that is running.
+struct Running {
+    player: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+impl Running {
+    /// The lines printed up to and including the first that `done` accepts.
+    fn lines_until(&mut self, done: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Ok(line) = self.lines.recv_timeout(Duration::from_secs(30)) {
+            let last = done(&line);
+            lines.push(line);
+            if last {
+                break;
+            }
+        }
+        lines
+    }
+
+    fn quit(mut self) {
+        self.stdin.write_all(b"quit\n").unwrap();
+        drop(self.stdin);
+        self.player.wait().unwrap();
+    }
+}
+
 /// A directory with the fixture decoder installed and a short file to play.
 struct Setup {
     directory: TempDir,
@@ -43,6 +71,41 @@ impl Setup {
         Self { directory }
     }
 
+    /// Starts the player on `files`, with `extra` arguments.
+    fn start(&self, extra: &[&std::ffi::OsStr], files: &[&str]) -> Running {
+        let mut player = Command::new(env!("CARGO_BIN_EXE_softaux-player"))
+            .arg("--headless")
+            .arg("--no-sound")
+            .arg("--no-desktop")
+            .arg("--plugins")
+            .arg(self.directory.path().join("plugins"))
+            .arg("--cache")
+            .arg(self.directory.path().join("cache"))
+            .arg("--config")
+            .arg(self.directory.path().join("config"))
+            .args(extra)
+            .args(files.iter().map(|file| self.directory.path().join(file)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = player.stdin.take().unwrap();
+        let stdout = BufReader::new(player.stdout.take().unwrap());
+        let (lines_in, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if lines_in.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Running {
+            player,
+            stdin,
+            lines,
+        }
+    }
+
     /// Runs the player on `files`, gives it `commands` and then waits until
     /// it has printed a line `done` accepts before telling it to quit.
     /// Returns the lines it printed.
@@ -52,43 +115,10 @@ impl Setup {
         commands: &str,
         done: impl Fn(&str) -> bool,
     ) -> Vec<String> {
-        let mut player = Command::new(env!("CARGO_BIN_EXE_softaux-player"))
-            .arg("--headless")
-            .arg("--no-sound")
-            .arg("--plugins")
-            .arg(self.directory.path().join("plugins"))
-            .arg("--cache")
-            .arg(self.directory.path().join("cache"))
-            .arg("--config")
-            .arg(self.directory.path().join("config"))
-            .args(files.iter().map(|file| self.directory.path().join(file)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = player.stdin.take().unwrap();
-        stdin.write_all(commands.as_bytes()).unwrap();
-
-        let stdout = BufReader::new(player.stdout.take().unwrap());
-        let (lines_in, lines_out) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in stdout.lines().map_while(Result::ok) {
-                if lines_in.send(line).is_err() {
-                    return;
-                }
-            }
-        });
-        let mut lines = Vec::new();
-        while let Ok(line) = lines_out.recv_timeout(Duration::from_secs(30)) {
-            let last = done(&line);
-            lines.push(line);
-            if last {
-                break;
-            }
-        }
-        stdin.write_all(b"quit\n").unwrap();
-        drop(stdin);
-        player.wait().unwrap();
+        let mut running = self.start(&[], files);
+        running.stdin.write_all(commands.as_bytes()).unwrap();
+        let lines = running.lines_until(done);
+        running.quit();
         lines
     }
 
@@ -369,4 +399,46 @@ fn saved_file_that_cannot_be_read_is_announced_when_the_player_starts() {
         "the last line was {:?}",
         lines.last()
     );
+}
+
+// A second start
+
+#[test]
+fn file_given_to_a_second_start_is_played_by_the_player_already_running() {
+    let setup = Setup::new();
+    let socket = setup.directory.path().join("instance.sock");
+    let arguments = [
+        std::ffi::OsStr::new("--instance-socket"),
+        socket.as_os_str(),
+    ];
+    let mut first = setup.start(&arguments, &[]);
+    first.lines_until(|line| line.starts_with("transport: "));
+
+    let mut second = setup.start(&arguments, &["half-second.sxpcm"]);
+    second.player.wait().unwrap();
+
+    let lines = first.lines_until(|line| line.starts_with("transport: playing"));
+    first.quit();
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("transport: playing entry=1 duration=0.50 seekable=true")
+    );
+}
+
+#[test]
+fn second_start_ends_successfully_once_its_files_are_handed_over() {
+    let setup = Setup::new();
+    let socket = setup.directory.path().join("instance.sock");
+    let arguments = [
+        std::ffi::OsStr::new("--instance-socket"),
+        socket.as_os_str(),
+    ];
+    let mut first = setup.start(&arguments, &[]);
+    first.lines_until(|line| line.starts_with("transport: "));
+
+    let mut second = setup.start(&arguments, &["half-second.sxpcm"]);
+    let status = second.player.wait().unwrap();
+
+    first.quit();
+    assert_eq!(status.code(), Some(0));
 }

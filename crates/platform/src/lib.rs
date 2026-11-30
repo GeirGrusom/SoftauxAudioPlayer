@@ -10,6 +10,7 @@
 //! a private module per operating system beneath it.
 
 pub mod audio_device;
+pub mod desktop_entry;
 pub mod directories;
 pub mod media_integration;
 pub mod single_instance;

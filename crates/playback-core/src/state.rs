@@ -264,6 +264,25 @@ pub struct State {
     pub presets: Vec<PluginPresets>,
 }
 
+impl State {
+    /// Takes in a change, so that a subscriber's copy of the state follows
+    /// the core's.
+    pub fn apply(&mut self, change: &Change) {
+        match change {
+            Change::Everything(state) => *self = (**state).clone(),
+            Change::Transport(transport) => self.transport = transport.clone(),
+            Change::Queue(queue) => self.queue = queue.clone(),
+            Change::Output(output) => self.output = output.clone(),
+            Change::Chain(chain) => self.chain.clone_from(chain),
+            Change::Visualizer(visualizer) => self.visualizer = visualizer.clone(),
+            Change::Decoders(decoders) => self.decoders.clone_from(decoders),
+            Change::Plugins(plugins) => self.plugins = plugins.clone(),
+            Change::Presets(presets) => self.presets.clone_from(presets),
+            Change::Notice(_) => {}
+        }
+    }
+}
+
 /// What a subscriber is sent: all of the state when it subscribes, and from
 /// then on the part that changed, whole.
 #[derive(Debug, Clone, PartialEq)]

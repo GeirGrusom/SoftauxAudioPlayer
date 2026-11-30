@@ -10,6 +10,7 @@
 
 pub mod control;
 pub mod core;
+pub mod media;
 pub mod persist;
 #[cfg(test)]
 mod plugin_tests;

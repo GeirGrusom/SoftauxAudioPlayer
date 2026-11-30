@@ -4954,7 +4954,9 @@ version = "0.1.0"
 dependencies = [
  "audio_thread_priority",
  "cpal",
+ "tempfile",
  "thiserror 2.0.21",
+ "zbus",
 ]
 
 [[package]]
@@ -4962,6 +4964,7 @@ name = "softaux-playback-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "softaux-platform",
  "softaux-plugin-host",
  "tempfile",
  "thiserror 2.0.21",

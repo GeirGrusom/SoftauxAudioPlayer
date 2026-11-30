@@ -3,8 +3,9 @@
 //! Until the user interface exists, the player runs without one:
 //!
 //! ```text
-//! softaux-player --headless [--no-sound] [--bundled-plugins DIR]
-//!                [--plugins DIR] [--cache DIR] [--config DIR] FILE...
+//! softaux-player --headless [--no-sound] [--no-desktop]
+//!                [--bundled-plugins DIR] [--plugins DIR] [--cache DIR]
+//!                [--config DIR] [--instance-socket PATH] FILE...
 //! ```
 //!
 //! and takes commands on standard input; see the `headless` module.
@@ -13,6 +14,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use softaux_platform::directories::AppDirectories;
+use softaux_platform::single_instance::{self, Claim};
+use softaux_player::desktop::APP_ID;
 use softaux_player::headless::{self, Options};
 use softaux_player::plugins::PluginPaths;
 
@@ -24,6 +27,8 @@ fn main() -> ExitCode {
     let mut installed = None;
     let mut cache = None;
     let mut config = None;
+    let mut desktop = true;
+    let mut instance_socket = None;
     let mut files = Vec::new();
     while let Some(argument) = arguments.next() {
         let mut directory = |name: &str| -> Option<PathBuf> {
@@ -40,6 +45,8 @@ fn main() -> ExitCode {
             "--plugins" => installed = directory("--plugins"),
             "--cache" => cache = directory("--cache"),
             "--config" => config = directory("--config"),
+            "--no-desktop" => desktop = false,
+            "--instance-socket" => instance_socket = directory("--instance-socket"),
             "--version" => {
                 println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
@@ -56,6 +63,32 @@ fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
+
+    // If the player is already running, it is given the files and this
+    // start is done.
+    let socket = instance_socket.or_else(|| {
+        desktop
+            .then(|| single_instance::default_socket(APP_ID))
+            .flatten()
+    });
+    let instance = match socket {
+        Some(socket) => {
+            // The running instance may have another working directory.
+            let files: Vec<PathBuf> = files
+                .iter()
+                .map(|file| std::path::absolute(file).unwrap_or_else(|_| file.clone()))
+                .collect();
+            match single_instance::claim(&socket, &files) {
+                Ok(Claim::Forwarded) => return ExitCode::SUCCESS,
+                Ok(Claim::First(listener)) => Some(listener),
+                Err(error) => {
+                    eprintln!("could not look for a running player: {error}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
 
     // The per-user directories are needed only for what was not given.
     let directories = AppDirectories::for_current_user();
@@ -85,6 +118,8 @@ fn main() -> ExitCode {
         },
         config,
         no_sound,
+        desktop,
+        instance,
         files,
     };
     match headless::run(options, std::io::stdin().lock(), std::io::stdout()) {

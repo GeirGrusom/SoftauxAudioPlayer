@@ -20,8 +20,11 @@ use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
-use softaux_playback_core::control::{Control, Parts};
+use softaux_platform::single_instance::InstanceListener;
+use softaux_platform::{desktop_entry, media_integration};
+use softaux_playback_core::control::{Control, Message, Parts};
 use softaux_playback_core::core::{Command, Place, PluginCommand, Target};
+use softaux_playback_core::media::MediaBridge;
 use softaux_playback_core::persist::{self, FileStore};
 use softaux_playback_core::state::{
     ChainSlot, Change, EntryId, ParamValue, Repeat, SlotId, SlotStatus, Transport,
@@ -30,6 +33,7 @@ use softaux_plugin_host::engine as wasm_engine;
 use softaux_plugin_host::sandbox::PluginRuntime;
 
 use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup};
+use crate::desktop;
 use crate::plugins::{self, PluginPaths, Scan};
 use crate::resolver::FileResolver;
 
@@ -39,6 +43,12 @@ pub struct Options {
     pub config: PathBuf,
     /// Play to nobody, at a device's pace.
     pub no_sound: bool,
+    /// Take part in the desktop: media keys and now-playing panel, and the
+    /// desktop entry.
+    pub desktop: bool,
+    /// This is the first instance, and listens here for the files of later
+    /// starts.
+    pub instance: Option<InstanceListener>,
     pub files: Vec<PathBuf>,
 }
 
@@ -170,6 +180,11 @@ pub fn run(
         installed,
         decoders,
     } = plugins::scan(&options.plugins, &workers);
+    let mime_types: Vec<String> = found
+        .installed
+        .iter()
+        .flat_map(|plugin| plugin.media_types.iter().cloned())
+        .collect();
     let decoders = Arc::new(RwLock::new(decoders));
     let decoder_values: DecoderValues = Arc::default();
     let no_sound = options.no_sound;
@@ -231,6 +246,37 @@ pub fn run(
     start_result
         .recv()
         .map_err(|_| "the control thread did not start".to_owned())??;
+
+    // Files a later start is given are queued here, and the first is played.
+    let _listening = options.instance.map(|listener| {
+        let messages = control.sender();
+        listener.listen(move |files| {
+            let _ = messages.send(Message::Command(Command::Add {
+                sources: files,
+                place: Place::End,
+                play: true,
+            }));
+        })
+    });
+    if options.desktop {
+        let identity = desktop::identity(mime_types);
+        // The media keys are a convenience: without them the player plays.
+        let bridge = MediaBridge::start(
+            control.sender(),
+            control.subscribe(),
+            |on_command| media_integration::start(identity, on_command),
+            |_| {},
+        );
+        if let Err(error) = bridge {
+            eprintln!("{error}");
+        }
+        if let (Some(directory), Ok(executable)) = (
+            desktop_entry::applications_directory(),
+            std::env::current_exe(),
+        ) {
+            desktop::keep_entry(control.subscribe(), directory, executable);
+        }
+    }
 
     // State changes are printed as they arrive, by a thread of their own.
     let changes = control.subscribe();
