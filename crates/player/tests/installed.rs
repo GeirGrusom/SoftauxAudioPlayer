@@ -23,14 +23,23 @@ struct Install {
 
 impl Install {
     fn new(bundled: &[(&str, Fixture)]) -> Self {
+        let packages: Vec<(String, Vec<u8>)> = bundled
+            .iter()
+            .map(|(name, fixture)| ((*name).to_owned(), fixture.package().to_vec()))
+            .collect();
+        Self::of_packages(&packages)
+    }
+
+    /// An install tree with these plugin packages, by name, bundled.
+    fn of_packages(bundled: &[(String, Vec<u8>)]) -> Self {
         let directory = TempDir::new().unwrap();
         let at = |name: &str| directory.path().join(name);
         std::fs::write(at("icon.svg"), b"<svg/>").unwrap();
         let plugins: Vec<PathBuf> = bundled
             .iter()
-            .map(|(name, fixture)| {
+            .map(|(name, package)| {
                 let path = at(&format!("{name}.{PACKAGE_EXTENSION}"));
-                std::fs::write(&path, fixture.package()).unwrap();
+                std::fs::write(&path, package).unwrap();
                 path
             })
             .collect();
@@ -147,6 +156,52 @@ fn fresh_install_plays_a_file_with_a_bundled_decoder() {
     assert_eq!(
         lines.last().map(String::as_str),
         Some("transport: playing entry=1 duration=0.50 seekable=true")
+    );
+}
+
+/// An install tree with the plugins the player's build bundles, which
+/// `ci/fetch-plugins.sh` downloads.
+fn with_the_bundled_plugins() -> Install {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/bundled-plugins");
+    let mut packages: Vec<(String, Vec<u8>)> = std::fs::read_dir(&directory)
+        .expect("the bundled plugins are missing: run ci/fetch-plugins.sh")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|end| end.to_str()) == Some(PACKAGE_EXTENSION))
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).unwrap())
+        })
+        .collect();
+    packages.sort();
+    Install::of_packages(&packages)
+}
+
+// nornheim: SOFT-48
+#[test]
+#[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
+fn fresh_install_with_the_bundled_plugins_has_the_flac_decoder() {
+    let install = with_the_bundled_plugins();
+
+    let lines = install.run("", |line| line.starts_with("plugins:"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("plugins: org.softaux.decoder.flac")
+    );
+}
+
+// nornheim: SOFT-48
+#[test]
+#[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
+fn fresh_install_loads_the_bundled_flac_decoder_from_its_precompiled_code() {
+    let install = with_the_bundled_plugins();
+
+    let lines = install.run("", |line| line.starts_with("code:"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("code: 1 precompiled, 0 from the cache, 0 compiled")
     );
 }
 

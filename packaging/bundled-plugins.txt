@@ -1,0 +1,12 @@
+# The plugins that ship with the player. They are built and released in
+# https://github.com/GeirGrusom/SoftauxAudioPlayerPlugins; the player's build
+# downloads the packages named here and bundles them. It builds no plugin.
+#
+# One plugin a line: the release it is taken from, the package's file name in
+# that release, and the SHA-256 the package must have. To bundle another
+# version, change all three: the sum is in the release, beside the package.
+#
+# A plugin is built for one version of the plugin interface. After a change
+# to wit/ the plugins need a release of their own before this file can name
+# one that works.
+flac-decoder-v0.1.0  flac-decoder-0.1.0.softaux-plugin  4faf9181a0b0fe93adf49e638125bcebad081eba1cd8bf544b8ed08908bd8d39

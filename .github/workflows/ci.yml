@@ -80,6 +80,15 @@ jobs:
       # files, which is what Nornheim reads. Every test binary is run even
       # when an earlier one fails, so the results are complete.
       - run: python3 ci/test-trx.py TestResults/workspace.trx --workspace --locked --no-fail-fast
+      # The tests of the plugins the player is bundled with, which need the
+      # released packages: they are downloaded, not built here.
+      - if: ${{ !cancelled() }}
+        run: ci/fetch-plugins.sh
+      - if: ${{ !cancelled() }}
+        run: >-
+          python3 ci/test-trx.py TestResults/bundled.trx
+          --package softaux-player --test bundled_flac --test installed
+          --locked --no-fail-fast -- --ignored
       - if: ${{ !cancelled() }}
         run: >-
           python3 ci/test-trx.py TestResults/fixtures.trx

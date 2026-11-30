@@ -58,9 +58,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.arch }}
-      # The install tree, packed. No decoder plugins are bundled yet: they
-      # are built in their own projects.
-      - run: mkdir -p "$RUNNER_TEMP/plugins"
+      # The plugins the player ships with are released from their own
+      # repository. The ones packaging/bundled-plugins.txt names are
+      # downloaded and checked against the sums recorded there.
+      - run: ci/fetch-plugins.sh "$RUNNER_TEMP/plugins"
+      # The install tree, packed, with those plugins in it.
       - run: ci/package-linux.sh "$RUNNER_TEMP/plugins" ${{ matrix.arch }}
       - name: The binary reports the commit it was built from
         run: |

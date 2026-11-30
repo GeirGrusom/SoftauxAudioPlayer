@@ -4,6 +4,8 @@
 
 #![allow(dead_code, reason = "each test file uses its own part of the rig")]
 
+pub mod flac;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, MutexGuard};
@@ -135,6 +137,10 @@ pub struct Player {
     pub frames_drawn: u64,
     /// Tracks whose tags the Library has read.
     pub tags_read: u64,
+    /// What the Library has answered about tags and pictures, when the
+    /// player was started to keep it.
+    pub library_answers: Vec<LibraryEvent>,
+    keeps_library_answers: bool,
     /// The visualizer draws on the processor, with no GPU: as on the
     /// machines the tests are run on for every change.
     pub software_gpu: bool,
@@ -160,6 +166,30 @@ impl Player {
     /// As [`Player::start`]. Without `recorded` the device keeps nothing of
     /// what it takes, which is what a run of hours needs.
     pub fn start_on(plugins: &[Fixture], recorded: bool) -> Self {
+        Self::start_with(plugins, None, recorded)
+    }
+
+    /// Starts the player with the plugin packages in `bundled` as the ones
+    /// it came with, and none installed by the listener. What the Library
+    /// answers is kept.
+    pub fn start_with_bundled(bundled: &Path) -> Self {
+        let mut player = Self::start_with(&[], Some(bundled), true);
+        player.keeps_library_answers = true;
+        player
+    }
+
+    fn start_with(plugins: &[Fixture], bundled: Option<&Path>, recorded: bool) -> Self {
+        let bundled_packages = bundled.map_or(0, |directory| {
+            std::fs::read_dir(directory)
+                .expect("the directory of bundled plugins is there")
+                .filter(|entry| {
+                    entry.as_ref().is_ok_and(|entry| {
+                        entry.path().extension().and_then(|end| end.to_str())
+                            == Some(PACKAGE_EXTENSION)
+                    })
+                })
+                .count()
+        });
         let alone = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -188,7 +218,7 @@ impl Player {
         let started = startup::start(
             Options {
                 plugins: PluginPaths {
-                    bundled: None,
+                    bundled: bundled.map(Path::to_owned),
                     installed: at("plugins"),
                     cache: at("cache"),
                 },
@@ -214,6 +244,8 @@ impl Player {
             recording,
             frames_drawn: 0,
             tags_read: 0,
+            library_answers: Vec::new(),
+            keeps_library_answers: false,
             software_gpu,
             resizes: 0,
             resized: Instant::now(),
@@ -222,7 +254,7 @@ impl Player {
             _alone: alone,
         };
         player.wait("the plugins to be known", |state| {
-            state.plugins.installed.len() == plugins.len()
+            state.plugins.installed.len() == plugins.len() + bundled_packages
         });
         player
     }
@@ -254,6 +286,14 @@ impl Player {
         for event in self.started.library_events.try_iter() {
             if matches!(event, LibraryEvent::Metadata { result: Ok(_), .. }) {
                 self.tags_read += 1;
+            }
+            if self.keeps_library_answers
+                && matches!(
+                    event,
+                    LibraryEvent::Metadata { .. } | LibraryEvent::CoverArt { .. }
+                )
+            {
+                self.library_answers.push(event);
             }
         }
     }
