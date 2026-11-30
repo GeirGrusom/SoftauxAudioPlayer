@@ -23,7 +23,7 @@ env:
   LINUX_PACKAGES: >-
     pkg-config libfontconfig1-dev libwayland-dev libx11-dev libxkbcommon-dev
     libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
-    libasound2-dev libpipewire-0.3-dev libclang-dev clang
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev
 
 jobs:
   format:

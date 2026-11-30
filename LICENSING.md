@@ -30,6 +30,7 @@ licenses`, using the allow-list in [deny.toml](deny.toml):
 | GPL-3.0-only | The player's own licence; the option taken for Slint |
 | MIT, ISC, Zlib, BSD-2-Clause, BSD-3-Clause, BSL-1.0, Unicode-3.0 | Permissive licences compatible with GPLv3 |
 | Apache-2.0 | Compatible with GPLv3 (not with GPLv2) |
+| MPL-2.0 | Compatible with GPLv3 through its secondary-licence clause, as long as the code is not marked "Incompatible With Secondary Licenses". Used by `audio_thread_priority`, which is not so marked |
 | Apache-2.0 WITH LLVM-exception | Apache-2.0 with an added permission; used by Wasmtime |
 
 Slint's royalty-free and commercial licence identifiers are deliberately not on

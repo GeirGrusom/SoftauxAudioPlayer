@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+audio_thread_priority.workspace = true
 cpal.workspace = true
 thiserror.workspace = true
 

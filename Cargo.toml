@@ -38,6 +38,9 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "unstable-wgpu-30",
 ] }
 
+# Real-time scheduling for the render thread. On Linux it asks RealtimeKit over
+# D-Bus, which is how a desktop program gets it without special privileges.
+audio_thread_priority = "0.38"
 # Audio output on every platform. On Linux it is built with its PipeWire host
 # as well as ALSA; see crates/platform/Cargo.toml.
 cpal = "0.18"

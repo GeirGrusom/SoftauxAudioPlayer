@@ -13,3 +13,4 @@ pub mod audio_device;
 pub mod directories;
 pub mod media_integration;
 pub mod single_instance;
+pub mod thread_priority;

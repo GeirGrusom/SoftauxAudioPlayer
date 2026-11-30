@@ -18,7 +18,7 @@ generated at build time with libclang). On Debian or Ubuntu:
 ```sh
 sudo apt-get install pkg-config libfontconfig1-dev libwayland-dev libx11-dev \
     libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev \
-    libasound2-dev libpipewire-0.3-dev libclang-dev clang
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev
 ```
 
 If libclang is somewhere the build does not find it, point `LIBCLANG_PATH` at
