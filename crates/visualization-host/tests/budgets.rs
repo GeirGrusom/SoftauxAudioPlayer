@@ -41,7 +41,7 @@ fn roomy() -> Budgets {
 }
 
 fn rig(mode: Mode) -> Rig {
-    rig_with(mode, roomy(), VisualizerTimes::default())
+    rig_with(mode, roomy(), common::patient())
 }
 
 impl Rig {
@@ -165,17 +165,9 @@ fn tight() -> Budgets {
     }
 }
 
-/// Time limits that a slow frame stays within: it is slow, not hung.
-fn patient() -> VisualizerTimes {
-    VisualizerTimes {
-        frame: Duration::from_secs(30),
-        ..VisualizerTimes::default()
-    }
-}
-
 #[test]
 fn frame_after_one_that_was_over_its_cpu_budget_is_dropped() {
-    let mut rig = rig_with(Mode::Slow, tight(), patient());
+    let mut rig = rig_with(Mode::Slow, tight(), common::patient());
     rig.frame();
 
     assert_eq!(rig.frame(), FrameOutcome::Dropped);
@@ -183,7 +175,7 @@ fn frame_after_one_that_was_over_its_cpu_budget_is_dropped() {
 
 #[test]
 fn visualizer_that_stays_over_budget_is_stopped_as_over_budget() {
-    let mut rig = rig_with(Mode::Slow, tight(), patient());
+    let mut rig = rig_with(Mode::Slow, tight(), common::patient());
 
     let outcomes = rig.frames(6);
 
@@ -223,7 +215,7 @@ fn visualizer_that_traps_is_stopped_as_trapped() {
 fn visualizer_that_hangs_is_stopped_at_its_time_limit() {
     let times = VisualizerTimes {
         frame: Duration::from_millis(50),
-        ..VisualizerTimes::default()
+        ..common::patient()
     };
     let mut rig = rig_with(Mode::Hang, roomy(), times);
 
@@ -239,7 +231,7 @@ fn visualizer_that_keeps_making_calls_that_are_not_valid_is_stopped_naming_the_c
         sustained_invalid_frames: 3,
         ..roomy()
     };
-    let mut rig = rig_with(Mode::InvalidCall, budgets, VisualizerTimes::default());
+    let mut rig = rig_with(Mode::InvalidCall, budgets, common::patient());
 
     let outcomes = rig.frames(3);
 

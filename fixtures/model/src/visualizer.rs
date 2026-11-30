@@ -76,6 +76,13 @@ pub fn color(peak: f32, rms: f32, band: f32, brightness: f32) -> [f32; 4] {
     [channel(peak), channel(rms), channel(band), 1.0]
 }
 
+/// The alpha a frame is drawn with after the fixture has been told of this
+/// many track changes: a quarter less for each, down to a quarter. It makes
+/// `track-changed` show in the pixels.
+pub fn alpha_after(track_changes: u32) -> f32 {
+    1.0 - 0.25 * track_changes.min(3) as f32
+}
+
 /// A colour as the four bytes of a pixel in an 8-bit target.
 pub fn pixel(color: [f32; 4]) -> [u8; 4] {
     color.map(|channel| (channel * 255.0).round() as u8)

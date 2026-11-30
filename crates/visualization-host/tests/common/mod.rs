@@ -126,9 +126,19 @@ pub fn target(device: &wgpu::Device) -> wgpu::Texture {
     })
 }
 
+/// Time limits no call of a well-behaved plugin comes near, however busy
+/// the machine is with other tests. The limits go by the clock on the wall.
+pub fn patient() -> VisualizerTimes {
+    VisualizerTimes {
+        setup: std::time::Duration::from_secs(120),
+        control: std::time::Duration::from_secs(120),
+        frame: std::time::Duration::from_secs(120),
+    }
+}
+
 pub fn rig(mode: Mode) -> Rig {
     let (device, queue) = device();
-    let visualizer = start(&device, &queue, mode, 64 * MIB, VisualizerTimes::default()).unwrap();
+    let visualizer = start(&device, &queue, mode, 64 * MIB, patient()).unwrap();
     let target = target(&device);
     Rig {
         device,
@@ -225,4 +235,38 @@ pub fn read_pixel(
         .try_into()
         .unwrap();
     pixel
+}
+
+pub fn runtime() -> std::sync::Arc<PluginRuntime> {
+    std::sync::Arc::new(
+        PluginRuntime::with_visualizer_imports(engine::new().unwrap(), &gpu::add_to_linker)
+            .unwrap(),
+    )
+}
+
+/// The fixture as a visualizer to run, in `mode`, with this brightness.
+pub fn spec(
+    runtime: &PluginRuntime,
+    mode: Mode,
+    brightness: f32,
+) -> softaux_visualization_host::scheduler::VisualizerSpec {
+    softaux_visualization_host::scheduler::VisualizerSpec {
+        component: Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap(),
+        config: InstanceConfig {
+            kind: PluginKind::Visualizer,
+            memory_ceiling: 64 * MIB as usize,
+            assets: Assets::none(),
+        },
+        params: vec![
+            ParamValue::Number(brightness),
+            ParamValue::Choice(mode.choice()),
+        ],
+        gpu_memory: 64 * MIB,
+        times: patient(),
+        budgets: softaux_visualization_host::supervisor::Budgets {
+            cpu_per_frame: std::time::Duration::from_secs(60),
+            gpu_per_frame: std::time::Duration::from_secs(60),
+            ..Default::default()
+        },
+    }
 }

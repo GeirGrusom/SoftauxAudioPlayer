@@ -4990,14 +4990,17 @@ dependencies = [
 name = "softaux-player"
 version = "0.1.0"
 dependencies = [
+ "pollster",
  "softaux-audio-engine",
  "softaux-library",
  "softaux-platform",
  "softaux-playback-core",
  "softaux-plugin-host",
  "softaux-test-fixtures",
+ "softaux-visualization-host",
  "tempfile",
  "wasmtime",
+ "wgpu",
 ]
 
 [[package]]
@@ -5039,6 +5042,7 @@ name = "softaux-visualization-host"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "softaux-audio-engine",
  "softaux-plugin-host",
  "softaux-test-fixtures",
  "thiserror 2.0.21",

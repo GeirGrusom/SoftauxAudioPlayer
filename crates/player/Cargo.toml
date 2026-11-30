@@ -17,6 +17,9 @@ softaux-plugin-host.workspace = true
 wasmtime.workspace = true
 
 [dev-dependencies]
+pollster.workspace = true
+softaux-visualization-host.workspace = true
+wgpu.workspace = true
 softaux-test-fixtures.workspace = true
 tempfile.workspace = true
 

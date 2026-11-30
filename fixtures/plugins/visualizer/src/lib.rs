@@ -19,7 +19,7 @@ use bindings::softaux::plugin::gpu::{
 };
 use bindings::softaux::plugin::types::{ParamValue, PluginError, TrackInfo};
 use softaux_fixture_model::visualizer::{
-    GREEDY_TEXTURE_SIDE, Mode, PARAM_BRIGHTNESS, PARAM_MODE, SLOW_STEPS, color,
+    GREEDY_TEXTURE_SIDE, Mode, PARAM_BRIGHTNESS, PARAM_MODE, SLOW_STEPS, alpha_after, color,
 };
 
 /// One triangle that covers the target, filled with the colour in the
@@ -54,6 +54,7 @@ struct State {
     mode: Mode,
     /// What a greedy frame has created and kept.
     hoard: Vec<GpuTexture>,
+    track_changes: u32,
 }
 
 thread_local! {
@@ -144,6 +145,7 @@ impl Guest for Plugin {
             brightness: 1.0,
             mode: Mode::Good,
             hoard: Vec::new(),
+            track_changes: 0,
         };
         for (param, value) in params.iter().enumerate() {
             apply(&mut state, param as u32, value);
@@ -165,7 +167,13 @@ impl Guest for Plugin {
         })
     }
 
-    fn track_changed(_track: TrackInfo) {}
+    fn track_changed(_track: TrackInfo) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.track_changes += 1;
+            }
+        });
+    }
 
     fn set_param(param: u32, value: ParamValue) {
         STATE.with_borrow_mut(|state| {
@@ -223,12 +231,13 @@ impl Guest for Plugin {
             }
 
             let first = |values: &[f32]| values.first().copied().unwrap_or(0.0);
-            let colour = color(
+            let mut colour = color(
                 first(&audio.peak),
                 first(&audio.rms),
                 first(&audio.bands),
                 state.brightness,
             );
+            colour[3] = alpha_after(state.track_changes);
             let bytes: Vec<u8> = colour
                 .iter()
                 .flat_map(|channel| channel.to_le_bytes())

@@ -3,7 +3,11 @@
 //!
 //! Design: "Visualization Pipeline" in Nornheim Architect.
 
+pub mod analysis;
 pub mod bindings;
 pub mod gpu;
+pub mod host;
+pub mod scheduler;
 pub mod supervisor;
+pub mod target;
 pub mod visualizer;
