@@ -14,7 +14,7 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 /// Directory under `fixtures/plugins` and the name of the module Cargo builds.
-const PLUGINS: [(&str, &str); 7] = [
+const PLUGINS: [(&str, &str); 8] = [
     ("gain", "fixture_gain"),
     ("faulty-dsp", "fixture_faulty_dsp"),
     ("extra-import", "fixture_extra_import"),
@@ -22,6 +22,7 @@ const PLUGINS: [(&str, &str); 7] = [
     ("pcm-decoder", "fixture_pcm_decoder"),
     ("tone-decoder", "fixture_tone_decoder"),
     ("faulty-decoder", "fixture_faulty_decoder"),
+    ("visualizer", "fixture_visualizer"),
 ];
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";

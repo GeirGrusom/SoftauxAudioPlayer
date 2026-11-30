@@ -1,0 +1,28 @@
+[plugin]
+id = "org.softaux.fixture.visualizer"
+name = "Fixture: visualizer"
+version = "0.0.0"
+kind = "visualizer"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Fills the target with a colour worked out from the audio, or misbehaves in the way its mode says."
+
+[limits]
+memory_mib = 16
+gpu_memory_mib = 64
+
+[[param]]
+id = "brightness"
+name = "Brightness"
+type = "float"
+min = 0.0
+max = 4.0
+default = 1.0
+scale = "linear"
+
+[[param]]
+id = "mode"
+name = "Mode"
+type = "enum"
+choices = ["good", "late-shader", "invalid-call", "trap", "hang", "greedy", "slow"]
+default = "good"

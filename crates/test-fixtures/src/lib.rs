@@ -30,6 +30,9 @@ pub enum Fixture {
     ToneDecoder,
     /// Decoder that misbehaves. See [`model::faulty_decoder`].
     FaultyDecoder,
+    /// Visualizer that fills the target with a colour worked out from the
+    /// audio, or misbehaves. See [`model::visualizer`].
+    Visualizer,
 }
 
 macro_rules! built {
@@ -56,7 +59,7 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 7] = [
+    pub const ALL: [Fixture; 8] = [
         Fixture::Gain,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
@@ -64,6 +67,7 @@ impl Fixture {
         Fixture::PcmDecoder,
         Fixture::ToneDecoder,
         Fixture::FaultyDecoder,
+        Fixture::Visualizer,
     ];
 
     fn built(self) -> Built {
@@ -75,6 +79,7 @@ impl Fixture {
             Fixture::PcmDecoder => built!("pcm-decoder"),
             Fixture::ToneDecoder => built!("tone-decoder"),
             Fixture::FaultyDecoder => built!("faulty-decoder"),
+            Fixture::Visualizer => built!("visualizer"),
         }
     }
 

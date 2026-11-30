@@ -58,6 +58,7 @@ tempfile = "3"
 thiserror = "2"
 toml = "1"
 zbus = "5"
+pollster = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
@@ -73,6 +74,7 @@ softaux-fixture-model = { path = "fixtures/model" }
 softaux-audio-engine = { path = "crates/audio-engine" }
 softaux-library = { path = "crates/library" }
 softaux-platform = { path = "crates/platform" }
+softaux-visualization-host = { path = "crates/visualization-host" }
 softaux-playback-core = { path = "crates/playback-core" }
 softaux-plugin-host = { path = "crates/plugin-host" }
 softaux-test-fixtures = { path = "crates/test-fixtures" }

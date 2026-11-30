@@ -38,17 +38,5 @@ pub mod decoder_plugin {
 /// The read-only input stream interface, imported only by decoders.
 pub use decoder_plugin::softaux::plugin::io;
 
-/// Bindings for the `visualizer-plugin` world.
-///
-/// The `gpu` interface it imports is a placeholder until SOFT-27.
-pub mod visualizer_plugin {
-    wasmtime::component::bindgen!({
-        path: "../../wit",
-        world: "visualizer-plugin",
-        additional_derives: [PartialEq],
-        with: {
-            "softaux:plugin/host": super::host,
-            "softaux:plugin/types": super::types,
-        },
-    });
-}
+// The `visualizer-plugin` world is bound in the Visualization Host, which
+// owns the GPU objects its `gpu` interface hands out.

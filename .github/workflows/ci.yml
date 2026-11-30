@@ -19,11 +19,13 @@ env:
   MIRI_TOOLCHAIN: nightly-2026-11-28
   # Build-time system libraries on Linux: for Slint, winit and fontconfig, and
   # for audio output through ALSA and PipeWire. The PipeWire bindings are
-  # generated at build time, which needs libclang.
+  # generated at build time, which needs libclang. At test time: a D-Bus
+  # daemon for the MPRIS tests, and Mesa's software Vulkan driver for the
+  # tests that draw, since the runners have no GPU.
   LINUX_PACKAGES: >-
     pkg-config libfontconfig1-dev libwayland-dev libx11-dev libxkbcommon-dev
     libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
-    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev dbus-daemon
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev dbus-daemon mesa-vulkan-drivers
 
 jobs:
   format:

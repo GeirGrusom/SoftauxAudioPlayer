@@ -12,3 +12,4 @@ pub mod gain;
 pub mod host_calls;
 pub mod sxpcm;
 pub mod sxtone;
+pub mod visualizer;

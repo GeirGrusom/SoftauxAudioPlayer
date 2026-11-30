@@ -163,6 +163,17 @@ pub struct PluginRuntime {
 
 impl PluginRuntime {
     pub fn new(engine: Engine) -> wasmtime::Result<Self> {
+        Self::with_visualizer_imports(engine, &|_| Ok(()))
+    }
+
+    /// A runtime whose visualizers are linked what `add` adds besides the
+    /// host interface: the GPU interface, which the Visualization Host
+    /// implements. Without it a visualizer that uses the GPU cannot be
+    /// instantiated.
+    pub fn with_visualizer_imports(
+        engine: Engine,
+        add: &dyn Fn(&mut Linker<HostState>) -> wasmtime::Result<()>,
+    ) -> wasmtime::Result<Self> {
         // Only the interfaces of a kind's world are linked for it. A component
         // that imports anything else, WASI included, cannot be instantiated.
         let with_host = || -> wasmtime::Result<Linker<HostState>> {
@@ -173,9 +184,8 @@ impl PluginRuntime {
         let dsp = with_host()?;
         let mut decoder = with_host()?;
         io::add_to_linker::<HostState, HasSelf<HostState>>(&mut decoder, |state| state)?;
-        // The GPU interface is added with SOFT-27. Until then a visualizer
-        // that uses it cannot be instantiated.
-        let visualizer = with_host()?;
+        let mut visualizer = with_host()?;
+        add(&mut visualizer)?;
         Ok(Self {
             _ticker: EpochTicker::start(engine.clone()),
             engine,

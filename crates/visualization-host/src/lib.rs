@@ -1,5 +1,8 @@
-//! Visualization Host: turns the analysis tap into audio frames, schedules the
-//! active visualizer plugin, and implements the WebGPU interface it draws
-//! through.
+//! Visualization Host: runs visualizer plugins at display rate and implements
+//! the validated GPU interface they draw through.
 //!
 //! Design: "Visualization Pipeline" in Nornheim Architect.
+
+pub mod bindings;
+pub mod gpu;
+pub mod visualizer;

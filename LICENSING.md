@@ -45,3 +45,12 @@ Plugins are separate WebAssembly programs that the player loads at run time
 through a defined interface. Their licences are their authors' choice and are
 outside the scope of this file. The decoder plugins bundled with the player are
 developed in their own repositories and state their own licences.
+
+## The GPU interface
+
+`wit/gpu.wit` is a reduced copy of the WebGPU interface proposed for WASI,
+taken from <https://github.com/WebAssembly/wasi-webgpu>. The copy it is
+generated from is kept unchanged in `wit/upstream/`, with upstream's licence
+notice beside it: the W3C Community Contributor License Agreement, which
+permits copying and derivative works. `wit/upstream/reduce.py` records the
+revision and everything that is left out.

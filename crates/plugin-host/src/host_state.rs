@@ -5,6 +5,7 @@
 //! rate-limited and cut to length, and asset names are looked up in the
 //! plugin's own package only.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -263,8 +264,12 @@ pub struct HostState {
     pub(crate) diagnostics: Diagnostics,
     pub(crate) assets: Assets,
     pub(crate) phase: Phase,
-    /// The host-side objects the instance holds handles to: its input stream.
+    /// The host-side objects the instance holds handles to: its input stream,
+    /// or what it has made through the GPU interface.
     pub(crate) table: ResourceTable,
+    /// State another host component keeps with the instance: the
+    /// Visualization Host's, for a visualizer.
+    pub(crate) extension: Option<Box<dyn Any + Send>>,
 }
 
 impl HostState {
@@ -275,7 +280,34 @@ impl HostState {
             assets,
             phase: Phase::Setup,
             table: ResourceTable::new(),
+            extension: None,
         }
+    }
+
+    /// Gives the instance state of another host component to carry.
+    pub fn set_extension(&mut self, extension: Box<dyn Any + Send>) {
+        self.extension = Some(extension);
+    }
+
+    /// The state set with [`HostState::set_extension`], when it is a `T`.
+    pub fn extension<T: 'static>(&self) -> Option<&T> {
+        self.extension.as_ref()?.downcast_ref()
+    }
+
+    /// The resource table and the extension together, for a host function
+    /// that needs both.
+    pub fn table_and_extension<T: 'static>(&mut self) -> (&mut ResourceTable, Option<&mut T>) {
+        (
+            &mut self.table,
+            self.extension
+                .as_mut()
+                .and_then(|extension| extension.downcast_mut()),
+        )
+    }
+
+    /// Which kind of call the instance is in.
+    pub fn phase(&self) -> Phase {
+        self.phase
     }
 }
 
