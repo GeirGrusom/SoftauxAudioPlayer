@@ -230,7 +230,7 @@ impl Rig {
             .as_mut()
             .expect("the device is open")
             .render
-            .render(OutputBuffer::F32(&mut buffer), CallbackTiming::default());
+            .render(OutputBuffer::F32(&mut buffer), CallbackTiming::now());
         let played = (self.engine.frames_played() - before) as usize;
         buffer.truncate(played * channels);
         self.poll();
@@ -1101,4 +1101,27 @@ fn engine_does_not_start_when_no_device_can_be_opened() {
     ));
 
     assert_eq!(result.err(), Some(DeviceError::NoDevice));
+}
+
+#[test]
+fn tap_holds_the_audio_the_device_was_last_given() {
+    let mut rig = rig();
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.set_volume(0.25);
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    // The device's last block was all audio, and the tap has it as it was
+    // before the volume.
+    let played = rig.engine.frames_played() as usize;
+    let tapped = rig.engine.tap().unwrap().read_latest(DEVICE_BLOCK).unwrap();
+    assert_eq!(
+        first_difference(
+            &tapped.samples,
+            &as_f32(&samples[(played - DEVICE_BLOCK) * 2..played * 2])
+        ),
+        None
+    );
 }

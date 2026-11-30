@@ -841,7 +841,7 @@ mod tests {
         softaux_platform::audio_device::OutputCallback::render(
             &mut callback,
             softaux_platform::audio_device::OutputBuffer::F32(&mut device_buffer),
-            softaux_platform::audio_device::CallbackTiming::default(),
+            softaux_platform::audio_device::CallbackTiming::now(),
         );
 
         // The last frames play at full level and are followed by silence:
@@ -895,7 +895,7 @@ mod tests {
         softaux_platform::audio_device::OutputCallback::render(
             &mut callback,
             softaux_platform::audio_device::OutputBuffer::F32(&mut device_buffer),
-            softaux_platform::audio_device::CallbackTiming::default(),
+            softaux_platform::audio_device::CallbackTiming::now(),
         );
 
         // A callback that has consumed nothing yet is behind the flush point

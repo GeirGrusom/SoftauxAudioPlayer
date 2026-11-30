@@ -54,6 +54,7 @@ fn problem_of(error: &cpal::Error) -> StreamProblem {
 fn timing_of(info: &cpal::OutputCallbackInfo) -> CallbackTiming {
     let timestamp = info.timestamp();
     CallbackTiming {
+        at: std::time::Instant::now(),
         until_heard: Some(timestamp.playback.duration_since(timestamp.callback)),
     }
 }

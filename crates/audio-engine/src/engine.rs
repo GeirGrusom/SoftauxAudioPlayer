@@ -48,9 +48,13 @@ use crate::decode::{
 use crate::output::{DeviceCallback, OutputControls, OutputEvent, rendered_buffer_frames};
 use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
+use crate::tap::{TapReader, tap};
 
 /// How much decoded audio is kept ahead of the render thread.
 pub const DECODED_BUFFER: Duration = Duration::from_secs(2);
+
+/// How much of what was played the analysis tap holds.
+pub const TAP_LENGTH: Duration = Duration::from_millis(500);
 
 /// What an engine is started with.
 pub struct EngineConfig {
@@ -135,6 +139,7 @@ struct Audible {
 struct StreamEnds {
     rendered: rtrb::Producer<f32>,
     output_events: rtrb::Consumer<OutputEvent>,
+    tap: TapReader,
 }
 
 /// What exists for as long as one device stream does: the threads, and the
@@ -151,6 +156,7 @@ struct Pipeline {
     render_events: rtrb::Consumer<RenderEvent>,
     output_events: rtrb::Consumer<OutputEvent>,
     problems: Receiver<StreamProblem>,
+    tap: TapReader,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -255,18 +261,23 @@ impl Engine {
                 let (rendered, consumer) =
                     rtrb::RingBuffer::new(frames * usize::from(format.channels.max(1)));
                 let (producer, output_events) = rtrb::RingBuffer::new(256);
+                let (tap_writer, tap) = tap(format.sample_rate, format.channels, TAP_LENGTH);
                 *ends.borrow_mut() = Some(StreamEnds {
                     rendered,
                     output_events,
+                    tap,
                 });
                 StreamCallbacks {
-                    render: Box::new(DeviceCallback::new(
-                        consumer,
-                        producer,
-                        controls,
-                        format.sample_rate,
-                        format.channels,
-                    )),
+                    render: Box::new(
+                        DeviceCallback::new(
+                            consumer,
+                            producer,
+                            controls,
+                            format.sample_rate,
+                            format.channels,
+                        )
+                        .with_tap(tap_writer),
+                    ),
                     problem: Box::new(move |problem| {
                         let _ = problem_sender.send(problem);
                     }),
@@ -276,6 +287,7 @@ impl Engine {
         let StreamEnds {
             rendered,
             output_events,
+            tap,
         } = ends
             .borrow_mut()
             .take()
@@ -337,6 +349,7 @@ impl Engine {
             render_events,
             output_events,
             problems,
+            tap,
             threads: vec![render_thread, decode_thread],
         })
     }
@@ -551,6 +564,13 @@ impl Engine {
             .frames_consumed()
             .saturating_sub(audible.since_frame);
         Some((audible.track, audible.position + heard))
+    }
+
+    /// A reader of the analysis tap: what is being played, for visualizers.
+    /// The tap belongs to the open device stream; after the device has been
+    /// reopened a new reader has to be taken.
+    pub fn tap(&self) -> Option<TapReader> {
+        self.pipeline.as_ref().map(|pipeline| pipeline.tap.clone())
     }
 
     /// The render thread's figures, while a device is open.

@@ -10,7 +10,7 @@
 
 mod cpal_host;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The sample type a device takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,12 +52,30 @@ impl OutputBuffer<'_> {
     }
 }
 
-/// When the audio written in a callback will be heard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// When a callback runs and when the audio it writes will be heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallbackTiming {
+    /// When the callback was entered.
+    pub at: Instant,
     /// Time from the callback until its first frame reaches the listener,
     /// when the device reports it.
     pub until_heard: Option<Duration>,
+}
+
+impl CallbackTiming {
+    /// A callback entered now, on a device that does not say when its audio
+    /// is heard.
+    pub fn now() -> Self {
+        Self {
+            at: Instant::now(),
+            until_heard: None,
+        }
+    }
+
+    /// When the first frame written in this callback is heard.
+    pub fn heard_at(&self) -> Instant {
+        self.at + self.until_heard.unwrap_or_default()
+    }
 }
 
 /// Something wrong with a running stream.

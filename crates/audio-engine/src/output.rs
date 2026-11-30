@@ -25,6 +25,8 @@ use std::time::Duration;
 
 use softaux_platform::audio_device::{CallbackTiming, OutputBuffer, OutputCallback};
 
+use crate::tap::TapWriter;
+
 /// Length of every fade and gain change. Short enough to feel immediate, long
 /// enough not to click.
 pub const RAMP: Duration = Duration::from_millis(5);
@@ -231,6 +233,10 @@ pub struct DeviceCallback {
     /// Frames taken from the rendered-audio buffer so far.
     consumed: u64,
     dither: Dither,
+    /// Where a copy of what is played goes, for visualizers.
+    tap: Option<TapWriter>,
+    /// Frames written to the tap in the current callback.
+    tapped: usize,
 }
 
 impl DeviceCallback {
@@ -254,7 +260,17 @@ impl DeviceCallback {
             starved: false,
             consumed: 0,
             dither: Dither::new(),
+            tap: None,
+            tapped: 0,
         }
+    }
+
+    /// Has the callback copy what it plays into `tap`: every frame it hands
+    /// to the device, before the volume is applied, and silence where it
+    /// hands the device silence.
+    pub fn with_tap(mut self, tap: TapWriter) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     fn report(&mut self, event: OutputEvent) {
@@ -294,9 +310,16 @@ impl DeviceCallback {
             for (index, (slot, sample)) in
                 out.iter_mut().zip(first.iter().chain(second)).enumerate()
             {
-                let frame = index / self.channels;
+                let (frame, channel) = (index / self.channels, index % self.channels);
                 let envelope = (take - 1 - frame) as f32 / take as f32;
                 *slot = T::from_f32(*sample * self.gain * envelope, &mut self.dither);
+                if let Some(tap) = &mut self.tap {
+                    tap.sample(channel, *sample * envelope);
+                    if channel + 1 == self.channels {
+                        tap.end_frame();
+                        self.tapped += 1;
+                    }
+                }
             }
             chunk.commit_all();
             self.took(take, true);
@@ -305,7 +328,27 @@ impl DeviceCallback {
         self.silent = true;
     }
 
-    fn fill<T: DeviceSample>(&mut self, out: &mut [T]) {
+    /// Fills one device buffer, and the tap with what was put in it.
+    fn fill<T: DeviceSample>(&mut self, out: &mut [T], timing: CallbackTiming) {
+        if let Some(tap) = &mut self.tap {
+            tap.mark(timing.heard_at());
+        }
+        self.tapped = 0;
+        self.fill_frames(out);
+        // Whatever of the buffer was not audio is silence, for the tap as
+        // for the device.
+        let frames = out.len() / self.channels;
+        if let Some(tap) = &mut self.tap {
+            for _ in self.tapped..frames {
+                for channel in 0..self.channels {
+                    tap.sample(channel, 0.0);
+                }
+                tap.end_frame();
+            }
+        }
+    }
+
+    fn fill_frames<T: DeviceSample>(&mut self, out: &mut [T]) {
         let frames = out.len() / self.channels;
         let ramp = self.ramp_frames;
 
@@ -386,6 +429,14 @@ impl DeviceCallback {
                 }
             }
             *slot = T::from_f32(*sample * gain * envelope, &mut self.dither);
+            if let Some(tap) = &mut self.tap {
+                let channel = index % self.channels;
+                tap.sample(channel, *sample * envelope);
+                if channel + 1 == self.channels {
+                    tap.end_frame();
+                    self.tapped += 1;
+                }
+            }
         }
         chunk.commit_all();
         out[take * self.channels..].fill(T::SILENCE);
@@ -403,11 +454,11 @@ impl DeviceCallback {
 }
 
 impl OutputCallback for DeviceCallback {
-    fn render(&mut self, buffer: OutputBuffer<'_>, _timing: CallbackTiming) {
+    fn render(&mut self, buffer: OutputBuffer<'_>, timing: CallbackTiming) {
         match buffer {
-            OutputBuffer::F32(samples) => self.fill(samples),
-            OutputBuffer::I16(samples) => self.fill(samples),
-            OutputBuffer::I32(samples) => self.fill(samples),
+            OutputBuffer::F32(samples) => self.fill(samples, timing),
+            OutputBuffer::I16(samples) => self.fill(samples, timing),
+            OutputBuffer::I32(samples) => self.fill(samples, timing),
         }
     }
 }
@@ -456,14 +507,14 @@ mod tests {
         fn render_f32(&mut self, samples: usize) -> Vec<f32> {
             let mut out = vec![9.0; samples];
             self.callback
-                .render(OutputBuffer::F32(&mut out), CallbackTiming::default());
+                .render(OutputBuffer::F32(&mut out), CallbackTiming::now());
             out
         }
 
         fn render_i16(&mut self, samples: usize) -> Vec<i16> {
             let mut out = vec![99; samples];
             self.callback
-                .render(OutputBuffer::I16(&mut out), CallbackTiming::default());
+                .render(OutputBuffer::I16(&mut out), CallbackTiming::now());
             out
         }
 
@@ -600,7 +651,7 @@ mod tests {
         let mut out = vec![0i32; 100];
 
         rig.callback
-            .render(OutputBuffer::I32(&mut out), CallbackTiming::default());
+            .render(OutputBuffer::I32(&mut out), CallbackTiming::now());
 
         assert_eq!(out, vec![i32::MAX; 100]);
     }
@@ -842,6 +893,85 @@ mod tests {
         let out = rig.render_f32(500);
 
         assert_eq!(out[RAMP_FRAMES - 1], 0.8);
+    }
+
+    /// A rig whose callback copies what it plays into a tap.
+    fn tapped_rig() -> (Rig, crate::tap::TapReader) {
+        let (rendered, consumer) = rtrb::RingBuffer::new(1 << 20);
+        let (producer, events) = rtrb::RingBuffer::new(16);
+        let controls = Arc::new(OutputControls::new(1.0));
+        let (writer, reader) = crate::tap::tap(RATE, 1, Duration::from_secs(1));
+        let callback = DeviceCallback::new(consumer, producer, Arc::clone(&controls), RATE, 1)
+            .with_tap(writer);
+        (
+            Rig {
+                callback,
+                rendered,
+                events,
+                controls,
+            },
+            reader,
+        )
+    }
+
+    #[test]
+    fn tap_receives_the_audio_as_it_was_before_the_volume() {
+        let (mut rig, tap) = tapped_rig();
+        rig.controls.set_volume(0.5);
+        rig.push(&level(0.8, 4000));
+
+        rig.render_f32(500);
+
+        assert_eq!(tap.read_latest(500).unwrap().samples, level(0.8, 500));
+    }
+
+    #[test]
+    fn tap_receives_silence_for_the_part_of_a_buffer_that_had_no_audio() {
+        let (mut rig, tap) = tapped_rig();
+        rig.controls.set_expecting_audio(false);
+        rig.push(&level(0.8, 300));
+
+        rig.render_f32(500);
+
+        assert_eq!(
+            tap.read_latest(500).unwrap().samples,
+            [level(0.8, 300), level(0.0, 200)].concat()
+        );
+    }
+
+    #[test]
+    fn tap_follows_the_fade_of_a_pause() {
+        let (mut rig, tap) = tapped_rig();
+        rig.push(&level(0.8, 4000));
+        rig.controls.set_paused(true);
+
+        rig.render_f32(500);
+
+        let tapped = tap.read_latest(500).unwrap().samples;
+        assert_eq!(
+            (tapped[0], &tapped[RAMP_FRAMES - 1..]),
+            (
+                0.8 * ((RAMP_FRAMES - 1) as f32 / RAMP_FRAMES as f32),
+                &level(0.0, 500 - RAMP_FRAMES + 1)[..]
+            )
+        );
+    }
+
+    #[test]
+    fn first_frame_of_a_buffer_is_marked_as_heard_when_the_device_says_it_will_be() {
+        let (mut rig, tap) = tapped_rig();
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        let timing = CallbackTiming {
+            at: std::time::Instant::now(),
+            until_heard: Some(Duration::from_millis(20)),
+        };
+        let mut out = vec![0.0; 500];
+
+        rig.callback.render(OutputBuffer::F32(&mut out), timing);
+
+        // The second buffer starts at frame 500.
+        assert_eq!(tap.frame_heard_at(timing.heard_at()), 500);
     }
 
     #[test]

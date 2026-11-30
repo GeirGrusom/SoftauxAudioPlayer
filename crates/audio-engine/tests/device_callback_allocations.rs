@@ -79,13 +79,10 @@ fn a_run_of_callbacks_through_underrun_and_recovery_makes_no_allocation() {
         }
         controls.set_volume(if round % 7 == 0 { 0.3 } else { 0.8 });
         controls.set_muted(round % 11 == 0);
-        callback.render(
-            OutputBuffer::F32(&mut float_buffer),
-            CallbackTiming::default(),
-        );
+        callback.render(OutputBuffer::F32(&mut float_buffer), CallbackTiming::now());
         callback.render(
             OutputBuffer::I16(&mut integer_buffer),
-            CallbackTiming::default(),
+            CallbackTiming::now(),
         );
         while events.pop().is_ok() {}
     }

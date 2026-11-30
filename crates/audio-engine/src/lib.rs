@@ -12,3 +12,4 @@ pub mod engine;
 pub mod output;
 pub mod output_device;
 pub mod render;
+pub mod tap;
