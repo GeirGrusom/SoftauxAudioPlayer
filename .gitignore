@@ -8,6 +8,9 @@
 *.wasm
 *.cwasm
 
+# Test results written by ci/test-trx.py
+/TestResults/
+
 # Profiling and coverage output
 perf.data*
 flamegraph.svg

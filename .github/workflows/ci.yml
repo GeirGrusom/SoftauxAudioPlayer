@@ -76,10 +76,16 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes $LINUX_PACKAGES
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
-      - run: >-
-          cargo test --manifest-path fixtures/Cargo.toml
-          --package softaux-fixture-model --package softaux-fixture-support --locked
+      # The tests run through a script that also writes their results as TRX
+      # files, which is what Nornheim reads. Every test binary is run even
+      # when an earlier one fails, so the results are complete.
+      - run: python3 ci/test-trx.py TestResults/workspace.trx --workspace --locked --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: >-
+          python3 ci/test-trx.py TestResults/fixtures.trx
+          --manifest-path fixtures/Cargo.toml
+          --package softaux-fixture-model --package softaux-fixture-support
+          --locked --no-fail-fast
       # Also when the tests failed: those are the results most worth having.
       # The uploader is an x86-64 binary, so the ARM64 run does not report.
       - name: Upload test results to Nornheim
