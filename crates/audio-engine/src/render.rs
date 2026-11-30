@@ -87,6 +87,9 @@ pub struct RenderStatus {
     slowest_load: AtomicU32,
     /// The render thread has room for audio and none has been decoded.
     waiting_for_decoder: AtomicBool,
+    /// The same, kept set until it is taken: the thread has been short of
+    /// decoded audio at some time since.
+    waited_for_decoder: AtomicBool,
     /// Frames waiting in the decoded-audio buffer when the render thread
     /// last looked.
     decoded_frames: AtomicU64,
@@ -131,6 +134,12 @@ impl RenderStatus {
     /// Whether the render thread is short of decoded audio.
     pub fn is_waiting_for_decoder(&self) -> bool {
         self.waiting_for_decoder.load(Relaxed)
+    }
+
+    /// Whether the render thread has been short of decoded audio since this
+    /// was last asked.
+    pub fn take_waited_for_decoder(&self) -> bool {
+        self.waited_for_decoder.swap(false, Relaxed)
     }
 }
 
@@ -433,6 +442,7 @@ impl Renderer {
         } else {
             // Waiting for the decode thread.
             self.status.waiting_for_decoder.store(true, Relaxed);
+            self.status.waited_for_decoder.store(true, Relaxed);
             return false;
         };
         self.status.waiting_for_decoder.store(false, Relaxed);

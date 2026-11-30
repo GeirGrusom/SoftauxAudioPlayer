@@ -33,6 +33,12 @@ pub struct UnderrunEvidence<'a> {
     pub chain: ChainLoad,
     /// Whether the render thread had room for audio and none was decoded.
     pub waiting_for_decoder: bool,
+    /// Whether the render thread was short of decoded audio so lately that
+    /// the buffer that emptied has not had time to fill again. The evidence
+    /// is gathered a moment after the underrun, and by then a slow decoder
+    /// may have delivered a block, or its track may have ended and the next
+    /// one be decoding well.
+    pub starved_lately: bool,
     /// The decoder of the playing track, if it has been reported as slower
     /// than real time.
     pub slow_decoder: Option<&'a str>,
@@ -74,7 +80,7 @@ pub fn attribute(evidence: &UnderrunEvidence<'_>) -> UnderrunCause {
     {
         return UnderrunCause::Plugin { slot, load };
     }
-    if evidence.waiting_for_decoder
+    if (evidence.waiting_for_decoder || evidence.starved_lately)
         && let Some(decoder) = evidence.slow_decoder
     {
         return UnderrunCause::Decoder {
@@ -96,9 +102,28 @@ mod tests {
         UnderrunEvidence {
             chain: ChainLoad { total, slowest },
             waiting_for_decoder: false,
+            starved_lately: false,
             slow_decoder: None,
             lately_too_slow: None,
         }
+    }
+
+    // nornheim: SOFT-15/AC14
+    #[test]
+    fn underrun_just_after_the_render_thread_was_short_of_audio_from_a_slow_decoder_is_put_down_to_the_decoder()
+     {
+        let cause = attribute(&UnderrunEvidence {
+            starved_lately: true,
+            slow_decoder: Some("org.example.flac"),
+            ..evidence(0.1, Some((7, 0.1)))
+        });
+
+        assert_eq!(
+            cause,
+            UnderrunCause::Decoder {
+                decoder: "org.example.flac".into()
+            }
+        );
     }
 
     // nornheim: SOFT-15/AC14

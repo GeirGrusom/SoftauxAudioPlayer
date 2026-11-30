@@ -144,16 +144,18 @@ pub enum StreamMarker {
 pub type DecoderParams = Arc<dyn Fn(&str) -> Vec<ParamValue> + Send + Sync>;
 
 /// What the decode thread works with.
-/// How far a decoder may fall behind the audio it has produced before it is
-/// taken to be slower than real time. A healthy decoder's first call is
-/// behind by as long as the call takes.
+/// How long one call of a decoder may last before the decoder is taken to
+/// be what audio is being waited for.
 const BEHIND_ALLOWED: Duration = Duration::from_millis(50);
 
+/// How long a decoder must have run for its speed to be judged. A healthy
+/// decoder's first call has produced nothing yet for as long as it lasts,
+/// and that is not slowness.
+const JUDGED_AFTER: Duration = Duration::from_millis(20);
+
 /// How long a decoder found to be behind is still taken to be so. A decoder
-/// a little slower than real time is over what is allowed while it is in a
-/// call and back within it when the call returns with its audio, for as
-/// long as the track is young; the output runs dry all the same, and the
-/// question of why is asked at either moment.
+/// that hung in one call and then returned with a good deal of audio is
+/// ahead again by the figures, while the output it starved is still dry.
 const STILL_BEHIND: Duration = Duration::from_secs(1);
 
 /// What the decode thread says about the decoder it is running, as it goes.
@@ -223,10 +225,15 @@ impl DecodeProgress {
     }
 
     /// The decoder being run, when by what is known it is what audio is
-    /// being waited for: the call in progress has lasted longer than is
-    /// allowed for, or with that call counted the decoder has taken longer
-    /// than the audio it has produced lasts, or either was so the last time
-    /// this was asked, not long ago.
+    /// being waited for: the call in progress has lasted longer than a call
+    /// may, or with that call counted the decoder has taken longer than the
+    /// audio it has produced lasts, or either was so the last time this was
+    /// asked, not long ago.
+    ///
+    /// A decoder only a little slower than real time is named as soon as it
+    /// has run long enough to be judged. At the start of a track there is
+    /// no audio in hand, and the output runs dry long before such a decoder
+    /// has fallen far behind.
     pub fn slow_decoder(&self) -> Option<String> {
         let decoder = self.decoder.lock().ok()?.clone()?;
         let now = Self::micros(self.since.elapsed()) + 1;
@@ -235,8 +242,9 @@ impl DecodeProgress {
             began => now.saturating_sub(began),
         };
         let spent = self.decode_micros.load(Relaxed) + in_call;
-        let allowed = self.audio_micros.load(Relaxed) + Self::micros(BEHIND_ALLOWED);
-        if in_call > Self::micros(BEHIND_ALLOWED) || spent > allowed {
+        let produced = self.audio_micros.load(Relaxed);
+        let slower = spent >= Self::micros(JUDGED_AFTER) && spent > produced;
+        if in_call > Self::micros(BEHIND_ALLOWED) || slower {
             self.found_behind.store(now, Relaxed);
             return Some(decoder);
         }
@@ -726,6 +734,29 @@ mod progress_tests {
 
     // nornheim: SOFT-13/AC17
     #[test]
+    fn decoder_a_little_slower_than_real_time_is_named_after_its_first_call() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+
+        // 26 ms for 21 ms of audio.
+        progress.call_ended(Duration::from_millis(26), Duration::from_millis(21));
+
+        assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
+    }
+
+    // nornheim: SOFT-13/AC17
+    #[test]
+    fn decoder_early_in_its_first_call_is_named_by_nobody() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+
+        progress.call_begins();
+
+        assert_eq!(progress.slow_decoder(), None);
+    }
+
+    // nornheim: SOFT-13/AC17
+    #[test]
     fn decoder_that_keeps_ahead_of_the_audio_it_produces_is_named_by_nobody() {
         let progress = DecodeProgress::default();
         progress.track_opened("org.example.flac");
@@ -745,8 +776,8 @@ mod progress_tests {
         thread::sleep(BEHIND_ALLOWED + Duration::from_millis(20));
         progress.slow_decoder();
 
-        // 70 ms for 60 ms of audio: behind, but by less than is allowed.
-        progress.call_ended(Duration::from_millis(70), Duration::from_millis(60));
+        // The call returned with more audio than the time it took.
+        progress.call_ended(Duration::from_millis(70), Duration::from_millis(500));
 
         assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
     }

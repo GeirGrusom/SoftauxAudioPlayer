@@ -218,6 +218,8 @@ pub struct Engine {
     /// The slot last taken out of the chain for being too slow, with the
     /// share of real time it took and when it was taken out.
     too_slow: Option<(u64, f32, Instant)>,
+    /// When the render thread was last seen to be short of decoded audio.
+    starved_at: Option<Instant>,
     /// Playback on hold after the device was reopened.
     held: Option<Held>,
     /// Handed back by a pipeline that has been taken down.
@@ -249,6 +251,7 @@ impl Engine {
             slow_decoders: HashMap::new(),
             lately_slow_decoder: None,
             too_slow: None,
+            starved_at: None,
             held: None,
             retired_backlog: Vec::new(),
             pending_events: Vec::new(),
@@ -728,12 +731,22 @@ impl Engine {
             .as_ref()
             .filter(|(_, done)| done.is_none_or(|done| done.elapsed() < REFILL_TIME))
             .map(|(decoder, _)| decoder);
+        // An underrun is looked at here a moment after it happened, when
+        // the render thread may no longer be waiting for audio. What counts
+        // is that it was while the buffer ran dry.
+        if pipeline.status.take_waited_for_decoder() || pipeline.status.is_waiting_for_decoder() {
+            self.starved_at = Some(Instant::now());
+        }
+        let starved_lately = self
+            .starved_at
+            .is_some_and(|when| when.elapsed() < REFILL_TIME);
         while let Ok(event) = pipeline.output_events.pop() {
             events.push(match event {
                 OutputEvent::Underrun { .. } => EngineEvent::Underrun {
                     cause: attribute(&UnderrunEvidence {
                         chain: pipeline.status.chain_load(),
                         waiting_for_decoder: pipeline.status.is_waiting_for_decoder(),
+                        starved_lately,
                         slow_decoder: self
                             .audible
                             .and_then(|audible| self.slow_decoders.get(&audible.track))
