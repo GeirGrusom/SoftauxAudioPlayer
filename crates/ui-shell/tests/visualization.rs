@@ -330,6 +330,53 @@ fn frame_of_another_size_than_the_area_goes_straight_back() {
     assert_eq!(*rig.visualization.borrow(), [Told::GivenBack(100, 30)]);
 }
 
+/// The state of [`with_visualizers`] with no visualizer chosen.
+fn with_none_chosen() -> Change {
+    let mut state = with_visualizers();
+    state.visualizer.selected = None;
+    Change::Everything(Box::new(state))
+}
+
+// nornheim: SOFT-33
+#[test]
+fn frame_on_screen_is_taken_down_when_the_listener_chooses_no_visualizer() {
+    let rig = with_area();
+    rig.shell.frame(frame(64, 48));
+
+    rig.shell.apply(&with_none_chosen());
+
+    assert!(!view(&rig).get_has_frame());
+}
+
+// nornheim: SOFT-33
+#[test]
+fn texture_of_the_frame_on_screen_goes_back_when_the_listener_chooses_no_visualizer() {
+    let rig = with_area();
+    rig.shell.frame(frame(64, 48));
+
+    rig.shell.apply(&with_none_chosen());
+
+    assert_eq!(*rig.visualization.borrow(), [Told::GivenBack(64, 48)]);
+}
+
+// nornheim: SOFT-33
+#[test]
+fn frame_that_arrives_with_no_visualizer_chosen_goes_straight_back() {
+    let rig = with_area();
+    rig.shell.apply(&with_none_chosen());
+    rig.visualization.borrow_mut().clear();
+
+    rig.shell.frame(frame(64, 48));
+
+    assert_eq!(
+        (
+            view(&rig).get_has_frame(),
+            rig.visualization.borrow().clone()
+        ),
+        (false, vec![Told::GivenBack(64, 48)])
+    );
+}
+
 // Choosing a visualizer
 
 // nornheim: SOFT-33/AC5

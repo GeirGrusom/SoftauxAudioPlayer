@@ -130,6 +130,7 @@ impl Inner {
     pub(super) fn show_visualizers(&self) {
         let visualizers = self.visualizers();
         let selected = self.state.borrow().visualizer.selected.clone();
+        let selected_none = selected.is_none();
         // The first choice in the list is to have none.
         let none = self.window().map_or_else(SharedString::new, |window| {
             window.global::<ui::VisualizationView>().get_none()
@@ -147,6 +148,19 @@ impl Inner {
             .and_then(|index| i32::try_from(index).ok())
             .unwrap_or(-1);
         self.with_view(|view| view.set_selected(index));
+        // With no visualizer to draw, the last frame of the one that drew is
+        // taken down, and its texture goes back to the host.
+        if selected_none {
+            self.clear_frame();
+        }
+    }
+
+    /// Takes the frame on screen down. Its texture goes back to the host.
+    fn clear_frame(&self) {
+        if let Some(texture) = self.visualization.borrow_mut().shown.take() {
+            self.visualizations.give_back(texture);
+        }
+        self.with_view(|view| view.set_has_frame(false));
     }
 
     /// Tells the host whether the visualization is shown, when that has
@@ -200,9 +214,13 @@ impl Inner {
     pub(super) fn show_frame(&self, frame: Frame) {
         // A frame of another size than the area now has is from before a
         // resize: it goes straight back.
+        // So does one that was on its way when the listener chose to have
+        // no visualizer.
         let wanted = self.visualization.borrow().reported;
-        let fits = wanted
-            .is_some_and(|surface| (surface.width, surface.height) == (frame.width, frame.height));
+        let fits = self.state.borrow().visualizer.selected.is_some()
+            && wanted.is_some_and(|surface| {
+                (surface.width, surface.height) == (frame.width, frame.height)
+            });
         let image = fits
             .then(|| Image::try_from(frame.texture.clone()).ok())
             .flatten();
@@ -301,12 +319,9 @@ impl Inner {
             }
         }
         // The frame on screen was for the other area.
-        if let Some(texture) = self.visualization.borrow_mut().shown.take() {
-            self.visualizations.give_back(texture);
-        }
+        self.clear_frame();
         main.global::<ui::VisualizationView>()
             .set_detached(detached);
-        self.with_view(|view| view.set_has_frame(false));
         self.show_visualizers();
         self.update_visualization_visibility();
     }
