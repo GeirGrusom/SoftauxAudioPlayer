@@ -14,6 +14,7 @@ use std::thread;
 use crate::cover::CoverImage;
 use crate::folder::{self, FolderListing};
 use crate::metadata::TrackMetadata;
+use crate::playlist::{self, Playlist, PlaylistStore, StoreError};
 use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
 use crate::resolve::{self, Unplayable};
 use crate::sources::{self, Extensions};
@@ -49,6 +50,21 @@ pub enum LibraryEvent {
         ticket: u64,
         result: Result<TrackRef, Unplayable>,
     },
+    /// The names of the player's own playlists.
+    Playlists {
+        ticket: u64,
+        result: Result<Vec<String>, String>,
+    },
+    /// A playlist that was asked for.
+    PlaylistLoaded {
+        ticket: u64,
+        result: Result<Playlist, String>,
+    },
+    /// The outcome of saving, renaming or deleting a playlist.
+    PlaylistChanged {
+        ticket: u64,
+        result: Result<(), String>,
+    },
     /// What a folder holds, or why it could not be read.
     FolderListed {
         ticket: u64,
@@ -64,8 +80,74 @@ pub type EventSink = Arc<dyn Fn(LibraryEvent) + Send + Sync>;
 pub type ExtensionSource = Arc<dyn Fn() -> Extensions + Send + Sync>;
 
 enum WalkRequest {
-    Expand { ticket: u64, sources: Vec<PathBuf> },
-    List { ticket: u64, folder: PathBuf },
+    Expand {
+        ticket: u64,
+        sources: Vec<PathBuf>,
+    },
+    List {
+        ticket: u64,
+        folder: PathBuf,
+    },
+    Playlist {
+        ticket: u64,
+        request: PlaylistRequest,
+    },
+}
+
+/// Something to do with a playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaylistRequest {
+    /// List the player's own playlists.
+    List,
+    /// Load one of the player's own playlists, by name.
+    Load(String),
+    /// Load a playlist file from anywhere.
+    LoadFile(PathBuf),
+    /// Save one of the player's own playlists under a name.
+    Save {
+        name: String,
+        playlist: Playlist,
+    },
+    /// Save a playlist to a file anywhere, with the tracks under its
+    /// folder written relative to it.
+    SaveFile {
+        path: PathBuf,
+        playlist: Playlist,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    Delete(String),
+}
+
+fn carry_out(store: &PlaylistStore, ticket: u64, request: PlaylistRequest) -> LibraryEvent {
+    let changed = |result: Result<(), String>| LibraryEvent::PlaylistChanged { ticket, result };
+    let text = |error: StoreError| error.to_string();
+    match request {
+        PlaylistRequest::List => LibraryEvent::Playlists {
+            ticket,
+            result: store.list().map_err(text),
+        },
+        PlaylistRequest::Load(name) => LibraryEvent::PlaylistLoaded {
+            ticket,
+            result: store.load(&name).map_err(text),
+        },
+        PlaylistRequest::LoadFile(path) => LibraryEvent::PlaylistLoaded {
+            ticket,
+            result: playlist::load(&path).map_err(|error| error.to_string()),
+        },
+        PlaylistRequest::Save { name, playlist } => {
+            changed(store.save(&name, &playlist).map_err(text))
+        }
+        PlaylistRequest::SaveFile { path, playlist } => {
+            changed(playlist::save(&path, &playlist, true).map_err(|error| error.to_string()))
+        }
+        PlaylistRequest::Rename { name, new_name } => {
+            changed(store.rename(&name, &new_name).map_err(text))
+        }
+        PlaylistRequest::Delete(name) => changed(store.delete(&name).map_err(text)),
+    }
 }
 
 /// The Library's workers. Dropping it lets them finish what they are doing
@@ -84,7 +166,14 @@ impl Library {
     /// Starts the workers: one that walks folders, one that looks at single
     /// files, so that resolving a track never waits behind a walk, and a
     /// few that read tags and pictures through `tags`.
-    pub fn start(extensions: ExtensionSource, tags: Arc<dyn TagSource>, events: EventSink) -> Self {
+    /// The player's own playlists are kept in `playlists`.
+    pub fn start(
+        extensions: ExtensionSource,
+        tags: Arc<dyn TagSource>,
+        playlists: PathBuf,
+        events: EventSink,
+    ) -> Self {
+        let store = PlaylistStore::new(playlists);
         let reader = {
             let events = Arc::clone(&events);
             Reader::start(
@@ -160,6 +249,9 @@ impl Library {
                                         done: true,
                                     });
                                 }
+                            }
+                            WalkRequest::Playlist { ticket, request } => {
+                                events(carry_out(&store, ticket, request));
                             }
                             WalkRequest::List { ticket, folder } => {
                                 let result = folder::list(&folder, &extensions());
@@ -239,6 +331,13 @@ impl Library {
         self.reader.cancel(ticket);
     }
 
+    /// Asks for something to be done with a playlist. Answered with
+    /// [`LibraryEvent::Playlists`], [`LibraryEvent::PlaylistLoaded`] or
+    /// [`LibraryEvent::PlaylistChanged`], whichever fits the request.
+    pub fn playlist(&self, ticket: u64, request: PlaylistRequest) {
+        let _ = self.walks.send(WalkRequest::Playlist { ticket, request });
+    }
+
     /// Asks what a folder holds, as it is now. Answered with
     /// [`LibraryEvent::FolderListed`].
     pub fn list_folder(&self, ticket: u64, folder: PathBuf) {
@@ -273,11 +372,18 @@ mod tests {
     }
 
     fn library() -> (Library, Receiver<LibraryEvent>) {
+        // The folder outlives the test; the system clears it away.
+        let playlists = TempDir::new().unwrap().keep();
+        library_with_playlists(&playlists)
+    }
+
+    fn library_with_playlists(playlists: &std::path::Path) -> (Library, Receiver<LibraryEvent>) {
         let (sender, events) = mpsc::channel();
         let sender = Mutex::new(sender);
         let library = Library::start(
             Arc::new(|| Extensions::new(["flac"])),
             Arc::new(NoTags),
+            playlists.join("playlists"),
             Arc::new(move |event| {
                 let _ = sender.lock().unwrap().send(event);
             }),
@@ -416,6 +522,91 @@ mod tests {
                 result: Ok(None),
             }
         );
+    }
+
+    #[test]
+    fn saved_playlist_is_answered_as_saved_and_then_listed_by_name() {
+        let (library, events) = library();
+        library.playlist(
+            1,
+            PlaylistRequest::Save {
+                name: "Mix".into(),
+                playlist: Playlist::of_tracks([TrackRef::file("/music/a.flac")]),
+            },
+        );
+
+        library.playlist(2, PlaylistRequest::List);
+
+        assert_eq!(
+            [next(&events), next(&events)],
+            [
+                LibraryEvent::PlaylistChanged {
+                    ticket: 1,
+                    result: Ok(()),
+                },
+                LibraryEvent::Playlists {
+                    ticket: 2,
+                    result: Ok(vec!["Mix".to_owned()]),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn loading_a_saved_playlist_is_answered_with_its_tracks() {
+        let (library, events) = library();
+        let playlist = Playlist::of_tracks([TrackRef::file("/music/a.flac")]);
+        library.playlist(
+            1,
+            PlaylistRequest::Save {
+                name: "Mix".into(),
+                playlist: playlist.clone(),
+            },
+        );
+        next(&events);
+
+        library.playlist(2, PlaylistRequest::Load("Mix".into()));
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::PlaylistLoaded {
+                ticket: 2,
+                result: Ok(playlist),
+            }
+        );
+    }
+
+    #[test]
+    fn deleting_a_playlist_that_is_not_there_is_answered_with_the_reason() {
+        let (library, events) = library();
+
+        library.playlist(3, PlaylistRequest::Delete("Nope".into()));
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::PlaylistChanged {
+                ticket: 3,
+                result: Err("there is no playlist named `Nope`".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn playlist_saved_to_a_file_elsewhere_holds_paths_relative_to_its_folder() {
+        let directory = music(1);
+        let (library, events) = library();
+        let path = directory.path().join("mix.m3u8");
+
+        library.playlist(
+            4,
+            PlaylistRequest::SaveFile {
+                path: path.clone(),
+                playlist: Playlist::of_tracks([TrackRef::file(directory.path().join("0.flac"))]),
+            },
+        );
+        next(&events);
+
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "#EXTM3U\n0.flac\n");
     }
 
     #[test]

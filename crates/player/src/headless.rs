@@ -43,6 +43,8 @@ pub struct Options {
     pub plugins: PluginPaths,
     /// Where the state is saved, and loaded from at start.
     pub config: PathBuf,
+    /// Where the player's own playlists are kept.
+    pub playlists: PathBuf,
     /// Play to nobody, at a device's pace.
     pub no_sound: bool,
     /// Take part in the desktop: media keys and now-playing panel, and the
@@ -192,6 +194,7 @@ pub fn run(
     let no_sound = options.no_sound;
     let paths = options.plugins.clone();
     let config = options.config.clone();
+    let playlists = options.playlists.clone();
     let (saved, unreadable) = persist::load(&config);
 
     let (started, start_result) = std::sync::mpsc::channel();
@@ -250,6 +253,7 @@ pub fn run(
                             decoders: library_decoders,
                             params: tag_params,
                         }),
+                        playlists,
                         resolver::to_control(answers),
                     ))),
                     store: Box::new(FileStore::start(config)),

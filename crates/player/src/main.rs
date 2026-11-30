@@ -5,7 +5,8 @@
 //! ```text
 //! softaux-player --headless [--no-sound] [--no-desktop]
 //!                [--bundled-plugins DIR] [--plugins DIR] [--cache DIR]
-//!                [--config DIR] [--instance-socket PATH] FILE...
+//!                [--config DIR] [--playlists DIR] [--instance-socket PATH]
+//!                FILE...
 //! ```
 //!
 //! and takes commands on standard input; see the `headless` module.
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
     let mut installed = None;
     let mut cache = None;
     let mut config = None;
+    let mut playlists = None;
     let mut desktop = true;
     let mut instance_socket = None;
     let mut files = Vec::new();
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
             "--plugins" => installed = directory("--plugins"),
             "--cache" => cache = directory("--cache"),
             "--config" => config = directory("--config"),
+            "--playlists" => playlists = directory("--playlists"),
             "--no-desktop" => desktop = false,
             "--instance-socket" => instance_socket = directory("--instance-socket"),
             "--version" => {
@@ -102,9 +105,13 @@ fn main() -> ExitCode {
         installed.map_or_else(|| from_directories(|dirs| dirs.data.join("plugins")), Ok);
     let cache = cache.map_or_else(|| from_directories(|dirs| dirs.cache.join("plugins")), Ok);
     let config = config.map_or_else(|| from_directories(|dirs| dirs.config.clone()), Ok);
-    let (installed, cache, config) = match (installed, cache, config) {
-        (Ok(installed), Ok(cache), Ok(config)) => (installed, cache, config),
-        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+    let playlists =
+        playlists.map_or_else(|| from_directories(|dirs| dirs.data.join("playlists")), Ok);
+    let (installed, cache, config, playlists) = match (installed, cache, config, playlists) {
+        (Ok(installed), Ok(cache), Ok(config), Ok(playlists)) => {
+            (installed, cache, config, playlists)
+        }
+        (Err(error), ..) | (_, Err(error), ..) | (_, _, Err(error), _) | (.., Err(error)) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
@@ -117,6 +124,7 @@ fn main() -> ExitCode {
             cache,
         },
         config,
+        playlists,
         no_sound,
         desktop,
         instance,

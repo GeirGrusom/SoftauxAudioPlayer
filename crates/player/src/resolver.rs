@@ -41,6 +41,9 @@ pub fn to_control(messages: Sender<Message>) -> EventSink {
             }),
             // For the user interface, which has its own way to them.
             LibraryEvent::FolderListed { .. }
+            | LibraryEvent::Playlists { .. }
+            | LibraryEvent::PlaylistLoaded { .. }
+            | LibraryEvent::PlaylistChanged { .. }
             | LibraryEvent::Metadata { .. }
             | LibraryEvent::CoverArt { .. } => return,
         };

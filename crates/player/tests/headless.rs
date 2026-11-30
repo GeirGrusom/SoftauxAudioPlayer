@@ -83,6 +83,8 @@ impl Setup {
             .arg(self.directory.path().join("cache"))
             .arg("--config")
             .arg(self.directory.path().join("config"))
+            .arg("--playlists")
+            .arg(self.directory.path().join("playlists"))
             .args(extra)
             .args(files.iter().map(|file| self.directory.path().join(file)))
             .stdin(Stdio::piped())
@@ -441,4 +443,27 @@ fn second_start_ends_successfully_once_its_files_are_handed_over() {
 
     first.quit();
     assert_eq!(status.code(), Some(0));
+}
+
+// Playlists
+
+#[test]
+fn playlist_named_on_the_command_line_is_played_entry_by_entry() {
+    let setup = Setup::new();
+    std::fs::write(
+        setup.directory.path().join("mix.m3u8"),
+        "#EXTM3U\n#EXTINF:1,First\nhalf-second.sxpcm\nhalf-second.sxpcm\n",
+    )
+    .unwrap();
+
+    let transport = setup.run(&["mix.m3u8"], "play\n", "stopped entry=2");
+
+    assert_eq!(
+        transport[3..],
+        [
+            "playing entry=1 duration=0.50 seekable=true",
+            "playing entry=2 duration=0.50 seekable=true",
+            "stopped entry=2 duration=unknown seekable=false",
+        ]
+    );
 }

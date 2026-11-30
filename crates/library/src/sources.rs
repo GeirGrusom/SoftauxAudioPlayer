@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::natural::compare_names;
+use crate::playlist::{self, Playlist};
 use crate::track::TrackRef;
 
 /// How many tracks are handed over at a time.
@@ -137,8 +138,10 @@ impl<F: FnMut(Vec<TrackRef>)> Walk<'_, F> {
     }
 }
 
-/// Finds the tracks in files and folders, in play order, and hands them to
-/// `emit` in batches. A folder is searched, with the folders in it, for
+/// Finds the tracks in files, folders and playlists, in play order, and
+/// hands them to `emit` in batches. A playlist file given by name gives the
+/// tracks it lists; one found inside a folder is passed over like any file
+/// that is not audio. A folder is searched, with the folders in it, for
 /// files with one of the `extensions`. A file given by name is taken as it
 /// is, whatever its extension, and whether or not it is there: playing it
 /// says what is wrong with it. Stops early once `cancelled` is set.
@@ -162,6 +165,15 @@ pub fn expand(
         let source = std::path::absolute(source).unwrap_or_else(|_| source.clone());
         if source.is_dir() {
             walk.folder(&source);
+        } else if playlist::is_playlist(&source) {
+            // A playlist gives its tracks in its own order. One that
+            // cannot be read gives none.
+            for track in playlist::load(&source).iter().flat_map(Playlist::tracks) {
+                walk.batch.push(track.clone());
+                if walk.batch.len() >= BATCH {
+                    (walk.emit)(std::mem::take(&mut walk.batch));
+                }
+            }
         } else {
             walk.add(source);
         }
@@ -275,6 +287,26 @@ mod tests {
         let directory = folder(&[".hidden.flac", ".cache/a.flac", "b.flac"]);
 
         assert_eq!(found(&directory, &[""]), ["b.flac"]);
+    }
+
+    #[test]
+    fn playlist_given_by_name_gives_the_tracks_it_lists_in_its_order() {
+        let directory = folder(&["b.flac", "a.flac"]);
+        std::fs::write(
+            directory.path().join("mix.m3u8"),
+            "#EXTM3U\nb.flac\nhttps://example.com/stream\na.flac\n",
+        )
+        .unwrap();
+
+        assert_eq!(found(&directory, &["mix.m3u8"]), ["b.flac", "a.flac"]);
+    }
+
+    #[test]
+    fn playlist_inside_a_folder_is_passed_over_when_the_folder_is_walked() {
+        let directory = folder(&["a.flac"]);
+        std::fs::write(directory.path().join("mix.m3u8"), "a.flac\na.flac\n").unwrap();
+
+        assert_eq!(found(&directory, &[""]), ["a.flac"]);
     }
 
     #[test]

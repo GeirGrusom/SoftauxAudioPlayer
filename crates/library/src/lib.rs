@@ -10,6 +10,7 @@ pub mod cover;
 pub mod folder;
 pub mod metadata;
 pub mod natural;
+pub mod playlist;
 pub mod reading;
 pub mod resolve;
 pub mod service;
