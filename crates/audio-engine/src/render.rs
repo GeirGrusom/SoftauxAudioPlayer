@@ -87,11 +87,20 @@ pub struct RenderStatus {
     slowest_load: AtomicU32,
     /// The render thread has room for audio and none has been decoded.
     waiting_for_decoder: AtomicBool,
+    /// Frames waiting in the decoded-audio buffer when the render thread
+    /// last looked.
+    decoded_frames: AtomicU64,
 }
 
 impl RenderStatus {
     pub fn frames_rendered(&self) -> u64 {
         self.frames_rendered.load(Relaxed)
+    }
+
+    /// How much decoded audio the render thread had waiting for it when it
+    /// last looked: its margin against a decoder that falls behind.
+    pub fn decoded_frames(&self) -> u64 {
+        self.decoded_frames.load(Relaxed)
     }
 
     pub fn latency_frames(&self) -> u64 {
@@ -390,6 +399,7 @@ impl Renderer {
         }
 
         let available = self.decoded.slots() / self.channels;
+        self.status.decoded_frames.store(available as u64, Relaxed);
         let frames = if available > 0 {
             let frames = available.min(self.block_frames);
             self.read_decoded(frames);

@@ -4948,8 +4948,12 @@ version = "0.0.0"
 name = "softaux-library"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "softaux-plugin-host",
+ "softaux-test-fixtures",
  "tempfile",
  "thiserror 2.0.21",
+ "wasmtime",
 ]
 
 [[package]]

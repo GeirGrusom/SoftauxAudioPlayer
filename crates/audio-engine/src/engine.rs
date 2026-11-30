@@ -578,6 +578,14 @@ impl Engine {
         self.pipeline.as_ref().map(|pipeline| &*pipeline.status)
     }
 
+    /// Frames of decoded audio waiting for the render thread when it last
+    /// looked.
+    pub fn decoded_frames(&self) -> u64 {
+        self.pipeline
+            .as_ref()
+            .map_or(0, |pipeline| pipeline.status.decoded_frames())
+    }
+
     /// Frames rendered and not yet taken by the device.
     pub fn buffered_frames(&self) -> u64 {
         self.pipeline.as_ref().map_or(0, |pipeline| {

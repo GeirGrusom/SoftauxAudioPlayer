@@ -58,6 +58,7 @@ tempfile = "3"
 thiserror = "2"
 toml = "1"
 zbus = "5"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
 # version of the WebAssembly tooling that Wasmtime itself depends on.

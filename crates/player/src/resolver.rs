@@ -39,7 +39,10 @@ pub fn to_control(messages: Sender<Message>) -> EventSink {
                 ticket,
                 result: result.map_err(|unplayable| unplayable.to_string()),
             }),
-            LibraryEvent::FolderListed { .. } => return,
+            // For the user interface, which has its own way to them.
+            LibraryEvent::FolderListed { .. }
+            | LibraryEvent::Metadata { .. }
+            | LibraryEvent::CoverArt { .. } => return,
         };
         let _ = messages
             .lock()

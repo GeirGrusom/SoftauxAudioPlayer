@@ -20,6 +20,7 @@ use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_library::service::Library;
+use softaux_library::tags::{DecoderParams, DecoderTags};
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
 use softaux_platform::single_instance::InstanceListener;
 use softaux_platform::{desktop_entry, media_integration};
@@ -195,6 +196,15 @@ pub fn run(
 
     let (started, start_result) = std::sync::mpsc::channel();
     let library_decoders = Arc::clone(&decoders);
+    let library_runtime = Arc::clone(&runtime);
+    let tag_values = Arc::clone(&decoder_values);
+    let tag_params: DecoderParams = Arc::new(move |id| {
+        tag_values
+            .read()
+            .ok()
+            .and_then(|values| values.get(id).cloned())
+            .unwrap_or_default()
+    });
     let control = Control::spawn(move |answers| {
         let values = Arc::clone(&decoder_values);
         let engine = Engine::start(EngineConfig {
@@ -234,7 +244,12 @@ pub fn run(
                 Some(Parts {
                     engine: EngineAdapter::new(engine, setup),
                     library: LibraryAdapter::new(Arc::new(Library::start(
-                        resolver::extensions_of(library_decoders),
+                        resolver::extensions_of(Arc::clone(&library_decoders)),
+                        Arc::new(DecoderTags {
+                            runtime: library_runtime,
+                            decoders: library_decoders,
+                            params: tag_params,
+                        }),
                         resolver::to_control(answers),
                     ))),
                     store: Box::new(FileStore::start(config)),

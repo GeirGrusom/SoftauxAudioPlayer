@@ -11,14 +11,32 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use crate::cover::CoverImage;
 use crate::folder::{self, FolderListing};
+use crate::metadata::TrackMetadata;
+use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
 use crate::resolve::{self, Unplayable};
 use crate::sources::{self, Extensions};
+use crate::tags::TagSource;
 use crate::track::TrackRef;
 
 /// What the Library answers with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LibraryEvent {
+    /// A track's metadata, or why there is none.
+    Metadata {
+        ticket: u64,
+        track: TrackRef,
+        result: Result<Arc<TrackMetadata>, Unavailable>,
+    },
+    /// The picture for a track scaled to the size asked for, `None` when
+    /// the track has no picture, or why it could not be looked for.
+    CoverArt {
+        ticket: u64,
+        track: TrackRef,
+        size: u32,
+        result: Result<Option<Arc<CoverImage>>, Unavailable>,
+    },
     /// Tracks found in sources, in play order. Several of these may answer
     /// one request; the last has `done` set.
     Expanded {
@@ -59,12 +77,46 @@ pub struct Library {
     cancelled: Arc<Mutex<HashSet<u64>>>,
     /// Set while the request being walked is cancelled.
     stop_current: Arc<(Mutex<Option<u64>>, AtomicBool)>,
+    reader: Reader,
 }
 
 impl Library {
-    /// Starts the workers: one that walks folders, and one that looks at
-    /// single files, so that resolving a track never waits behind a walk.
-    pub fn start(extensions: ExtensionSource, events: EventSink) -> Self {
+    /// Starts the workers: one that walks folders, one that looks at single
+    /// files, so that resolving a track never waits behind a walk, and a
+    /// few that read tags and pictures through `tags`.
+    pub fn start(extensions: ExtensionSource, tags: Arc<dyn TagSource>, events: EventSink) -> Self {
+        let reader = {
+            let events = Arc::clone(&events);
+            Reader::start(
+                tags,
+                move |event| {
+                    events(match event {
+                        ReadEvent::Metadata {
+                            ticket,
+                            track,
+                            result,
+                        } => LibraryEvent::Metadata {
+                            ticket,
+                            track,
+                            result,
+                        },
+                        ReadEvent::CoverArt {
+                            ticket,
+                            track,
+                            size,
+                            result,
+                        } => LibraryEvent::CoverArt {
+                            ticket,
+                            track,
+                            size,
+                            result,
+                        },
+                    });
+                },
+                WORKERS,
+                METADATA_CACHED,
+            )
+        };
         let (walks, walk_inbox) = mpsc::channel::<WalkRequest>();
         let (resolves, resolve_inbox) = mpsc::channel::<(u64, TrackRef)>();
         let cancelled = Arc::new(Mutex::new(HashSet::new()));
@@ -137,6 +189,7 @@ impl Library {
             resolves,
             cancelled,
             stop_current,
+            reader,
         }
     }
 
@@ -168,6 +221,24 @@ impl Library {
         let _ = self.resolves.send((ticket, track));
     }
 
+    /// Asks for a track's metadata. Returns at once; answered with
+    /// [`LibraryEvent::Metadata`].
+    pub fn request_metadata(&self, ticket: u64, track: TrackRef, priority: Priority) {
+        self.reader.request_metadata(ticket, track, priority);
+    }
+
+    /// Asks for the picture for a track, scaled to fit a square of `size`
+    /// pixels. Answered with [`LibraryEvent::CoverArt`].
+    pub fn request_cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority) {
+        self.reader.request_cover_art(ticket, track, size, priority);
+    }
+
+    /// The metadata or picture asked for with `ticket` is no longer wanted.
+    /// A request that has not been started is answered as cancelled.
+    pub fn cancel_read(&self, ticket: u64) {
+        self.reader.cancel(ticket);
+    }
+
     /// Asks what a folder holds, as it is now. Answered with
     /// [`LibraryEvent::FolderListed`].
     pub fn list_folder(&self, ticket: u64, folder: PathBuf) {
@@ -183,12 +254,30 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::tags::{RawMetadata, RawPicture};
+
+    /// A source of tags for files that have none.
+    struct NoTags;
+
+    impl TagSource for NoTags {
+        fn metadata(&self, _track: &TrackRef) -> Result<RawMetadata, String> {
+            Ok(RawMetadata {
+                tags: vec![("title".into(), "Untitled".into())],
+                ..RawMetadata::default()
+            })
+        }
+
+        fn pictures(&self, _track: &TrackRef) -> Result<Vec<RawPicture>, String> {
+            Ok(Vec::new())
+        }
+    }
 
     fn library() -> (Library, Receiver<LibraryEvent>) {
         let (sender, events) = mpsc::channel();
         let sender = Mutex::new(sender);
         let library = Library::start(
             Arc::new(|| Extensions::new(["flac"])),
+            Arc::new(NoTags),
             Arc::new(move |event| {
                 let _ = sender.lock().unwrap().send(event);
             }),
@@ -284,6 +373,47 @@ mod tests {
             LibraryEvent::Resolved {
                 ticket: 3,
                 result: Err(Unplayable::Missing),
+            }
+        );
+    }
+
+    #[test]
+    fn metadata_request_is_answered_with_an_event_carrying_the_metadata() {
+        let directory = music(1);
+        let (library, events) = library();
+        let track = TrackRef::file(directory.path().join("0.flac"));
+
+        library.request_metadata(4, track.clone(), Priority::Visible);
+
+        let LibraryEvent::Metadata {
+            ticket,
+            track: answered,
+            result,
+        } = next(&events)
+        else {
+            panic!("the event was not metadata");
+        };
+        assert_eq!(
+            (ticket, answered, result.unwrap().title.clone()),
+            (4, track, Some("Untitled".to_owned()))
+        );
+    }
+
+    #[test]
+    fn cover_art_request_for_a_track_without_a_picture_is_answered_with_none() {
+        let directory = music(1);
+        let (library, events) = library();
+        let track = TrackRef::file(directory.path().join("0.flac"));
+
+        library.request_cover_art(5, track.clone(), 64, Priority::Visible);
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::CoverArt {
+                ticket: 5,
+                track,
+                size: 64,
+                result: Ok(None),
             }
         );
     }
