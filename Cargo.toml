@@ -106,3 +106,23 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The resampler and what it computes with are optimized in debug builds too.
+# Unoptimized, converting a 44.1 kHz file for a 48 kHz device takes about
+# two thirds of real time on one core, a hundred times what it takes
+# optimized: a debug build of the player then uses a core for nothing and
+# runs dry at every seek.
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.audioadapter]
+opt-level = 3
+[profile.dev.package.audioadapter-buffers]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.num-complex]
+opt-level = 3
+[profile.dev.package.num-traits]
+opt-level = 3
