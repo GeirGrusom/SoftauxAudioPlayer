@@ -3,20 +3,20 @@
 //! The device here is a fake whose callback the test calls itself, so the
 //! test decides when the "device" takes audio and sees exactly what it got.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use softaux_audio_engine::attribution::UnderrunCause;
-use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, UpdateEntry};
-use softaux_audio_engine::decode::{TrackFailure, TrackRequest};
+use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, Retired, UpdateEntry};
+use softaux_audio_engine::decode::{PipelineFormat, TrackFailure, TrackRequest};
 use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
 use softaux_audio_engine::output::{DEFAULT_BUFFER, RAMP};
 use softaux_platform::audio_device::{
     AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputBuffer,
-    OutputFormat, OutputStream, SampleFormat, StreamCallbacks,
+    OutputFormat, OutputStream, SampleFormat, StreamCallbacks, StreamProblem,
 };
 use softaux_plugin_host::catalog::{Origin, load_package};
 use softaux_plugin_host::decoder::ParamValue;
@@ -41,23 +41,52 @@ const RAMP_FRAMES: usize = (RATE as usize * RAMP.as_millis() as usize) / 1000;
 
 type SharedCallbacks = Rc<RefCell<Option<StreamCallbacks>>>;
 
-/// A host whose one device is a stereo float device at 48 kHz that does
-/// nothing by itself.
-struct FakeHost {
-    callbacks: SharedCallbacks,
-}
-
-struct FakeStream;
-
 const DEVICE_FORMAT: OutputFormat = OutputFormat {
     sample_rate: RATE,
     channels: 2,
     sample_format: SampleFormat::F32,
 };
 
+/// What a test can see of the fake host and do to it.
+#[derive(Clone)]
+struct HostHandles {
+    /// The callbacks of the stream that is open.
+    callbacks: SharedCallbacks,
+    /// The format the device has the next time it is opened.
+    format: Rc<Cell<OutputFormat>>,
+    /// Whether opening the device fails, as when there is none.
+    unavailable: Rc<Cell<bool>>,
+    /// How many times the device has been opened.
+    opens: Rc<Cell<u32>>,
+    /// The device asked for at each open.
+    choices: Rc<RefCell<Vec<DeviceChoice>>>,
+}
+
+impl HostHandles {
+    fn new() -> Self {
+        Self {
+            callbacks: Rc::new(RefCell::new(None)),
+            format: Rc::new(Cell::new(DEVICE_FORMAT)),
+            unavailable: Rc::new(Cell::new(false)),
+            opens: Rc::new(Cell::new(0)),
+            choices: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+}
+
+/// A host whose one device does nothing by itself: the test calls the
+/// stream's callbacks.
+struct FakeHost {
+    handles: HostHandles,
+}
+
+struct FakeStream {
+    format: OutputFormat,
+}
+
 impl OutputStream for FakeStream {
     fn format(&self) -> OutputFormat {
-        DEVICE_FORMAT
+        self.format
     }
 }
 
@@ -72,18 +101,24 @@ impl AudioHost for FakeHost {
 
     fn open_output(
         &self,
-        _choice: &DeviceChoice,
+        choice: &DeviceChoice,
         make_callback: MakeCallback,
     ) -> Result<Box<dyn OutputStream>, DeviceError> {
-        *self.callbacks.borrow_mut() = Some(make_callback(DEVICE_FORMAT));
-        Ok(Box::new(FakeStream))
+        if self.handles.unavailable.get() {
+            return Err(DeviceError::NoDevice);
+        }
+        self.handles.opens.set(self.handles.opens.get() + 1);
+        self.handles.choices.borrow_mut().push(choice.clone());
+        let format = self.handles.format.get();
+        *self.handles.callbacks.borrow_mut() = Some(make_callback(format));
+        Ok(Box::new(FakeStream { format }))
     }
 }
 
 /// An engine over the fixture decoders, with the fake device's callback.
 struct Rig {
     engine: Engine,
-    callbacks: SharedCallbacks,
+    host: HostHandles,
     runtime: Arc<PluginRuntime>,
     directory: TempDir,
     next_id: u64,
@@ -91,9 +126,8 @@ struct Rig {
     events: Vec<EngineEvent>,
 }
 
-fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
-    let directory = TempDir::new().unwrap();
-    let runtime = Arc::new(PluginRuntime::new(wasm_engine::new().unwrap()).unwrap());
+/// The fixture decoders, compiled, and where their packages are.
+fn decoders(runtime: &PluginRuntime, directory: &TempDir) -> Decoders {
     let compiled = [
         Fixture::PcmDecoder,
         Fixture::ToneDecoder,
@@ -114,16 +148,22 @@ fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
         }
     })
     .collect();
-    let mut decoders = Decoders::new(compiled);
-    decoders.times.decode = decode_limit;
+    Decoders::new(compiled)
+}
 
-    let callbacks: SharedCallbacks = Rc::new(RefCell::new(None));
-    let engine = Engine::start(EngineConfig {
+fn config(
+    host: &HostHandles,
+    runtime: &Arc<PluginRuntime>,
+    decoders: Decoders,
+    faulty_params: Vec<ParamValue>,
+) -> EngineConfig {
+    EngineConfig {
         host: Box::new(FakeHost {
-            callbacks: Rc::clone(&callbacks),
+            handles: host.clone(),
         }),
         device: DeviceChoice::Default,
-        runtime: Arc::clone(&runtime),
+        idle_close: Duration::from_secs(10),
+        runtime: Arc::clone(runtime),
         decoders: Arc::new(RwLock::new(decoders)),
         decoder_params: Arc::new(move |id| {
             if id == Fixture::FaultyDecoder.id() {
@@ -135,11 +175,19 @@ fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
         volume: 1.0,
         rendered_buffer: DEFAULT_BUFFER,
         block_frames: 512,
-    })
-    .unwrap();
+    }
+}
+
+fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
+    let directory = TempDir::new().unwrap();
+    let runtime = Arc::new(PluginRuntime::new(wasm_engine::new().unwrap()).unwrap());
+    let mut decoders = decoders(&runtime, &directory);
+    decoders.times.decode = decode_limit;
+    let host = HostHandles::new();
+    let engine = Engine::start(config(&host, &runtime, decoders, faulty_params)).unwrap();
     Rig {
         engine,
-        callbacks,
+        host,
         runtime,
         directory,
         next_id: 1,
@@ -173,18 +221,46 @@ impl Rig {
     /// Lets the device take one block, whatever is buffered, and returns the
     /// frames it played (not the silence around them).
     fn device_takes_a_block(&mut self) -> Vec<f32> {
-        let mut buffer = vec![0.0f32; DEVICE_BLOCK * 2];
+        let channels = usize::from(self.host.format.get().channels);
+        let mut buffer = vec![0.0f32; DEVICE_BLOCK * channels];
         let before = self.engine.frames_played();
-        self.callbacks
+        self.host
+            .callbacks
             .borrow_mut()
             .as_mut()
             .expect("the device is open")
             .render
             .render(OutputBuffer::F32(&mut buffer), CallbackTiming::default());
         let played = (self.engine.frames_played() - before) as usize;
-        buffer.truncate(played * 2);
+        buffer.truncate(played * channels);
         self.poll();
         buffer
+    }
+
+    /// Has the open stream report that its device has gone or changed, and
+    /// lets the engine act on it.
+    fn device_changes(&mut self) {
+        let problem = StreamProblem::DeviceChanged("the device changed".into());
+        (self
+            .host
+            .callbacks
+            .borrow_mut()
+            .as_mut()
+            .expect("the device is open")
+            .problem)(problem);
+        self.poll();
+    }
+
+    fn reopened(&self) -> Vec<&EngineEvent> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    EngineEvent::OutputReopened { .. } | EngineEvent::DeviceUnavailable { .. }
+                )
+            })
+            .collect()
     }
 
     /// Lets the device take a block once there is a block and a fade's worth
@@ -755,4 +831,274 @@ fn underrun_while_a_slow_decoder_is_behind_is_put_down_to_that_decoder() {
             decoder: Fixture::FaultyDecoder.id().to_owned()
         }
     );
+}
+
+#[test]
+fn device_that_has_changed_is_opened_again() {
+    let mut rig = rig();
+
+    rig.device_changes();
+
+    assert_eq!(rig.host.opens.get(), 2);
+}
+
+#[test]
+fn reopening_a_device_with_the_same_format_is_reported_as_unchanged() {
+    let mut rig = rig();
+
+    rig.device_changes();
+
+    assert_eq!(
+        rig.reopened(),
+        [&EngineEvent::OutputReopened {
+            format: PipelineFormat {
+                sample_rate: RATE,
+                channels: 2,
+            },
+            format_changed: false,
+        }]
+    );
+}
+
+#[test]
+fn reopening_a_device_at_another_rate_is_reported_as_changed_with_the_new_format() {
+    let mut rig = rig();
+    rig.host.format.set(OutputFormat {
+        sample_rate: 44_100,
+        ..DEVICE_FORMAT
+    });
+
+    rig.device_changes();
+
+    assert_eq!(
+        rig.reopened(),
+        [&EngineEvent::OutputReopened {
+            format: PipelineFormat {
+                sample_rate: 44_100,
+                channels: 2,
+            },
+            format_changed: true,
+        }]
+    );
+}
+
+#[test]
+fn playback_is_on_hold_after_a_reopen_until_told_to_carry_on() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.device_changes();
+
+    for _ in 0..50 {
+        rig.device_takes_a_block();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    assert_eq!(rig.engine.frames_played(), 0);
+}
+
+#[test]
+fn playback_carries_on_from_the_position_it_had_reached() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    let reached = rig.engine.position().unwrap().1;
+    rig.device_changes();
+
+    rig.engine.carry_on();
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    assert_eq!(
+        rig.heard()[1],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: reached
+        }
+    );
+}
+
+#[test]
+fn audio_after_carrying_on_is_the_file_from_the_position_reached() {
+    let mut rig = rig();
+    let samples = counting(40_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    let reached = rig.engine.position().unwrap().1 as usize;
+    rig.device_changes();
+
+    rig.engine.carry_on();
+    let rest = rig.play_to_the_end();
+
+    assert_eq!(
+        first_difference(&rest, &as_f32(&samples[reached * 2..])),
+        None
+    );
+}
+
+#[test]
+fn track_set_as_next_still_follows_after_a_reopen() {
+    let mut rig = rig();
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(30_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(4_000)));
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_frames(5_000);
+    rig.device_changes();
+
+    rig.engine.carry_on();
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard()[2..],
+        [
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
+fn slots_of_the_chain_are_handed_back_when_the_device_is_reopened() {
+    let mut rig = rig();
+    let slot = rig.gain_slot(7, 1.0);
+    let update = Box::new(ChainUpdate {
+        entries: vec![UpdateEntry {
+            id: 7,
+            bypassed: false,
+            slot: Some(slot),
+        }],
+    });
+    assert!(rig.engine.set_chain(update).is_ok());
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(30_000)));
+    rig.engine.play(track);
+    rig.play_frames(2_000);
+
+    rig.device_changes();
+
+    let slots: Vec<u64> = rig
+        .engine
+        .take_retired()
+        .into_iter()
+        .filter_map(|retired| match retired {
+            Retired::Slot(slot) => Some(slot.id),
+            Retired::Update(_) => None,
+        })
+        .collect();
+    assert_eq!(slots, [7]);
+}
+
+#[test]
+fn volume_set_before_a_reopen_applies_after_it() {
+    let mut rig = rig();
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.set_volume(0.5);
+    rig.device_changes();
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    let expected: Vec<f32> = as_f32(&samples).iter().map(|sample| sample * 0.5).collect();
+    assert_eq!(first_difference(&played, &expected), None);
+}
+
+#[test]
+fn device_that_cannot_be_opened_again_is_reported_with_the_reason() {
+    let mut rig = rig();
+    rig.host.unavailable.set(true);
+
+    rig.device_changes();
+
+    assert_eq!(
+        rig.reopened(),
+        [&EngineEvent::DeviceUnavailable {
+            reason: DeviceError::NoDevice
+        }]
+    );
+}
+
+#[test]
+fn engine_without_a_device_has_no_position_and_no_format() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.host.unavailable.set(true);
+
+    rig.device_changes();
+
+    assert_eq!((rig.engine.position(), rig.engine.format()), (None, None));
+}
+
+#[test]
+fn retrying_opens_the_device_once_it_is_back() {
+    let mut rig = rig();
+    rig.host.unavailable.set(true);
+    rig.device_changes();
+    rig.host.unavailable.set(false);
+
+    rig.engine.retry_device();
+    rig.poll();
+
+    assert!(matches!(
+        rig.reopened().last(),
+        Some(EngineEvent::OutputReopened { .. })
+    ));
+}
+
+#[test]
+fn playback_carries_on_after_the_device_was_away_from_the_position_it_had_reached() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    let reached = rig.engine.position().unwrap().1;
+    rig.host.unavailable.set(true);
+    rig.device_changes();
+    rig.host.unavailable.set(false);
+    rig.engine.retry_device();
+
+    rig.engine.carry_on();
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    assert_eq!(
+        rig.heard()[1],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: reached
+        }
+    );
+}
+
+#[test]
+fn device_chosen_is_the_one_asked_for_when_it_is_opened() {
+    let mut rig = rig();
+
+    rig.engine
+        .select_device(DeviceChoice::Id("headphones".into()));
+
+    assert_eq!(
+        rig.host.choices.borrow().as_slice(),
+        [DeviceChoice::Default, DeviceChoice::Id("headphones".into())]
+    );
+}
+
+#[test]
+fn engine_does_not_start_when_no_device_can_be_opened() {
+    let directory = TempDir::new().unwrap();
+    let runtime = Arc::new(PluginRuntime::new(wasm_engine::new().unwrap()).unwrap());
+    let host = HostHandles::new();
+    host.unavailable.set(true);
+
+    let result = Engine::start(config(
+        &host,
+        &runtime,
+        decoders(&runtime, &directory),
+        Vec::new(),
+    ));
+
+    assert_eq!(result.err(), Some(DeviceError::NoDevice));
 }

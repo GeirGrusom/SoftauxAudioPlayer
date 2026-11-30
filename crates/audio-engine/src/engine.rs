@@ -10,6 +10,18 @@
 //!
 //! The engine itself runs on the control thread and holds no lock. Its
 //! instructions travel on queues, and so do the events it collects.
+//!
+//! # When the output device changes
+//!
+//! The pipeline's format is the device's, so the decode thread, the render
+//! thread and the buffers between them are built for one device stream and
+//! live exactly as long as it does. When the device goes away or changes, the
+//! engine takes note of what was playing and where, ends that pipeline, opens
+//! the device again and builds a new one. The slots of the DSP chain are
+//! handed back. It then waits: the caller gives it a chain prepared for the
+//! format it now has and tells it to carry on, and playback resumes from the
+//! position it had reached. If no device can be opened the engine says why
+//! and stays stopped until it is asked to try again.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -34,7 +46,7 @@ use crate::decode::{
     TrackFailure, TrackRequest,
 };
 use crate::output::{DeviceCallback, OutputControls, OutputEvent, rendered_buffer_frames};
-use crate::output_device::{IDLE_CLOSE, OutputDevice};
+use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
 
 /// How much decoded audio is kept ahead of the render thread.
@@ -44,6 +56,9 @@ pub const DECODED_BUFFER: Duration = Duration::from_secs(2);
 pub struct EngineConfig {
     pub host: Box<dyn AudioHost>,
     pub device: DeviceChoice,
+    /// How long after playback stops the device is closed. See
+    /// [`crate::output_device::IDLE_CLOSE`].
+    pub idle_close: Duration,
     pub runtime: Arc<PluginRuntime>,
     pub decoders: Arc<RwLock<Decoders>>,
     pub decoder_params: DecoderParams,
@@ -83,8 +98,19 @@ pub enum EngineEvent {
     Recovered,
     /// Something the DSP chain reports about one of its slots.
     Chain(ChainEvent),
-    /// The output device has a problem.
+    /// The output device reported a problem that did not need it reopened.
     Device(StreamProblem),
+    /// The output device was opened again, after it changed or was chosen
+    /// anew. The chain's slots have been handed back. Playback is on hold
+    /// until [`Engine::carry_on`] is called; when `format_changed`, the chain
+    /// has to be prepared for the new format first.
+    OutputReopened {
+        format: PipelineFormat,
+        format_changed: bool,
+    },
+    /// No output device could be opened. Nothing plays until
+    /// [`Engine::retry_device`] succeeds.
+    DeviceUnavailable { reason: DeviceError },
 }
 
 /// An entry on the timeline of things that take effect when the device
@@ -111,10 +137,9 @@ struct StreamEnds {
     output_events: rtrb::Consumer<OutputEvent>,
 }
 
-/// The audio engine. Lives on the control thread.
-pub struct Engine {
-    // Declared first so that the device is closed before the threads end.
-    device: OutputDevice,
+/// What exists for as long as one device stream does: the threads, and the
+/// queues to and from them.
+struct Pipeline {
     format: PipelineFormat,
     controls: Arc<OutputControls>,
     status: Arc<RenderStatus>,
@@ -127,6 +152,43 @@ pub struct Engine {
     output_events: rtrb::Consumer<OutputEvent>,
     problems: Receiver<StreamProblem>,
     threads: Vec<JoinHandle<()>>,
+}
+
+impl Pipeline {
+    /// Ends both threads and returns everything the render thread handed
+    /// back, including the slots its chain held at the end.
+    fn shut_down(mut self) -> Vec<Retired> {
+        let _ = self.decode_commands.send(DecodeCommand::Shutdown);
+        let _ = self.render_commands.push(RenderCommand::Shutdown);
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        std::iter::from_fn(|| self.retired.pop().ok()).collect()
+    }
+}
+
+/// What was playing when the pipeline was taken down, to pick up from.
+#[derive(Debug, Clone)]
+struct Held {
+    /// The track that was being heard, to start at the position reached.
+    track: Option<TrackRequest>,
+    next: Option<TrackRequest>,
+}
+
+/// The audio engine. Lives on the control thread.
+pub struct Engine {
+    device: OutputDevice,
+    /// `None` while no device could be opened.
+    pipeline: Option<Pipeline>,
+    runtime: Arc<PluginRuntime>,
+    decoders: Arc<RwLock<Decoders>>,
+    decoder_params: DecoderParams,
+    rendered_buffer: Duration,
+    block_frames: usize,
+    volume: f32,
+    muted: bool,
+    track_gain: f32,
+    paused: bool,
     /// The requests of tracks that may still be heard, by id.
     requests: HashMap<u64, TrackRequest>,
     next: Option<TrackRequest>,
@@ -136,23 +198,59 @@ pub struct Engine {
     ended: Option<(u64, u64)>,
     /// Tracks whose decoder has been reported as slower than real time.
     slow_decoders: HashMap<u64, String>,
+    /// Playback on hold after the device was reopened.
+    held: Option<Held>,
+    /// Handed back by a pipeline that has been taken down.
+    retired_backlog: Vec<Retired>,
+    /// Events made outside `poll`, reported by the next one.
+    pending_events: Vec<EngineEvent>,
 }
 
 impl Engine {
     /// Opens the output device and starts the decode and render threads.
     pub fn start(config: EngineConfig) -> Result<Self, DeviceError> {
-        let controls = Arc::new(OutputControls::new(config.volume));
+        let mut engine = Self {
+            device: OutputDevice::new(config.host, config.device, config.idle_close),
+            pipeline: None,
+            runtime: config.runtime,
+            decoders: config.decoders,
+            decoder_params: config.decoder_params,
+            rendered_buffer: config.rendered_buffer,
+            block_frames: config.block_frames,
+            volume: config.volume,
+            muted: false,
+            track_gain: 1.0,
+            paused: false,
+            requests: HashMap::new(),
+            next: None,
+            timeline: VecDeque::new(),
+            audible: None,
+            ended: None,
+            slow_decoders: HashMap::new(),
+            held: None,
+            retired_backlog: Vec::new(),
+            pending_events: Vec::new(),
+        };
+        engine.pipeline = Some(engine.build_pipeline()?);
+        Ok(engine)
+    }
+
+    /// Opens the device and builds the threads and queues for its format.
+    fn build_pipeline(&mut self) -> Result<Pipeline, DeviceError> {
+        let controls = Arc::new(OutputControls::new(self.volume));
+        controls.set_muted(self.muted);
+        controls.set_track_gain(self.track_gain);
+        controls.set_paused(self.paused);
         // Until a track has produced audio, an empty buffer is not a dropout.
         controls.set_expecting_audio(false);
 
         let ends: Rc<RefCell<Option<StreamEnds>>> = Rc::new(RefCell::new(None));
         let (problem_sender, problems) = mpsc::channel();
-        let mut device = OutputDevice::new(config.host, config.device, IDLE_CLOSE);
-        let rendered_buffer = config.rendered_buffer;
+        let rendered_buffer = self.rendered_buffer;
         let device_format = {
             let controls = Arc::clone(&controls);
             let ends = Rc::clone(&ends);
-            device.open(Box::new(move |format| {
+            self.device.open(Box::new(move |format| {
                 let frames = rendered_buffer_frames(format.sample_rate, rendered_buffer);
                 let (rendered, consumer) =
                     rtrb::RingBuffer::new(frames * usize::from(format.channels.max(1)));
@@ -202,7 +300,7 @@ impl Engine {
 
         let render_thread = render::spawn(RenderSetup {
             format,
-            block_frames: config.block_frames,
+            block_frames: self.block_frames,
             // A plugin that does not return is taken out while a third of the
             // rendered-audio buffer is still to play.
             call_limit: rendered_buffer * 2 / 3,
@@ -217,9 +315,9 @@ impl Engine {
             output: Arc::clone(&controls),
         });
         let decode_thread = decode::spawn(DecodeSetup {
-            runtime: config.runtime,
-            decoders: config.decoders,
-            params: config.decoder_params,
+            runtime: Arc::clone(&self.runtime),
+            decoders: Arc::clone(&self.decoders),
+            params: Arc::clone(&self.decoder_params),
             format,
             decoded: decoded_in,
             markers: markers_in,
@@ -227,8 +325,7 @@ impl Engine {
             events: decode_events_in,
         });
 
-        Ok(Self {
-            device,
+        Ok(Pipeline {
             format,
             controls,
             status,
@@ -241,23 +338,95 @@ impl Engine {
             output_events,
             problems,
             threads: vec![render_thread, decode_thread],
-            requests: HashMap::new(),
-            next: None,
-            timeline: VecDeque::new(),
-            audible: None,
-            ended: None,
-            slow_decoders: HashMap::new(),
         })
     }
 
+    /// Takes the pipeline down, keeping note of what was playing, and builds
+    /// a new one on the device as it now is.
+    fn reopen(&mut self) {
+        let position = self.position();
+        let previous_format = self.pipeline.as_ref().map(|pipeline| pipeline.format);
+        if let Some(pipeline) = self.pipeline.take() {
+            // Nothing pulls audio while the threads that make it are stopped.
+            self.device.close();
+            self.retired_backlog.extend(pipeline.shut_down());
+        }
+
+        // What was already on hold stays on hold.
+        if self.held.is_none() {
+            let track = position.and_then(|(track, frames)| {
+                let mut request = self.requests.get(&track)?.clone();
+                request.start_frame = frames;
+                Some(request)
+            });
+            self.held = Some(Held {
+                track,
+                next: self.next.clone(),
+            });
+        }
+        self.timeline.clear();
+        self.audible = None;
+        self.ended = None;
+
+        match self.build_pipeline() {
+            Ok(pipeline) => {
+                self.pending_events.push(EngineEvent::OutputReopened {
+                    format: pipeline.format,
+                    format_changed: previous_format != Some(pipeline.format),
+                });
+                self.pipeline = Some(pipeline);
+            }
+            Err(reason) => self
+                .pending_events
+                .push(EngineEvent::DeviceUnavailable { reason }),
+        }
+    }
+
+    /// Chooses the output device and opens it. Playback is put on hold as
+    /// after any change of device.
+    pub fn select_device(&mut self, choice: DeviceChoice) {
+        self.device.choose(choice);
+        self.reopen();
+    }
+
+    /// Tries again to open the output device after it was unavailable.
+    pub fn retry_device(&mut self) {
+        if self.pipeline.is_none() {
+            self.reopen();
+        }
+    }
+
+    /// Whether an output device is open.
+    pub fn has_device(&self) -> bool {
+        self.pipeline.is_some()
+    }
+
+    /// Resumes what was playing when the device was reopened, from the
+    /// position it had reached. Called once the chain for the device's
+    /// format has been given.
+    pub fn carry_on(&mut self) {
+        let Some(held) = self.held.take() else { return };
+        if let Some(track) = held.track {
+            self.play(track);
+            self.set_next(held.next);
+        }
+    }
+
     /// The format of the pipeline, which is the output device's.
-    pub fn format(&self) -> PipelineFormat {
-        self.format
+    /// `None` while no device is open.
+    pub fn format(&self) -> Option<PipelineFormat> {
+        self.pipeline.as_ref().map(|pipeline| pipeline.format)
     }
 
     fn decode(&self, command: DecodeCommand) {
-        // The decode thread ends only when the engine does.
-        let _ = self.decode_commands.send(command);
+        if let Some(pipeline) = &self.pipeline {
+            // The decode thread ends only when the pipeline does.
+            let _ = pipeline.decode_commands.send(command);
+        }
+    }
+
+    fn controls(&self) -> Option<&OutputControls> {
+        self.pipeline.as_ref().map(|pipeline| &*pipeline.controls)
     }
 
     /// Plays `track` now, in place of whatever is playing.
@@ -295,12 +464,18 @@ impl Engine {
     }
 
     /// Fades out and holds. Both buffers are kept, so resuming is immediate.
-    pub fn pause(&self) {
-        self.controls.set_paused(true);
+    pub fn pause(&mut self) {
+        self.paused = true;
+        if let Some(controls) = self.controls() {
+            controls.set_paused(true);
+        }
     }
 
-    pub fn resume(&self) {
-        self.controls.set_paused(false);
+    pub fn resume(&mut self) {
+        self.paused = false;
+        if let Some(controls) = self.controls() {
+            controls.set_paused(false);
+        }
     }
 
     /// Stops playback and throws away what is buffered.
@@ -309,24 +484,37 @@ impl Engine {
         self.decode(DecodeCommand::Stop);
     }
 
-    pub fn set_volume(&self, volume: f32) {
-        self.controls.set_volume(volume);
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume;
+        if let Some(controls) = self.controls() {
+            controls.set_volume(volume);
+        }
     }
 
-    pub fn set_muted(&self, muted: bool) {
-        self.controls.set_muted(muted);
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        if let Some(controls) = self.controls() {
+            controls.set_muted(muted);
+        }
     }
 
     /// Sets the gain applied on top of the volume, such as a track's
     /// ReplayGain.
-    pub fn set_track_gain(&self, gain: f32) {
-        self.controls.set_track_gain(gain);
+    pub fn set_track_gain(&mut self, gain: f32) {
+        self.track_gain = gain;
+        if let Some(controls) = self.controls() {
+            controls.set_track_gain(gain);
+        }
     }
 
     /// Gives the render thread a new chain. If the queue to it is full the
     /// update comes back.
     pub fn set_chain(&mut self, update: Box<ChainUpdate>) -> Result<(), Box<ChainUpdate>> {
-        self.render_commands
+        let Some(pipeline) = &mut self.pipeline else {
+            return Err(update);
+        };
+        pipeline
+            .render_commands
             .push(RenderCommand::SetChain(update))
             .map_err(|rtrb::PushError::Full(command)| match command {
                 RenderCommand::SetChain(update) => update,
@@ -336,16 +524,22 @@ impl Engine {
 
     /// Passes a parameter change to a slot of the chain.
     pub fn set_param(&mut self, slot: u64, change: ParamChange) {
-        let _ = self
-            .render_commands
-            .push(RenderCommand::Param { slot, change });
+        if let Some(pipeline) = &mut self.pipeline {
+            let _ = pipeline
+                .render_commands
+                .push(RenderCommand::Param { slot, change });
+        }
     }
 
     /// What the render thread has handed back: slots that left the chain and
     /// updates that have been applied. They are freed here, on the control
     /// thread, when the caller drops them.
     pub fn take_retired(&mut self) -> Vec<Retired> {
-        std::iter::from_fn(|| self.retired.pop().ok()).collect()
+        let mut retired = std::mem::take(&mut self.retired_backlog);
+        if let Some(pipeline) = &mut self.pipeline {
+            retired.extend(std::iter::from_fn(|| pipeline.retired.pop().ok()));
+        }
+        retired
     }
 
     /// The track being heard and the position in it, in frames at the
@@ -353,34 +547,41 @@ impl Engine {
     pub fn position(&self) -> Option<(u64, u64)> {
         let audible = self.audible?;
         let heard = self
-            .controls
+            .controls()?
             .frames_consumed()
             .saturating_sub(audible.since_frame);
         Some((audible.track, audible.position + heard))
     }
 
-    /// The render thread's figures.
-    pub fn render_status(&self) -> &RenderStatus {
-        &self.status
+    /// The render thread's figures, while a device is open.
+    pub fn render_status(&self) -> Option<&RenderStatus> {
+        self.pipeline.as_ref().map(|pipeline| &*pipeline.status)
     }
 
     /// Frames rendered and not yet taken by the device.
     pub fn buffered_frames(&self) -> u64 {
-        self.status
-            .frames_rendered()
-            .saturating_sub(self.controls.frames_consumed())
+        self.pipeline.as_ref().map_or(0, |pipeline| {
+            pipeline
+                .status
+                .frames_rendered()
+                .saturating_sub(pipeline.controls.frames_consumed())
+        })
     }
 
-    /// Frames of audio the listener has been given.
+    /// Frames of audio the listener has been given since the device was
+    /// last opened.
     pub fn frames_played(&self) -> u64 {
-        self.controls.frames_played()
+        self.controls().map_or(0, OutputControls::frames_played)
     }
 
     /// Collects what has happened since the last call, in order.
     pub fn poll(&mut self) -> Vec<EngineEvent> {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.pending_events);
+        let Some(pipeline) = &mut self.pipeline else {
+            return events;
+        };
 
-        while let Ok(event) = self.decode_events.try_recv() {
+        while let Ok(event) = pipeline.decode_events.try_recv() {
             match event {
                 DecodeEvent::TrackOpened {
                     track,
@@ -408,7 +609,7 @@ impl Engine {
             }
         }
 
-        while let Ok(event) = self.render_events.pop() {
+        while let Ok(event) = pipeline.render_events.pop() {
             match event {
                 RenderEvent::Marker {
                     marker,
@@ -429,16 +630,16 @@ impl Engine {
             }
         }
 
-        while let Ok(event) = self.chain_events.pop() {
+        while let Ok(event) = pipeline.chain_events.pop() {
             events.push(EngineEvent::Chain(event));
         }
 
-        while let Ok(event) = self.output_events.pop() {
+        while let Ok(event) = pipeline.output_events.pop() {
             events.push(match event {
                 OutputEvent::Underrun { .. } => EngineEvent::Underrun {
                     cause: attribute(&UnderrunEvidence {
-                        chain: self.status.chain_load(),
-                        waiting_for_decoder: self.status.is_waiting_for_decoder(),
+                        chain: pipeline.status.chain_load(),
+                        waiting_for_decoder: pipeline.status.is_waiting_for_decoder(),
                         slow_decoder: self
                             .audible
                             .and_then(|audible| self.slow_decoders.get(&audible.track))
@@ -450,12 +651,18 @@ impl Engine {
             });
         }
 
-        while let Ok(problem) = self.problems.try_recv() {
-            events.push(EngineEvent::Device(problem));
+        // A device that has gone or changed has to be opened again. Other
+        // problems are passed on.
+        let mut device_changed = false;
+        while let Ok(problem) = pipeline.problems.try_recv() {
+            match problem {
+                StreamProblem::DeviceChanged(_) => device_changed = true,
+                other => events.push(EngineEvent::Device(other)),
+            }
         }
 
         // What the device has reached.
-        let consumed = self.controls.frames_consumed();
+        let consumed = pipeline.controls.frames_consumed();
         while let Some((at_frame, timed)) = self.timeline.front().copied() {
             if at_frame > consumed {
                 break;
@@ -496,6 +703,11 @@ impl Engine {
                 }
             }
         }
+
+        if device_changed {
+            self.reopen();
+            events.append(&mut self.pending_events);
+        }
         events
     }
 }
@@ -505,10 +717,8 @@ impl Drop for Engine {
         // The device goes first, so that nothing is pulling audio while the
         // threads that make it are stopped.
         self.device.close();
-        let _ = self.decode_commands.send(DecodeCommand::Shutdown);
-        let _ = self.render_commands.push(RenderCommand::Shutdown);
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
+        if let Some(pipeline) = self.pipeline.take() {
+            drop(pipeline.shut_down());
         }
     }
 }
