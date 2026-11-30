@@ -1150,13 +1150,26 @@ mod tests {
 
         rig.send(DecodeCommand::Play(first));
         rig.send(DecodeCommand::SetNext(Some(second)));
+        // The first track may be decoded to its end before the decode
+        // thread hears what follows it; the stream then ends once after
+        // each track. Waiting for the second to end makes the audio
+        // complete either way before it is read.
+        rig.events_until(is_end_of(2));
 
         assert_eq!(rig.stream().0, as_f32(&[100, 200, 300, 400, 500, 600], 16));
     }
 
     #[test]
     fn markers_place_each_track_at_its_frames_in_the_stream() {
-        let mut rig = rig(RigOptions::default());
+        // A buffer smaller than the first track: the track cannot be decoded
+        // to its end until the stream is read below, which is after the
+        // decode thread has been told what follows it. Otherwise the stream
+        // could end between the two tracks, which is another sequence of
+        // markers.
+        let mut rig = rig(RigOptions {
+            buffer_frames: 1,
+            ..RigOptions::default()
+        });
         let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &[100, 200, 300, 400]));
         let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[500, 600]));
 
@@ -1339,6 +1352,11 @@ mod tests {
 
         rig.send(DecodeCommand::Play(first));
         rig.send(DecodeCommand::SetNext(Some(second)));
+        // The first track may be decoded to its end before the decode
+        // thread hears what follows it; the stream then ends once after
+        // each track. Waiting for the second to end makes the audio
+        // complete either way before it is read.
+        rig.events_until(is_end_of(2));
 
         // The first track is 4800 frames at the output rate; the second
         // follows it untouched.
@@ -1432,6 +1450,11 @@ mod tests {
 
         rig.send(DecodeCommand::Play(failing));
         rig.send(DecodeCommand::SetNext(Some(following)));
+        // The failing track may end before the decode thread hears what
+        // follows it, in which case the stream ends once after each track.
+        // Waiting for the second track to end makes the stream complete
+        // either way before it is read.
+        rig.events_until(is_end_of(2));
 
         let mut expected = vec![faulty_decoder::SAMPLE; 200];
         expected.extend([0.25, 0.25]);
