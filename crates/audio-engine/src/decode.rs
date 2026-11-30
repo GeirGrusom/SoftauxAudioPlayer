@@ -149,6 +149,13 @@ pub type DecoderParams = Arc<dyn Fn(&str) -> Vec<ParamValue> + Send + Sync>;
 /// behind by as long as the call takes.
 const BEHIND_ALLOWED: Duration = Duration::from_millis(50);
 
+/// How long a decoder found to be behind is still taken to be so. A decoder
+/// a little slower than real time is over what is allowed while it is in a
+/// call and back within it when the call returns with its audio, for as
+/// long as the track is young; the output runs dry all the same, and the
+/// question of why is asked at either moment.
+const STILL_BEHIND: Duration = Duration::from_secs(1);
+
 /// What the decode thread says about the decoder it is running, as it goes.
 /// It is read when the output runs dry, to say whether the decoder is why:
 /// also a decoder that has hung in a call, or has not run for long enough
@@ -164,6 +171,9 @@ pub struct DecodeProgress {
     /// When the call in progress began, in microseconds since `since`, plus
     /// one. Zero when the decoder is not being called.
     call_began: AtomicU64,
+    /// When the decoder of this track was last found to be behind, in
+    /// microseconds since `since`, plus one. Zero when it has not been.
+    found_behind: AtomicU64,
     since: Instant,
 }
 
@@ -174,6 +184,7 @@ impl Default for DecodeProgress {
             decode_micros: AtomicU64::new(0),
             audio_micros: AtomicU64::new(0),
             call_began: AtomicU64::new(0),
+            found_behind: AtomicU64::new(0),
             since: Instant::now(),
         }
     }
@@ -187,6 +198,7 @@ impl DecodeProgress {
     fn track_opened(&self, decoder: &str) {
         self.decode_micros.store(0, Relaxed);
         self.audio_micros.store(0, Relaxed);
+        self.found_behind.store(0, Relaxed);
         if let Ok(mut current) = self.decoder.lock() {
             *current = Some(decoder.to_owned());
         }
@@ -210,19 +222,29 @@ impl DecodeProgress {
         self.call_began.store(0, Relaxed);
     }
 
-    /// The decoder being run, when by what is known now it is what audio is
+    /// The decoder being run, when by what is known it is what audio is
     /// being waited for: the call in progress has lasted longer than is
     /// allowed for, or with that call counted the decoder has taken longer
-    /// than the audio it has produced lasts.
+    /// than the audio it has produced lasts, or either was so the last time
+    /// this was asked, not long ago.
     pub fn slow_decoder(&self) -> Option<String> {
         let decoder = self.decoder.lock().ok()?.clone()?;
+        let now = Self::micros(self.since.elapsed()) + 1;
         let in_call = match self.call_began.load(Relaxed) {
             0 => 0,
-            began => (Self::micros(self.since.elapsed()) + 1).saturating_sub(began),
+            began => now.saturating_sub(began),
         };
         let spent = self.decode_micros.load(Relaxed) + in_call;
         let allowed = self.audio_micros.load(Relaxed) + Self::micros(BEHIND_ALLOWED);
-        (in_call > Self::micros(BEHIND_ALLOWED) || spent > allowed).then_some(decoder)
+        if in_call > Self::micros(BEHIND_ALLOWED) || spent > allowed {
+            self.found_behind.store(now, Relaxed);
+            return Some(decoder);
+        }
+        let lately = match self.found_behind.load(Relaxed) {
+            0 => false,
+            found => now.saturating_sub(found) < Self::micros(STILL_BEHIND),
+        };
+        lately.then_some(decoder)
     }
 }
 
@@ -709,6 +731,35 @@ mod progress_tests {
         progress.track_opened("org.example.flac");
 
         progress.call_ended(Duration::from_millis(40), Duration::from_millis(4000));
+
+        assert_eq!(progress.slow_decoder(), None);
+    }
+
+    // nornheim: SOFT-13/AC17
+    #[test]
+    fn decoder_found_behind_during_a_call_is_still_named_when_the_call_has_returned_with_its_audio()
+    {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+        progress.call_begins();
+        thread::sleep(BEHIND_ALLOWED + Duration::from_millis(20));
+        progress.slow_decoder();
+
+        // 70 ms for 60 ms of audio: behind, but by less than is allowed.
+        progress.call_ended(Duration::from_millis(70), Duration::from_millis(60));
+
+        assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
+    }
+
+    // nornheim: SOFT-13/AC17
+    #[test]
+    fn decoder_found_behind_in_one_track_is_named_by_nobody_once_the_next_track_is_opened() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+        progress.call_ended(Duration::from_millis(900), Duration::from_millis(400));
+        progress.slow_decoder();
+
+        progress.track_opened("org.example.opus");
 
         assert_eq!(progress.slow_decoder(), None);
     }
