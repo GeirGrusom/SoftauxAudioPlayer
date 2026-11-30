@@ -4,6 +4,7 @@
 //!
 //! Design: "Audio Pipeline and Threading" in Nornheim Architect.
 
+pub mod attribution;
 pub mod chain;
 pub mod convert;
 pub mod decode;

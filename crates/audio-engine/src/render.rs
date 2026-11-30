@@ -12,14 +12,14 @@
 //! lock-free queue or an atomic.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use softaux_platform::thread_priority::promote_current_thread;
 use softaux_plugin_host::dsp::ParamChange;
 
-use crate::chain::{Chain, ChainEvent, ChainUpdate, Retired};
+use crate::chain::{Chain, ChainEvent, ChainLoad, ChainUpdate, Retired};
 use crate::decode::{PipelineFormat, StreamMarker};
 use crate::output::OutputControls;
 
@@ -70,6 +70,14 @@ pub struct RenderStatus {
     latency_frames: AtomicU64,
     /// Whether the thread got real-time scheduling.
     real_time: AtomicBool,
+    /// The chain's load, as bits of an `f32`.
+    chain_load: AtomicU32,
+    /// The slot taking the most time and its load, as bits of an `f32`. The
+    /// id is `u64::MAX` when the chain is empty.
+    slowest_slot: AtomicU64,
+    slowest_load: AtomicU32,
+    /// The render thread has room for audio and none has been decoded.
+    waiting_for_decoder: AtomicBool,
 }
 
 impl RenderStatus {
@@ -83,6 +91,28 @@ impl RenderStatus {
 
     pub fn is_real_time(&self) -> bool {
         self.real_time.load(Relaxed)
+    }
+
+    fn publish_load(&self, load: ChainLoad) {
+        self.chain_load.store(load.total.to_bits(), Relaxed);
+        let (id, slot_load) = load.slowest.unwrap_or((u64::MAX, 0.0));
+        self.slowest_slot.store(id, Relaxed);
+        self.slowest_load.store(slot_load.to_bits(), Relaxed);
+    }
+
+    /// How hard the chain worked on the latest blocks.
+    pub fn chain_load(&self) -> ChainLoad {
+        let id = self.slowest_slot.load(Relaxed);
+        ChainLoad {
+            total: f32::from_bits(self.chain_load.load(Relaxed)),
+            slowest: (id != u64::MAX)
+                .then(|| (id, f32::from_bits(self.slowest_load.load(Relaxed)))),
+        }
+    }
+
+    /// Whether the render thread is short of decoded audio.
+    pub fn is_waiting_for_decoder(&self) -> bool {
+        self.waiting_for_decoder.load(Relaxed)
     }
 }
 
@@ -155,6 +185,10 @@ struct Renderer {
     ends_at: Option<u64>,
     /// Frames of tail still to render after the end of the stream.
     tail_remaining: Option<usize>,
+    /// The rendered-audio buffer has been at least half full since audio
+    /// started flowing. Until then a low buffer is the buffer filling up, not
+    /// the chain falling behind.
+    was_filled: bool,
 }
 
 impl Renderer {
@@ -185,6 +219,7 @@ impl Renderer {
             tail_frames_rendered: 0,
             ends_at: None,
             tail_remaining: None,
+            was_filled: false,
         }
     }
 
@@ -312,11 +347,24 @@ impl Renderer {
             frames
         } else {
             // Waiting for the decode thread.
+            self.status.waiting_for_decoder.store(true, Relaxed);
             return false;
         };
+        self.status.waiting_for_decoder.store(false, Relaxed);
+
+        // Less than half the rendered-audio buffer left to play: the chain
+        // is not keeping up, whatever the reason.
+        let capacity = self.rendered.buffer().capacity();
+        let under_pressure = self.rendered.slots() > capacity / 2 && self.was_filled;
+        if self.rendered.slots() <= capacity / 2 {
+            self.was_filled = true;
+        }
 
         let samples = frames * self.channels;
-        self.chain.process(&mut self.block[..samples], frames);
+        self.chain
+            .process(&mut self.block[..samples], frames, under_pressure);
+        let load = self.chain.load();
+        self.status.publish_load(load);
         self.write_rendered(frames);
         self.status
             .frames_rendered
@@ -329,6 +377,7 @@ impl Renderer {
     fn finish_stream(&mut self) {
         self.ends_at = None;
         self.tail_remaining = None;
+        self.was_filled = false;
         self.output.set_expecting_audio(false);
         let at_output_frame = self.status.frames_rendered();
         self.report(RenderEvent::StreamEnded { at_output_frame });

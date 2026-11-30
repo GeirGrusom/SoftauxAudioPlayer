@@ -27,7 +27,7 @@
 //! what the chain no longer needs is handed back through a queue to be freed
 //! there.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use softaux_plugin_host::dsp::{BlockOutcome, DspInstance, ParamChange};
 use softaux_plugin_host::sandbox::Failure;
@@ -41,6 +41,18 @@ pub const MAX_PENDING_CHANGES: usize = 64;
 
 /// Length of the fade when a slot enters, leaves or is bypassed.
 pub const FADE: Duration = Duration::from_millis(10);
+
+/// Blocks in a row a plugin may take longer than the block lasts before it is
+/// judged too slow. One such block alone can be the operating system keeping
+/// the render thread waiting.
+pub const SLOW_BLOCKS: u32 = 3;
+
+/// Blocks in a row a plugin may return unusable output before it is switched
+/// off.
+pub const UNUSABLE_BLOCKS: u32 = 3;
+
+/// How much of a slot's load figure comes from the latest block.
+const LOAD_SMOOTHING: f32 = 0.25;
 
 /// A plugin instance prepared for the chain, with the buffers its slot needs.
 /// Built on the control thread.
@@ -57,6 +69,14 @@ pub struct PreparedSlot {
     /// The dry signal of the block being processed.
     dry: Vec<f32>,
     changes: Vec<ParamChange>,
+    /// The last frame the slot put out, per channel: where a fade starts from
+    /// when the plugin fails and there is no output to fade from.
+    last_output: Vec<f32>,
+    /// Time the plugin takes per block as a fraction of the time the block
+    /// lasts, smoothed. Above 1 the plugin alone is slower than real time.
+    load: f32,
+    slow_blocks: u32,
+    unusable_blocks: u32,
 }
 
 impl PreparedSlot {
@@ -74,6 +94,10 @@ impl PreparedSlot {
             delay_position: 0,
             dry: vec![0.0; max_block_frames * channels],
             changes: Vec::with_capacity(MAX_PENDING_CHANGES),
+            last_output: vec![0.0; channels],
+            load: 0.0,
+            slow_blocks: 0,
+            unusable_blocks: 0,
         }
     }
 
@@ -81,6 +105,10 @@ impl PreparedSlot {
     /// once the slot is back on the control thread.
     pub fn instance_mut(&mut self) -> &mut DspInstance {
         &mut self.instance
+    }
+
+    fn diagnostics_overrun(&self) {
+        self.instance.sandbox().diagnostics().count_overrun();
     }
 
     /// Fills `self.dry` with this block's input delayed by the latency.
@@ -126,14 +154,39 @@ pub enum Retired {
     Update(Box<ChainUpdate>),
 }
 
+/// Why the chain switched a plugin off although it had not failed outright.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SwitchOffReason {
+    /// The plugin takes longer per block than the block lasts. `load` is the
+    /// time it takes as a fraction of real time.
+    OverBudget { load: f32 },
+    /// The plugin kept returning output that could not be used.
+    UnusableOutput(BlockOutcome),
+}
+
 /// What the chain reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChainEvent {
-    /// A slot's plugin failed. The slot now passes its dry signal.
+    /// A slot's plugin failed: it trapped, ran past the time limit of a call,
+    /// or asked for memory while processing. The slot now passes its dry
+    /// signal.
     SlotFailed { id: u64, failure: Failure },
     /// A slot's plugin returned a block that could not be used, which was
     /// replaced with silence.
     BlockSilenced { id: u64, outcome: BlockOutcome },
+    /// The chain bypassed a slot's plugin because of how it behaved. It stays
+    /// bypassed until an update says otherwise.
+    SlotSwitchedOff { id: u64, reason: SwitchOffReason },
+}
+
+/// How hard the chain is working.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ChainLoad {
+    /// Time the whole chain takes per block as a fraction of the time the
+    /// block lasts, smoothed. At 1 or above the chain cannot keep up.
+    pub total: f32,
+    /// The slot taking the most time, with its share.
+    pub slowest: Option<(u64, f32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,8 +199,10 @@ enum State {
     FadingIn { done: usize },
     /// Fading from wet to dry.
     FadingOut { done: usize, then: Then },
-    /// The plugin failed. As `Dry`, for good.
-    Failed,
+    /// The plugin failed. As `Dry`, for good. The first `done` frames after
+    /// the failure fade from the last frame the slot put out to the dry
+    /// signal, because there is no plugin output to fade from.
+    Failed { done: usize },
 }
 
 /// What a slot does once it has faded out.
@@ -167,6 +222,7 @@ struct Slot {
 
 /// The chain. Owned by the render thread.
 pub struct Chain {
+    sample_rate: u32,
     channels: usize,
     max_block_frames: usize,
     fade_frames: usize,
@@ -192,6 +248,7 @@ impl Chain {
         events: rtrb::Producer<ChainEvent>,
     ) -> Self {
         Self {
+            sample_rate,
             channels,
             max_block_frames,
             fade_frames: ((u128::from(sample_rate) * FADE.as_micros() / 1_000_000) as usize).max(1),
@@ -220,7 +277,7 @@ impl Chain {
     pub fn tail_frames(&self) -> usize {
         self.slots
             .iter()
-            .filter(|slot| !matches!(slot.state, State::Dry | State::Failed))
+            .filter(|slot| !matches!(slot.state, State::Dry | State::Failed { .. }))
             .map(|slot| slot.prepared.tail)
             .max()
             .unwrap_or(0)
@@ -297,7 +354,7 @@ impl Chain {
                 State::FadingOut { done, .. } => State::FadingOut { done, then },
                 // A slot that is already dry has nothing to fade; it leaves,
                 // or is rearranged, at once.
-                State::Dry | State::Failed => slot.state,
+                State::Dry | State::Failed { .. } => slot.state,
             };
         }
         self.pending = Some(update);
@@ -328,7 +385,7 @@ impl Chain {
                 (Some(index), _) => {
                     let mut slot = self.slots.swap_remove(index);
                     slot.state = match (slot.state, entry.bypassed) {
-                        (State::Failed, _) => State::Failed,
+                        (State::Failed { done }, _) => State::Failed { done },
                         (_, true) => State::Dry,
                         (State::Wet, false) => State::Wet,
                         (State::FadingIn { done }, false) => State::FadingIn { done },
@@ -370,11 +427,33 @@ impl Chain {
         self.retire(Retired::Update(update));
     }
 
+    /// How hard the chain worked on the latest blocks.
+    pub fn load(&self) -> ChainLoad {
+        let active = self
+            .slots
+            .iter()
+            .filter(|slot| !matches!(slot.state, State::Dry | State::Failed { .. }));
+        ChainLoad {
+            total: active.clone().map(|slot| slot.prepared.load).sum(),
+            slowest: active
+                .max_by(|a, b| a.prepared.load.total_cmp(&b.prepared.load))
+                .map(|slot| (slot.prepared.id, slot.prepared.load)),
+        }
+    }
+
     /// Passes one block through the chain, in place. `block` holds `frames`
     /// frames, channel after channel.
-    pub fn process(&mut self, block: &mut [f32], frames: usize) {
+    ///
+    /// `under_pressure` says that the rendered-audio buffer is running low.
+    /// If the chain as a whole is then slower than real time, the slot taking
+    /// the most time is switched off before the buffer runs dry.
+    pub fn process(&mut self, block: &mut [f32], frames: usize, under_pressure: bool) {
         debug_assert!(frames <= self.max_block_frames);
         debug_assert_eq!(block.len(), frames * self.channels);
+        if frames == 0 {
+            return;
+        }
+        let block_seconds = frames as f32 / self.sample_rate as f32;
 
         for index in 0..self.slots.len() {
             let fade_frames = self.fade_frames;
@@ -384,58 +463,145 @@ impl Chain {
             let prepared = &mut *slot.prepared;
             prepared.delay_input(block, channels, frames);
             let dry = &prepared.dry[..block.len()];
-
-            if matches!(slot.state, State::Dry | State::Failed) {
-                block.copy_from_slice(dry);
-                prepared.changes.clear();
-                continue;
-            }
-
-            let result = prepared
-                .instance
-                .process(block, &prepared.changes, call_limit);
-            prepared.changes.clear();
             let id = prepared.id;
-            match result {
-                Ok(BlockOutcome::Processed) => {}
-                Ok(outcome) => {
-                    let _ = self.events.push(ChainEvent::BlockSilenced { id, outcome });
+
+            let mut failed_now = false;
+            if !matches!(slot.state, State::Dry | State::Failed { .. }) {
+                let start = Instant::now();
+                let result = prepared
+                    .instance
+                    .process(block, &prepared.changes, call_limit);
+                let load = start.elapsed().as_secs_f32() / block_seconds;
+                prepared.load += (load - prepared.load) * LOAD_SMOOTHING;
+                prepared.slow_blocks = if load > 1.0 {
+                    prepared.slow_blocks + 1
+                } else {
+                    0
+                };
+
+                match result {
+                    Ok(BlockOutcome::Processed) => prepared.unusable_blocks = 0,
+                    Ok(outcome) => {
+                        prepared.unusable_blocks += 1;
+                        let _ = self.events.push(ChainEvent::BlockSilenced { id, outcome });
+                        if prepared.unusable_blocks >= UNUSABLE_BLOCKS
+                            && !matches!(slot.state, State::FadingOut { .. })
+                        {
+                            slot.state = State::FadingOut {
+                                done: 0,
+                                then: Then::StayBypassed,
+                            };
+                            let _ = self.events.push(ChainEvent::SlotSwitchedOff {
+                                id,
+                                reason: SwitchOffReason::UnusableOutput(outcome),
+                            });
+                        }
+                    }
+                    Err(failure) => {
+                        slot.state = State::Failed { done: 0 };
+                        failed_now = true;
+                        let _ = self.events.push(ChainEvent::SlotFailed { id, failure });
+                    }
                 }
-                Err(failure) => {
-                    block.copy_from_slice(dry);
-                    slot.state = State::Failed;
-                    let _ = self.events.push(ChainEvent::SlotFailed { id, failure });
-                    continue;
+
+                if !failed_now
+                    && prepared.slow_blocks >= SLOW_BLOCKS
+                    && prepared.load > 1.0
+                    && !matches!(slot.state, State::FadingOut { .. })
+                {
+                    prepared.diagnostics_overrun();
+                    slot.state = State::FadingOut {
+                        done: 0,
+                        then: Then::StayBypassed,
+                    };
+                    let _ = self.events.push(ChainEvent::SlotSwitchedOff {
+                        id,
+                        reason: SwitchOffReason::OverBudget {
+                            load: prepared.load,
+                        },
+                    });
+                }
+            }
+            prepared.changes.clear();
+
+            match slot.state {
+                State::Wet => {}
+                State::Dry => block.copy_from_slice(dry),
+                State::Failed { done } => {
+                    // From the slot's last output to the dry signal.
+                    for (channel, last) in prepared.last_output.iter().enumerate() {
+                        for frame in 0..frames {
+                            let progress =
+                                ((done + frame + 1) as f32 / fade_frames as f32).min(1.0);
+                            let index = channel * frames + frame;
+                            block[index] = last * (1.0 - progress) + dry[index] * progress;
+                        }
+                    }
+                    slot.state = State::Failed {
+                        done: (done + frames).min(fade_frames),
+                    };
+                }
+                State::FadingIn { done } | State::FadingOut { done, .. } => {
+                    let rising = matches!(slot.state, State::FadingIn { .. });
+                    for frame in 0..frames {
+                        let progress = ((done + frame + 1) as f32 / fade_frames as f32).min(1.0);
+                        let wet_level = if rising { progress } else { 1.0 - progress };
+                        for channel in 0..channels {
+                            let index = channel * frames + frame;
+                            block[index] =
+                                block[index] * wet_level + dry[index] * (1.0 - wet_level);
+                        }
+                    }
+                    let done = done + frames;
+                    slot.state = match slot.state {
+                        State::FadingIn { .. } if done >= fade_frames => State::Wet,
+                        State::FadingIn { .. } => State::FadingIn { done },
+                        State::FadingOut { .. } if done >= fade_frames => State::Dry,
+                        State::FadingOut { then, .. } => State::FadingOut { done, then },
+                        other => other,
+                    };
                 }
             }
 
-            // Mix wet (in `block`) and dry according to the fade.
-            let (mut done, rising) = match slot.state {
-                State::FadingIn { done } => (done, true),
-                State::FadingOut { done, .. } => (done, false),
-                _ => continue,
-            };
-            for frame in 0..frames {
-                let progress = ((done + frame + 1) as f32 / fade_frames as f32).min(1.0);
-                let wet_level = if rising { progress } else { 1.0 - progress };
-                for channel in 0..channels {
-                    let sample = &mut block[channel * frames + frame];
-                    *sample =
-                        *sample * wet_level + dry[channel * frames + frame] * (1.0 - wet_level);
+            // A failed slot keeps the frame its fade started from.
+            if !matches!(slot.state, State::Failed { .. }) {
+                for (channel, last) in prepared.last_output.iter_mut().enumerate() {
+                    *last = block[channel * frames + frames - 1];
                 }
             }
-            done += frames;
-            slot.state = match slot.state {
-                State::FadingIn { .. } if done >= fade_frames => State::Wet,
-                State::FadingIn { .. } => State::FadingIn { done },
-                State::FadingOut { .. } if done >= fade_frames => State::Dry,
-                State::FadingOut { then, .. } => State::FadingOut { done, then },
-                other => other,
-            };
         }
 
+        if under_pressure {
+            self.relieve_pressure();
+        }
         if self.pending.is_some() {
             self.finish_update_if_faded();
+        }
+    }
+
+    /// With the rendered-audio buffer running low and the chain as a whole
+    /// slower than real time, switches off the slot that takes the most time.
+    fn relieve_pressure(&mut self) {
+        let load = self.load();
+        let Some((id, slot_load)) = load.slowest else {
+            return;
+        };
+        if load.total < 1.0 {
+            return;
+        }
+        let Some(slot) = self.slots.iter_mut().find(|slot| slot.prepared.id == id) else {
+            return;
+        };
+        if matches!(slot.state, State::Wet | State::FadingIn { .. }) {
+            slot.prepared.diagnostics_overrun();
+            slot.state = State::FadingOut {
+                done: 0,
+                then: Then::StayBypassed,
+            };
+            let _ = self.events.push(ChainEvent::SlotSwitchedOff {
+                id,
+                reason: SwitchOffReason::OverBudget { load: slot_load },
+            });
         }
     }
 
@@ -479,20 +645,17 @@ mod tests {
     }
 
     fn rig() -> Rig {
+        rig_with_call_limit(Duration::from_secs(5))
+    }
+
+    fn rig_with_call_limit(call_limit: Duration) -> Rig {
         let runtime = PluginRuntime::new(engine::new().unwrap()).unwrap();
         let (retired_in, retired) = rtrb::RingBuffer::new(64);
         let (events_in, events) = rtrb::RingBuffer::new(64);
         Rig {
             gain: Component::new(runtime.engine(), Fixture::Gain.component()).unwrap(),
             faulty: Component::new(runtime.engine(), Fixture::FaultyDsp.component()).unwrap(),
-            chain: Chain::new(
-                RATE,
-                1,
-                BLOCK,
-                Duration::from_secs(5),
-                retired_in,
-                events_in,
-            ),
+            chain: Chain::new(RATE, 1, BLOCK, call_limit, retired_in, events_in),
             runtime,
             retired,
             events,
@@ -533,6 +696,31 @@ mod tests {
             self.slot(id, &self.faulty, &[ParamValue::Choice(mode.choice())])
         }
 
+        /// A slot whose plugin takes several times longer per block than the
+        /// block lasts.
+        fn slow_slot(&self, id: u64) -> Box<PreparedSlot> {
+            self.slot(
+                id,
+                &self.faulty,
+                &[
+                    ParamValue::Choice(faulty_dsp::Mode::Slow.choice()),
+                    ParamValue::Integer(200_000),
+                ],
+            )
+        }
+
+        /// Makes the faulty plugin in `slot` change its mode with the next block.
+        fn set_mode(&mut self, slot: u64, mode: faulty_dsp::Mode) {
+            self.chain.set_param(
+                slot,
+                ParamChange {
+                    param: faulty_dsp::PARAM_MODE,
+                    value: ParamValue::Choice(mode.choice()),
+                    offset: 0,
+                },
+            );
+        }
+
         fn apply(&mut self, entries: Vec<UpdateEntry>) {
             self.chain.apply(Box::new(ChainUpdate { entries }));
         }
@@ -542,7 +730,7 @@ mod tests {
             let mut output = input.to_vec();
             for block in output.chunks_mut(BLOCK) {
                 let frames = block.len();
-                self.chain.process(block, frames);
+                self.chain.process(block, frames, false);
             }
             output
         }
@@ -849,12 +1037,36 @@ mod tests {
     }
 
     #[test]
-    fn slot_whose_plugin_traps_passes_its_input_from_then_on() {
+    fn slot_whose_plugin_traps_passes_its_input_once_the_fade_is_over() {
         let mut rig = rig();
         let slot = rig.faulty_slot(1, faulty_dsp::Mode::Trap);
         rig.apply(vec![entry(1, false, Some(slot))]);
 
-        assert_eq!(rig.run(&signal(1000)), signal(1000));
+        let output = rig.run(&signal(1000));
+
+        assert_eq!(output[FADE_FRAMES..], signal(1000)[FADE_FRAMES..]);
+    }
+
+    #[test]
+    fn slot_whose_plugin_fails_fades_from_its_last_output_to_its_input() {
+        let mut rig = rig();
+        let slot = rig.faulty_slot(1, faulty_dsp::Mode::Good);
+        rig.apply(vec![entry(1, false, Some(slot))]);
+        let input = signal(1024 + FADE_FRAMES);
+        rig.run(&input[..1024]);
+        rig.set_mode(1, faulty_dsp::Mode::Trap);
+
+        let output = rig.run(&input[1024..]);
+
+        // The plugin passed its input through, so its last output is the last
+        // input before the failure.
+        let last_output = input[1023];
+        let expected: Vec<f32> = (0..FADE_FRAMES)
+            .map(|frame| {
+                last_output * (1.0 - fade_in(frame)) + input[1024 + frame] * fade_in(frame)
+            })
+            .collect();
+        assert_eq!(output, expected);
     }
 
     #[test]
@@ -902,13 +1114,194 @@ mod tests {
             entry(1, false, Some(faulty)),
             entry(2, false, Some(gain)),
         ]);
+        // Silence until the fades are over and the gain plugin's history
+        // holds nothing from during them.
+        let settled = FADE_FRAMES + gain::HISTORY_FRAMES;
+        let input = [vec![0.0; settled], signal(1500)].concat();
 
-        let output = rig.run(&signal(2000));
+        let output = rig.run(&input);
 
         assert_eq!(
-            output[FADE_FRAMES..],
-            gain::reference(&signal(2000), 1, 0.5)[FADE_FRAMES..]
+            output[settled..],
+            gain::reference(&input, 1, 0.5)[settled..]
         );
+    }
+
+    #[test]
+    fn call_that_does_not_return_fails_the_slot_with_the_time_limit() {
+        let limit = Duration::from_millis(30);
+        let mut rig = rig_with_call_limit(limit);
+        let slot = rig.faulty_slot(3, faulty_dsp::Mode::Hang);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK));
+
+        assert_eq!(
+            rig.events(),
+            [ChainEvent::SlotFailed {
+                id: 3,
+                failure: Failure::TimeLimit { limit },
+            }]
+        );
+    }
+
+    #[test]
+    fn plugin_asking_for_memory_while_processing_fails_the_slot_for_that_reason() {
+        let mut rig = rig();
+        let slot = rig.faulty_slot(3, faulty_dsp::Mode::GrowMemory);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK));
+
+        assert!(matches!(
+            rig.events().as_slice(),
+            [ChainEvent::SlotFailed {
+                id: 3,
+                failure: Failure::MemoryGrowthWhileProcessing { .. },
+            }]
+        ));
+    }
+
+    #[test]
+    fn plugin_returning_unusable_output_block_after_block_is_switched_off_for_that_reason() {
+        let mut rig = rig();
+        let slot = rig.faulty_slot(3, faulty_dsp::Mode::NonFinite);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK * UNUSABLE_BLOCKS as usize));
+
+        assert_eq!(
+            rig.events().last(),
+            Some(&ChainEvent::SlotSwitchedOff {
+                id: 3,
+                reason: SwitchOffReason::UnusableOutput(BlockOutcome::SilencedNonFinite {
+                    samples: BLOCK
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn plugin_returning_unusable_output_is_left_on_for_fewer_blocks_than_the_limit() {
+        let mut rig = rig();
+        let slot = rig.faulty_slot(3, faulty_dsp::Mode::WrongLength);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK * (UNUSABLE_BLOCKS as usize - 1)));
+
+        let outcome = BlockOutcome::SilencedWrongLength {
+            returned: BLOCK - 1,
+        };
+        assert_eq!(
+            rig.events(),
+            vec![ChainEvent::BlockSilenced { id: 3, outcome }; UNUSABLE_BLOCKS as usize - 1]
+        );
+    }
+
+    #[test]
+    fn slot_switched_off_for_unusable_output_passes_its_input_once_faded_out() {
+        let mut rig = rig();
+        let slot = rig.faulty_slot(3, faulty_dsp::Mode::NonFinite);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+        let faded = BLOCK * UNUSABLE_BLOCKS as usize + FADE_FRAMES;
+
+        let output = rig.run(&signal(faded + 500));
+
+        assert_eq!(output[faded..], signal(faded + 500)[faded..]);
+    }
+
+    #[test]
+    fn plugin_slower_than_real_time_block_after_block_is_switched_off_as_over_budget() {
+        let mut rig = rig();
+        let slot = rig.slow_slot(3);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK * SLOW_BLOCKS as usize));
+
+        assert!(matches!(
+            rig.events().as_slice(),
+            [ChainEvent::SlotSwitchedOff {
+                id: 3,
+                reason: SwitchOffReason::OverBudget { load },
+            }] if *load > 1.0
+        ));
+    }
+
+    #[test]
+    fn plugin_slower_than_real_time_is_left_on_for_fewer_blocks_than_the_limit() {
+        let mut rig = rig();
+        let slot = rig.slow_slot(3);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+
+        rig.run(&signal(BLOCK * (SLOW_BLOCKS as usize - 1)));
+
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn slot_switched_off_as_over_budget_passes_its_input_once_faded_out() {
+        let mut rig = rig();
+        let slot = rig.slow_slot(3);
+        rig.apply(vec![entry(3, false, Some(slot))]);
+        let faded = BLOCK * SLOW_BLOCKS as usize + FADE_FRAMES;
+
+        let output = rig.run(&signal(faded + 500));
+
+        assert_eq!(output[faded..], signal(faded + 500)[faded..]);
+    }
+
+    #[test]
+    fn chain_slower_than_real_time_under_pressure_has_its_slowest_slot_switched_off_at_once() {
+        let mut rig = rig();
+        let (gain, slow) = (rig.gain_slot(1, 0.5), rig.slow_slot(2));
+        rig.apply(vec![
+            entry(1, false, Some(gain)),
+            entry(2, false, Some(slow)),
+        ]);
+        let mut block = signal(BLOCK);
+
+        rig.chain.process(&mut block, BLOCK, true);
+
+        assert!(matches!(
+            rig.events().as_slice(),
+            [ChainEvent::SlotSwitchedOff {
+                id: 2,
+                reason: SwitchOffReason::OverBudget { .. },
+            }]
+        ));
+    }
+
+    #[test]
+    fn chain_faster_than_real_time_under_pressure_keeps_all_its_slots() {
+        let mut rig = rig();
+        let gain = rig.gain_slot(1, 0.5);
+        rig.apply(vec![entry(1, false, Some(gain))]);
+        let mut block = signal(BLOCK);
+
+        rig.chain.process(&mut block, BLOCK, true);
+
+        assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn load_names_the_slot_that_takes_the_most_time() {
+        let mut rig = rig();
+        let (gain, slow) = (rig.gain_slot(1, 0.5), rig.slow_slot(2));
+        rig.apply(vec![
+            entry(1, false, Some(gain)),
+            entry(2, false, Some(slow)),
+        ]);
+
+        rig.run(&signal(BLOCK));
+
+        assert!(matches!(rig.chain.load().slowest, Some((2, load)) if load > 0.25));
+    }
+
+    #[test]
+    fn load_of_an_empty_chain_is_zero_with_no_slowest_slot() {
+        let rig = rig();
+
+        assert_eq!(rig.chain.load(), ChainLoad::default());
     }
 
     #[test]
