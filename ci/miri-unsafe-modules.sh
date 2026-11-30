@@ -2,8 +2,9 @@
 # Runs, under Miri, the tests of every module that opts in to unsafe code.
 #
 # A module opts in with `#[allow(unsafe_code, reason = "...")]` (or `expect`).
-# This script finds the source files that do so and runs the unit tests of each
-# one's module with `cargo miri test`.
+# This script finds the source files that do so and runs, with `cargo miri
+# test`, the unit tests of each one's module, or the whole test binary when
+# the file is an integration test under `tests/`.
 #
 # It looks in the player's crates and in the library crates of the fixture
 # workspace. The fixture plugins themselves are not included: their only unsafe
@@ -44,25 +45,35 @@ for file in "${files[@]}"; do
         continue
     fi
 
-    crate_dir="${file%%/src/*}"
+    # An integration test (crates/x/tests/name.rs) is a test binary of its
+    # own; a file under src/ is a module of its crate.
+    if [[ "$file" == */tests/* ]]; then
+        crate_dir="${file%%/tests/*}"
+    else
+        crate_dir="${file%%/src/*}"
+    fi
     package="$(sed -nE 's/^name = "(.*)"$/\1/p' "$crate_dir/Cargo.toml" | head -n 1)"
-
-    # crates/x/src/a/b.rs -> a::b ; lib.rs, main.rs and mod.rs name their parent.
-    module="${file#*/src/}"
-    module="${module%.rs}"
-    case "${module##*/}" in
-        lib | main | mod)
-            if [[ "$module" == */* ]]; then module="${module%/*}"; else module=""; fi
-            ;;
-    esac
-    module="${module//\//::}"
 
     command=(cargo "+$toolchain" miri test --package "$package")
     if [[ "$file" == fixtures/* ]]; then
         command+=(--manifest-path fixtures/Cargo.toml)
     fi
-    if [ -n "$module" ]; then
-        command+=(-- "$module::")
+    if [[ "$file" == */tests/* ]]; then
+        test_name="${file##*/}"
+        command+=(--test "${test_name%.rs}")
+    else
+        # crates/x/src/a/b.rs -> a::b ; lib.rs, main.rs and mod.rs name their parent.
+        module="${file#*/src/}"
+        module="${module%.rs}"
+        case "${module##*/}" in
+            lib | main | mod)
+                if [[ "$module" == */* ]]; then module="${module%/*}"; else module=""; fi
+                ;;
+        esac
+        module="${module//\//::}"
+        if [ -n "$module" ]; then
+            command+=(-- "$module::")
+        fi
     fi
 
     echo "==> $file"

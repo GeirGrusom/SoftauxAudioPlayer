@@ -127,6 +127,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install --yes $LINUX_PACKAGES
-      - run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src
+      # The WebAssembly target is for the fixture plugins: a test binary run
+      # under Miri depends on them, and they are then built with this toolchain.
+      - run: >-
+          rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal
+          --component miri,rust-src --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: ci/miri-unsafe-modules.sh

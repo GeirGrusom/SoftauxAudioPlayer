@@ -68,8 +68,13 @@ fn a_run_of_callbacks_through_underrun_and_recovery_makes_no_allocation() {
     let mut float_buffer = vec![0.0f32; 1024];
     let mut integer_buffer = vec![0i16; 1024];
 
+    // Miri interprets every sample, some thousands of times slower than the
+    // machine runs them. Under it the run is cut to the fewest rounds that
+    // still go through every change below.
+    let rounds: u32 = if cfg!(miri) { 24 } else { 2_000 };
+
     let before = ALLOCATIONS.get();
-    for round in 0..2_000u32 {
+    for round in 0..rounds {
         // Audio arrives in two rounds out of three, so the buffer runs dry
         // and recovers again and again; volume and mute change as well.
         if round % 3 != 0 {
