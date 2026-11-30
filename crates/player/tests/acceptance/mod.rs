@@ -340,9 +340,15 @@ impl Player {
     /// Adds an effect to the end of the chain and waits until it is in
     /// use. Returns its slot.
     pub fn add_effect(&mut self, plugin: Fixture, params: &[(&str, ParamValue)]) -> SlotId {
+        self.add_effect_of(plugin.id(), params)
+    }
+
+    /// Adds the effect plugin of this id to the end of the chain, as
+    /// [`Player::add_effect`] does a fixture.
+    pub fn add_effect_of(&mut self, plugin: &str, params: &[(&str, ParamValue)]) -> SlotId {
         let before = self.state.chain.len();
         self.plugin(PluginCommand::AddSlot {
-            plugin: plugin.id().to_owned(),
+            plugin: plugin.to_owned(),
             at: None,
         });
         self.wait("the effect to be in the chain", |state| {

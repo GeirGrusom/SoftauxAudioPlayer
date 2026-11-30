@@ -11,3 +11,4 @@
 # one that works.
 flac-decoder-v0.1.0  flac-decoder-0.1.0.softaux-plugin  4faf9181a0b0fe93adf49e638125bcebad081eba1cd8bf544b8ed08908bd8d39
 spectrum-analyser-v0.1.0  spectrum-analyser-0.1.0.softaux-plugin  cac2b7f49e1c20ac719abb19bdb95401d2d4339d041583fbc522eedc6aa1e7c9
+equalizer-v0.1.0  equalizer-0.1.0.softaux-plugin  e71134eac748ca1523dc092de7ad885125b594bd97af5b69aff2ead6e23ee98f

@@ -52,7 +52,7 @@ work over.
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
 | Fixture plugins | The same three commands with `--manifest-path fixtures/Cargo.toml`; see `.github/workflows/ci.yml` for the exact packages and target |
-| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_flac --test bundled_spectrum --test installed -- --ignored` |
+| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_flac --test bundled_spectrum --test bundled_equalizer --test installed -- --ignored` |
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
