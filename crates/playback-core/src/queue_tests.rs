@@ -221,6 +221,34 @@ fn enqueue_next_replaces_the_entry_prepared_to_follow() {
     assert_eq!(rig.calls().last(), Some(&Call::SetNext(Some(EntryId(4)))));
 }
 
+#[test]
+fn expanding_an_entry_puts_an_entry_for_each_other_piece_of_its_file_after_it() {
+    let mut rig = rig(2);
+
+    rig.core.command(Command::ExpandSubsongs {
+        entry: EntryId(1),
+        count: 3,
+    });
+
+    let pieces: Vec<(std::path::PathBuf, u32)> = rig
+        .core
+        .state()
+        .queue
+        .entries
+        .iter()
+        .map(|entry| (entry.track.path.clone(), entry.track.subsong))
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            (track(1).path, 0),
+            (track(1).path, 1),
+            (track(1).path, 2),
+            (track(2).path, 0)
+        ]
+    );
+}
+
 // Sources expanded by the Library
 
 #[test]

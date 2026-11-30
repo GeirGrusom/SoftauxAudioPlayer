@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,9 +21,11 @@ use softaux_library::TrackRef;
 use softaux_library::cover::CoverImage;
 use softaux_library::metadata::TrackMetadata;
 use softaux_library::reading::Priority;
-use softaux_library::service::{Library, LibraryEvent};
+use softaux_library::service::{Library, LibraryEvent, PlaylistRequest};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntry, Repeat, State};
+
+mod lists;
 
 use crate::ui;
 use crate::view::{
@@ -52,6 +55,44 @@ pub trait LibraryRequests {
     fn cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority);
     /// The answer to the request made with `ticket` is no longer wanted.
     fn cancel(&self, ticket: u64);
+    fn list_folder(&self, ticket: u64, folder: PathBuf);
+    fn playlist(&self, ticket: u64, request: PlaylistRequest);
+}
+
+/// One of the platform's own dialogs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dialog {
+    /// Files to play, of the kinds with these extensions.
+    OpenFiles { extensions: Vec<String> },
+    /// A folder to browse.
+    ChooseFolder,
+    /// A playlist file to open.
+    OpenPlaylist,
+    /// Where to save a playlist, with a name to start from.
+    SavePlaylist { suggested: String },
+}
+
+/// What the listener chose in a dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogResult {
+    Files(Vec<PathBuf>),
+    Folder(PathBuf),
+    PlaylistToOpen(PathBuf),
+    PlaylistToSave(PathBuf),
+}
+
+/// Shows the platform's dialogs. A dialog does not hold the window up: it
+/// is asked for here, and what the listener chose is handed to
+/// [`Shell::dialog_result`] later. A dialog that is cancelled gives nothing.
+pub trait Dialogs {
+    fn ask(&self, dialog: Dialog);
+}
+
+/// For where there are no dialogs to show.
+pub struct NoDialogs;
+
+impl Dialogs for NoDialogs {
+    fn ask(&self, _dialog: Dialog) {}
 }
 
 impl LibraryRequests for Library {
@@ -66,6 +107,14 @@ impl LibraryRequests for Library {
     fn cancel(&self, ticket: u64) {
         self.cancel_read(ticket);
     }
+
+    fn list_folder(&self, ticket: u64, folder: PathBuf) {
+        Library::list_folder(self, ticket, folder);
+    }
+
+    fn playlist(&self, ticket: u64, request: PlaylistRequest) {
+        Library::playlist(self, ticket, request);
+    }
 }
 
 impl<T: LibraryRequests> LibraryRequests for Arc<T> {
@@ -79,6 +128,14 @@ impl<T: LibraryRequests> LibraryRequests for Arc<T> {
 
     fn cancel(&self, ticket: u64) {
         (**self).cancel(ticket);
+    }
+
+    fn list_folder(&self, ticket: u64, folder: PathBuf) {
+        (**self).list_folder(ticket, folder);
+    }
+
+    fn playlist(&self, ticket: u64, request: PlaylistRequest) {
+        (**self).playlist(ticket, request);
     }
 }
 
@@ -194,6 +251,20 @@ struct Inner {
     /// Whether the window has been given the size and pane it was closed
     /// with.
     restored: Cell<bool>,
+    dialogs: Box<dyn Dialogs>,
+    /// The tags asked for because their rows are in view, by track, with
+    /// the ticket each was asked with.
+    visible_requests: RefCell<HashMap<TrackRef, u64>>,
+    detail_rows: Rc<VecModel<ui::DetailRow>>,
+    files: RefCell<lists::Files>,
+    file_rows: Rc<VecModel<ui::FileRow>>,
+    playlists: RefCell<lists::Playlists>,
+    playlist_names: Rc<VecModel<slint::SharedString>>,
+    playlist_rows: Rc<VecModel<ui::PlaylistRow>>,
+    /// Where the player's own playlists are kept.
+    playlists_folder: PathBuf,
+    /// The folder the files view starts in.
+    music_folder: PathBuf,
 }
 
 impl Inner {
@@ -356,6 +427,9 @@ impl Inner {
             return;
         }
         let Some(window) = self.window() else { return };
+        // The views that show what is on disk are filled.
+        self.list_folder(&self.music_folder.clone());
+        self.list_playlists();
         let state = self.state.borrow();
         let setting = |key: &str| state.settings.ui(key);
         if let Some(pane) = setting(keys::PANE) {
@@ -394,21 +468,32 @@ pub struct Shell {
     clock: Timer,
 }
 
+/// What a shell is made with.
+pub struct ShellParts {
+    /// Where what the listener does goes.
+    pub commands: Box<dyn Fn(Command)>,
+    pub library: Box<dyn LibraryRequests>,
+    pub dialogs: Box<dyn Dialogs>,
+    /// The folder the files view starts in.
+    pub music_folder: PathBuf,
+    /// Where the player's own playlists are kept.
+    pub playlists_folder: PathBuf,
+}
+
 impl Shell {
-    /// Creates the window. What the listener does is passed to `commands`;
-    /// metadata and pictures are asked of `library`. The window shows
-    /// nothing until it is given a state.
-    pub fn new(
-        commands: impl Fn(Command) + 'static,
-        library: impl LibraryRequests + 'static,
-    ) -> Result<Self, slint::PlatformError> {
+    /// Creates the window. It shows nothing until it is given a state.
+    pub fn new(parts: ShellParts) -> Result<Self, slint::PlatformError> {
         let window = ui::AppWindow::new()?;
         let queue = Rc::new(QueueModel::new());
         let notice_rows = Rc::new(VecModel::default());
+        let detail_rows = Rc::new(VecModel::default());
+        let file_rows = Rc::new(VecModel::default());
+        let playlist_names = Rc::new(VecModel::default());
+        let playlist_rows = Rc::new(VecModel::default());
         let inner = Rc::new(Inner {
             window: window.as_weak(),
-            commands: Box::new(commands),
-            library: Box::new(library),
+            commands: parts.commands,
+            library: parts.library,
             state: RefCell::new(State::default()),
             queue: Rc::clone(&queue),
             notices: RefCell::new(Vec::new()),
@@ -419,7 +504,29 @@ impl Shell {
             // Above the tickets Playback Core uses with the same Library.
             next_ticket: Cell::new(1 << 40),
             restored: Cell::new(false),
+            dialogs: parts.dialogs,
+            visible_requests: RefCell::new(HashMap::new()),
+            detail_rows: Rc::clone(&detail_rows),
+            files: RefCell::new(lists::Files::default()),
+            file_rows: Rc::clone(&file_rows),
+            playlists: RefCell::new(lists::Playlists::default()),
+            playlist_names: Rc::clone(&playlist_names),
+            playlist_rows: Rc::clone(&playlist_rows),
+            playlists_folder: parts.playlists_folder,
+            music_folder: parts.music_folder,
         });
+        window
+            .global::<ui::QueueView>()
+            .set_details(ModelRc::from(detail_rows));
+        window
+            .global::<ui::FilesView>()
+            .set_rows(ModelRc::from(file_rows));
+        let playlists_view = window.global::<ui::PlaylistsView>();
+        playlists_view.set_names(ModelRc::from(playlist_names));
+        playlists_view.set_entries(ModelRc::from(playlist_rows));
+        inner.connect_queue(&window);
+        inner.connect_files(&window);
+        inner.connect_playlists(&window);
 
         window
             .global::<ui::QueueView>()
@@ -570,6 +677,7 @@ impl Shell {
             Change::Queue(_) => {
                 inner.show_queue();
                 inner.show_transport();
+                inner.show_details();
             }
             Change::Output(_) => inner.show_output(),
             Change::Notice(notice) => inner.show_notice(notice),
@@ -587,16 +695,24 @@ impl Shell {
     pub fn library_event(&self, event: LibraryEvent) {
         let inner = &self.inner;
         match event {
-            LibraryEvent::Metadata {
-                track,
-                result: Ok(metadata),
-                ..
-            } => {
-                inner.queue.set_metadata(&track, metadata);
-                if inner.current_track().as_ref() == Some(&track) {
-                    inner.show_transport();
+            LibraryEvent::Metadata { track, result, .. } => {
+                inner.visible_requests.borrow_mut().remove(&track);
+                if let Ok(metadata) = result {
+                    inner.queue.set_metadata(&track, metadata);
+                    if inner.current_track().as_ref() == Some(&track) {
+                        inner.show_transport();
+                    }
+                    inner.show_details();
                 }
             }
+            LibraryEvent::FolderListed { ticket, result, .. } => {
+                inner.folder_listed(ticket, result);
+            }
+            LibraryEvent::Playlists { result, .. } => inner.playlists_listed(result),
+            LibraryEvent::PlaylistLoaded { ticket, result } => {
+                inner.playlist_loaded(ticket, result);
+            }
+            LibraryEvent::PlaylistChanged { result, .. } => inner.playlist_changed(result),
             LibraryEvent::CoverArt {
                 ticket,
                 result: Ok(Some(image)),
@@ -610,6 +726,11 @@ impl Shell {
             }
             _ => {}
         }
+    }
+
+    /// Takes in what the listener chose in one of the platform's dialogs.
+    pub fn dialog_result(&self, result: DialogResult) {
+        self.inner.dialog_result(result);
     }
 
     /// Moves the position shown on to where playback is at `now`. The

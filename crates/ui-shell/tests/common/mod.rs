@@ -2,17 +2,19 @@
 #![allow(dead_code, reason = "each test file uses its own part of this")]
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
 use softaux_library::TrackRef;
 use softaux_library::reading::Priority;
+use softaux_library::service::PlaylistRequest;
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{
     Change, EntryId, PlayState, Queue, QueueEntry, State, Transport,
 };
-use softaux_ui_shell::shell::{LibraryRequests, Shell};
+use softaux_ui_shell::shell::{Dialog, Dialogs, LibraryRequests, Shell, ShellParts};
 
 /// What the shell asked of the Library.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +22,8 @@ pub enum Request {
     Metadata(u64, TrackRef, Priority),
     CoverArt(u64, TrackRef, u32, Priority),
     Cancel(u64),
+    ListFolder(u64, PathBuf),
+    Playlist(u64, PlaylistRequest),
 }
 
 #[derive(Clone, Default)]
@@ -41,13 +45,37 @@ impl LibraryRequests for FakeLibrary {
     fn cancel(&self, ticket: u64) {
         self.0.borrow_mut().push(Request::Cancel(ticket));
     }
+
+    fn list_folder(&self, ticket: u64, folder: PathBuf) {
+        self.0
+            .borrow_mut()
+            .push(Request::ListFolder(ticket, folder));
+    }
+
+    fn playlist(&self, ticket: u64, request: PlaylistRequest) {
+        self.0.borrow_mut().push(Request::Playlist(ticket, request));
+    }
+}
+
+/// Notes the dialogs asked for.
+#[derive(Clone, Default)]
+pub struct FakeDialogs(pub Rc<RefCell<Vec<Dialog>>>);
+
+impl Dialogs for FakeDialogs {
+    fn ask(&self, dialog: Dialog) {
+        self.0.borrow_mut().push(dialog);
+    }
 }
 
 pub struct Rig {
     pub shell: Shell,
     pub commands: Rc<RefCell<Vec<Command>>>,
     pub requests: Rc<RefCell<Vec<Request>>>,
+    pub dialogs: Rc<RefCell<Vec<Dialog>>>,
 }
+
+pub const MUSIC: &str = "/home/listener/Music";
+pub const PLAYLISTS: &str = "/home/listener/.local/share/softaux/playlists";
 
 pub fn track(number: u64) -> TrackRef {
     TrackRef::file(format!("/music/Album/{number:02} Track.flac"))
@@ -89,18 +117,24 @@ pub fn empty() -> Rig {
     let commands = Rc::new(RefCell::new(Vec::new()));
     let library = FakeLibrary::default();
     let requests = Rc::clone(&library.0);
-    let shell = Shell::new(
-        {
+    let dialogs = FakeDialogs::default();
+    let asked = Rc::clone(&dialogs.0);
+    let shell = Shell::new(ShellParts {
+        commands: Box::new({
             let commands = Rc::clone(&commands);
             move |command| commands.borrow_mut().push(command)
-        },
-        library,
-    )
+        }),
+        library: Box::new(library),
+        dialogs: Box::new(dialogs),
+        music_folder: MUSIC.into(),
+        playlists_folder: PLAYLISTS.into(),
+    })
     .unwrap();
     Rig {
         shell,
         commands,
         requests,
+        dialogs: asked,
     }
 }
 
@@ -123,6 +157,16 @@ impl Rig {
 
     pub fn controls(&self, label: &str) -> Vec<ElementHandle> {
         ElementHandle::find_by_accessible_label(self.shell.window(), label).collect()
+    }
+
+    /// The ticket of the request made last that `pick` picks out.
+    pub fn last_ticket(&self, pick: impl Fn(&Request) -> Option<u64>) -> u64 {
+        self.requests
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(pick)
+            .expect("such a request was made")
     }
 
     /// Does what activating the control with this name does.

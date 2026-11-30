@@ -14,7 +14,7 @@ use std::thread;
 use crate::cover::CoverImage;
 use crate::folder::{self, FolderListing};
 use crate::metadata::TrackMetadata;
-use crate::playlist::{self, Playlist, PlaylistStore, StoreError};
+use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
 use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
 use crate::resolve::{self, Unplayable};
 use crate::sources::{self, Extensions};
@@ -55,10 +55,11 @@ pub enum LibraryEvent {
         ticket: u64,
         result: Result<Vec<String>, String>,
     },
-    /// A playlist that was asked for.
+    /// A playlist that was asked for, and for each of its entries whether
+    /// it can be played as far as can be told without playing it.
     PlaylistLoaded {
         ticket: u64,
-        result: Result<Playlist, String>,
+        result: Result<(Playlist, Vec<EntryStatus>), String>,
     },
     /// The outcome of saving, renaming or deleting a playlist.
     PlaylistChanged {
@@ -121,6 +122,13 @@ pub enum PlaylistRequest {
     Delete(String),
 }
 
+/// Looks at the disk for each entry's file, here on the worker, so that
+/// whoever shows the playlist does not have to.
+fn with_statuses(playlist: Playlist) -> (Playlist, Vec<EntryStatus>) {
+    let statuses = playlist.entries().map(PlaylistEntry::status).collect();
+    (playlist, statuses)
+}
+
 fn carry_out(store: &PlaylistStore, ticket: u64, request: PlaylistRequest) -> LibraryEvent {
     let changed = |result: Result<(), String>| LibraryEvent::PlaylistChanged { ticket, result };
     let text = |error: StoreError| error.to_string();
@@ -131,11 +139,13 @@ fn carry_out(store: &PlaylistStore, ticket: u64, request: PlaylistRequest) -> Li
         },
         PlaylistRequest::Load(name) => LibraryEvent::PlaylistLoaded {
             ticket,
-            result: store.load(&name).map_err(text),
+            result: store.load(&name).map(with_statuses).map_err(text),
         },
         PlaylistRequest::LoadFile(path) => LibraryEvent::PlaylistLoaded {
             ticket,
-            result: playlist::load(&path).map_err(|error| error.to_string()),
+            result: playlist::load(&path)
+                .map(with_statuses)
+                .map_err(|error| error.to_string()),
         },
         PlaylistRequest::Save { name, playlist } => {
             changed(store.save(&name, &playlist).map_err(text))
@@ -571,7 +581,7 @@ mod tests {
             next(&events),
             LibraryEvent::PlaylistLoaded {
                 ticket: 2,
-                result: Ok(playlist),
+                result: Ok((playlist, vec![EntryStatus::Missing])),
             }
         );
     }

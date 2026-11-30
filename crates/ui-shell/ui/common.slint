@@ -32,6 +32,27 @@ export enum NoticeKind {
 // What a notice links to.
 export enum NoticeLink { nothing, track, plugin }
 
+// One line of a folder: a folder in it, or a file that can be played.
+export struct FileRow {
+    name: string,
+    is-folder: bool,
+}
+
+// One entry of a playlist.
+export struct PlaylistRow {
+    title: string,
+    duration: string,
+    // Whether the file is not there, or the entry is a network location.
+    missing: bool,
+    unsupported: bool,
+}
+
+// One thing known about a track: a tag, or a fact about its file.
+export struct DetailRow {
+    name: string,
+    value: string,
+}
+
 // Something the listener is told that is not a state. The text is put
 // together in the view, so that it can be translated.
 export struct NoticeRow {

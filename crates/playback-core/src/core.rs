@@ -69,6 +69,12 @@ pub enum Command {
     /// Empties the queue and plays what the Library finds in the sources.
     Replace(Vec<PathBuf>),
     Remove(Vec<EntryId>),
+    /// Puts one entry for each piece of a file that holds several in the
+    /// place of the entry for the file: pieces 0 to `count` less one.
+    ExpandSubsongs {
+        entry: EntryId,
+        count: u32,
+    },
     /// Moves an entry to an index in the list.
     Move {
         entry: EntryId,
@@ -848,6 +854,29 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 if !entries.is_empty() {
                     self.remove(&entries);
                 }
+            }
+            Command::ExpandSubsongs { entry, count } => {
+                let Some(track) = self
+                    .state
+                    .queue
+                    .entry(entry)
+                    .map(|entry| entry.track.clone())
+                else {
+                    return;
+                };
+                if count < 2 {
+                    return;
+                }
+                // The other pieces go in after the entry, which stays, so
+                // that what is playing goes on playing.
+                let rest: Vec<TrackRef> = (0..count)
+                    .filter(|piece| *piece != track.subsong)
+                    .map(|piece| TrackRef {
+                        path: track.path.clone(),
+                        subsong: piece,
+                    })
+                    .collect();
+                self.insert(rest, Anchor::After(entry));
             }
             Command::Move { entry, to } => {
                 let Some(from) = self.state.queue.position_of(entry) else {

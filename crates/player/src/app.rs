@@ -11,7 +11,7 @@ use std::time::Duration;
 use slint::ComponentHandle;
 use slint::wgpu_30::WGPUConfiguration;
 use softaux_playback_core::control::Message;
-use softaux_ui_shell::shell::Shell;
+use softaux_ui_shell::shell::{Dialog, DialogResult, Dialogs, Shell, ShellParts};
 use softaux_visualization_host::gpu::{virtual_features, virtual_limits};
 
 use crate::startup::{self, Discovery, Options, Started};
@@ -52,6 +52,50 @@ fn shared_device() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu:
     // dropped there.
     std::mem::forget((device.clone(), queue.clone()));
     Some((instance, adapter, device, queue))
+}
+
+/// The platform's own file dialogs. Each is shown from a thread of its
+/// own, so that the window goes on drawing while it is open, and what the
+/// listener chose is brought back to the main thread.
+struct PlatformDialogs;
+
+impl Dialogs for PlatformDialogs {
+    fn ask(&self, dialog: Dialog) {
+        let _ = thread::Builder::new().name("dialog".into()).spawn(move || {
+            let playlists = ["m3u8", "m3u", "pls"];
+            let result = match dialog {
+                Dialog::OpenFiles { extensions } => {
+                    let mut chooser = rfd::FileDialog::new();
+                    if !extensions.is_empty() {
+                        chooser = chooser.add_filter("Audio", &extensions);
+                    }
+                    chooser.pick_files().map(DialogResult::Files)
+                }
+                Dialog::ChooseFolder => rfd::FileDialog::new()
+                    .pick_folder()
+                    .map(DialogResult::Folder),
+                Dialog::OpenPlaylist => rfd::FileDialog::new()
+                    .add_filter("Playlists", &playlists)
+                    .pick_file()
+                    .map(DialogResult::PlaylistToOpen),
+                Dialog::SavePlaylist { suggested } => rfd::FileDialog::new()
+                    .add_filter("Playlists", &["m3u8"])
+                    .set_file_name(format!("{suggested}.m3u8"))
+                    .save_file()
+                    .map(DialogResult::PlaylistToSave),
+            };
+            // A dialog that was cancelled gives nothing.
+            if let Some(result) = result {
+                let _ = slint::invoke_from_event_loop(move || {
+                    SHELL.with_borrow(|shell| {
+                        if let Some(shell) = shell {
+                            shell.dialog_result(result);
+                        }
+                    });
+                });
+            }
+        });
+    }
 }
 
 /// Brings what arrives on another thread to the window, on the main thread.
@@ -95,6 +139,15 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
         }
     }
 
+    let playlists_folder = options.playlists.clone();
+    // Where the files view starts: the listener's music, or else home.
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let music_folder = home
+        .as_ref()
+        .map(|home| home.join("Music"))
+        .filter(|music| music.is_dir())
+        .or(home)
+        .unwrap_or_else(|| "/".into());
     let Started {
         control,
         library,
@@ -105,12 +158,15 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
 
     let commands = control.sender();
     let shell = Rc::new(
-        Shell::new(
-            move |command| {
+        Shell::new(ShellParts {
+            commands: Box::new(move |command| {
                 let _ = commands.send(Message::Command(command));
-            },
-            Arc::clone(&library),
-        )
+            }),
+            library: Box::new(Arc::clone(&library)),
+            dialogs: Box::new(PlatformDialogs),
+            music_folder,
+            playlists_folder,
+        })
         .map_err(text)?,
     );
     SHELL.set(Some(Rc::clone(&shell)));

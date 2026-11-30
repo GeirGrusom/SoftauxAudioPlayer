@@ -15,6 +15,7 @@ softaux-platform.workspace = true
 softaux-playback-core.workspace = true
 image.workspace = true
 pollster.workspace = true
+rfd.workspace = true
 slint.workspace = true
 softaux-plugin-host.workspace = true
 softaux-ui-shell.workspace = true
