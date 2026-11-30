@@ -694,8 +694,10 @@ impl wit::HostGpuQueue for HostState {
                 ),
             }
         }
+        // Through the gate: not while the window is reconfiguring its
+        // surface on the same device.
         ctx.gpu.validated(CALL, |_, queue| {
-            queue.submit(commands);
+            crate::gate::submit_gate().submit(|| queue.submit(commands));
         });
         Ok(())
     }

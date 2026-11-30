@@ -36,6 +36,9 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "backend-winit",
     "renderer-femtovg-wgpu",
     "unstable-wgpu-30",
+    # For seeing a window's events before Slint handles them: see
+    # `keep_submissions_clear_of` in the UI Shell.
+    "unstable-winit-030",
 ] }
 
 # Real-time scheduling for the render thread. On Linux it asks RealtimeKit over

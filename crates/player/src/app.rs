@@ -54,6 +54,12 @@ fn shared_device() -> Option<(wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu:
         ..Default::default()
     }))
     .ok()?;
+    // An error of the device that nothing captures is printed, where wgpu
+    // would otherwise end the process. Whatever goes wrong with drawing, the
+    // music is not to stop for it.
+    device.on_uncaptured_error(std::sync::Arc::new(|error| {
+        eprintln!("softaux-player: the GPU device reports an error: {error}");
+    }));
     // One reference to the device and one to its queue are never given up.
     // Slint keeps the last of them in the main thread's local storage, and
     // dropping a wgpu queue there, as the thread ends, panics in a debug

@@ -277,6 +277,7 @@ impl Inner {
             let Ok(window) = ui::VisualizationWindow::new() else {
                 return;
             };
+            super::keep_submissions_clear_of(window.window());
             self.connect_visualization_view(window.global::<ui::VisualizationView>());
             window.window().on_close_requested({
                 let inner = Rc::clone(self);

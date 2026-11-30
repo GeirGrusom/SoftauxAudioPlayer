@@ -5,6 +5,7 @@
 
 pub mod analysis;
 pub mod bindings;
+pub mod gate;
 pub mod gpu;
 pub mod host;
 pub mod scheduler;

@@ -528,6 +528,7 @@ impl Shell {
     /// Creates the window. It shows nothing until it is given a state.
     pub fn new(parts: ShellParts) -> Result<Self, slint::PlatformError> {
         let window = ui::AppWindow::new()?;
+        keep_submissions_clear_of(window.window());
         let queue = Rc::new(QueueModel::new());
         let notice_rows = Rc::new(VecModel::default());
         let detail_rows = Rc::new(VecModel::default());
@@ -876,4 +877,37 @@ fn cover_image(image: &CoverImage) -> Image {
         image.width,
         image.height,
     ))
+}
+
+/// Keeps the visualizers' GPU work from being submitted while this window
+/// handles an event in which its surface may be configured again: a change
+/// of size or scale, and a redraw, which reconfigures a surface that has
+/// gone out of date. The window and the visualizers draw on one device, and
+/// configuring a surface fails if work reaches the device from another
+/// thread meanwhile; see `softaux_visualization_host::gate`.
+///
+/// The gate is held from before Slint handles the event until the event
+/// loop comes round again. A window that is not a winit window, as in the
+/// tests, has no such events and nothing is done.
+pub(crate) fn keep_submissions_clear_of(window: &slint::Window) {
+    use slint::winit_030::winit::event::WindowEvent;
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
+    use softaux_visualization_host::gate::submit_gate;
+
+    window.on_winit_window_event(|_, event| {
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::RedrawRequested
+        ) {
+            submit_gate().hold();
+            // Released when the event has been handled; at once if the
+            // event loop takes nothing more.
+            if slint::invoke_from_event_loop(|| submit_gate().release()).is_err() {
+                submit_gate().release();
+            }
+        }
+        EventResult::Propagate
+    });
 }
