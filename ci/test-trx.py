@@ -54,6 +54,9 @@ OUTPUT_OF = re.compile(r"^---- (.+?) stdout ----\s*$")
 ANNOTATION = re.compile(r"^\s*//+\s*nornheim:\s*(.+?)\s*$", re.IGNORECASE)
 TEST_FUNCTION = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*[(<]")
 OUTCOMES = {"ok": "Passed", "FAILED": "Failed", "ignored": "NotExecuted"}
+# Colour and style sequences, which cargo and the test harness write when
+# colour is forced, as CI does with CARGO_TERM_COLOR.
+STYLING = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def split_arguments(arguments):
@@ -166,9 +169,10 @@ def run_tests(arguments, binaries):
     annotations = {}
     cache = {}
     output_of = None
-    for line in process.stdout:
-        sys.stdout.write(line)
+    for shown in process.stdout:
+        sys.stdout.write(shown)
         sys.stdout.flush()
+        line = STYLING.sub("", shown)
 
         running = RUNNING.match(line)
         doc_tests = DOC_TESTS.match(line)
