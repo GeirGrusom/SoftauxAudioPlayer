@@ -1,4 +1,13 @@
-//! UI Shell: the Slint user interface. Shows the state Playback Core publishes
-//! and sends it commands.
+//! UI Shell: the player's window. It shows Playback Core's state and sends
+//! commands; it holds no state of its own beyond what it needs to draw.
 //!
 //! Design: "UI Shell Design" in Nornheim Architect.
+
+pub mod shell;
+pub mod view;
+
+/// The window and its parts, generated from the Slint markup in `ui/`.
+pub mod ui {
+    #![allow(clippy::all, reason = "generated code")]
+    slint::include_modules!();
+}

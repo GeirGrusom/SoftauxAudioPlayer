@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::core::{Command, POSITION_INTERVAL, PluginCommand, SAVE_DELAY};
 use crate::persist::{
-    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSlot, Unreadable,
+    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSettings, SavedSlot, Unreadable,
     plugins_from_text, queue_from_text, session_from_text, settings_from_text,
 };
 use crate::ports::{EngineReport, PluginReport};
@@ -76,7 +76,7 @@ fn burst_of_changes_is_written_once_holding_the_last_value() {
         .borrow()
         .saves
         .iter()
-        .map(|(_, text)| settings_from_text(text).unwrap())
+        .map(|(_, text)| settings_from_text(text).unwrap().output)
         .collect();
     assert_eq!(
         written,
@@ -346,9 +346,12 @@ fn restored_volume_is_given_to_the_engine() {
 
     core.restore(
         Saved {
-            output: Some(Output {
-                volume: 0.25,
-                muted: true,
+            settings: Some(SavedSettings {
+                output: Output {
+                    volume: 0.25,
+                    muted: true,
+                },
+                ui: Vec::new(),
             }),
             ..Saved::default()
         },
@@ -459,4 +462,102 @@ fn file_that_could_not_be_read_is_announced_to_a_subscriber() {
             reason: "it is not valid TOML".into(),
         }))
     );
+}
+
+// What the user interface asks to have kept
+
+fn ui_setting(key: &str, value: &str) -> Command {
+    Command::SetUiSetting {
+        key: key.into(),
+        value: value.into(),
+    }
+}
+
+#[test]
+fn ui_setting_is_kept_under_its_key_and_published_with_the_settings() {
+    let mut rig = rig(0);
+
+    rig.core.command(ui_setting("window.width", "1024"));
+
+    assert_eq!(
+        rig.published(),
+        [Change::Settings(crate::state::Settings {
+            ui: vec![("window.width".into(), "1024".into())],
+        })]
+    );
+}
+
+#[test]
+fn ui_setting_given_again_replaces_the_value_kept() {
+    let mut rig = rig(0);
+    rig.core.command(ui_setting("pane", "queue"));
+
+    rig.core.command(ui_setting("pane", "files"));
+
+    assert_eq!(rig.core.state().settings.ui("pane"), Some("files"));
+}
+
+#[test]
+fn ui_setting_is_written_to_the_settings_file() {
+    let mut rig = rig(0);
+    rig.core.command(ui_setting("pane", "files"));
+
+    rig.advance(SAVE_DELAY);
+
+    assert_eq!(
+        settings_from_text(&last_text(&rig, SavedFile::Settings))
+            .unwrap()
+            .ui,
+        [("pane".to_owned(), "files".to_owned())]
+    );
+}
+
+#[test]
+fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
+    let rig = restored(
+        Saved {
+            settings: Some(SavedSettings {
+                output: Output::default(),
+                ui: vec![("pane".into(), "files".into())],
+            }),
+            ..Saved::default()
+        },
+        Vec::new(),
+    );
+
+    assert_eq!(rig.core.state().settings.ui("pane"), Some("files"));
+}
+
+// Play before the plugins have been found
+
+#[test]
+fn play_before_the_plugins_are_known_enters_loading_and_asks_for_nothing_yet() {
+    let (mut core, shared, now) = bare();
+    core.wait_for_plugins();
+    core.command(Command::Enqueue(vec![track(1)]));
+    let mut rig = rig_of(core, shared, now);
+
+    rig.core.command(Command::Play);
+
+    assert_eq!(
+        (
+            rig.core.state().transport.state,
+            rig.shared.borrow().requests.len()
+        ),
+        (PlayState::Loading, 0)
+    );
+}
+
+#[test]
+fn entry_waiting_for_the_plugins_is_asked_for_when_they_have_been_found() {
+    let (mut core, shared, now) = bare();
+    core.wait_for_plugins();
+    core.command(Command::Enqueue(vec![track(1)]));
+    let mut rig = rig_of(core, shared, now);
+    rig.core.command(Command::Play);
+
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+
+    assert_eq!(rig.shared.borrow().requests.last().unwrap().1, track(1));
 }

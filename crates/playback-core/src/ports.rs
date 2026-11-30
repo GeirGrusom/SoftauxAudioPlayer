@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{EntryId, ParamValue, Plugins, SlotId, TrackRef};
+use crate::state::{DropoutCause, EntryId, ParamValue, Plugins, SlotId, TrackRef};
 
 /// A track as the engine is asked to play it. The engine identifies it by
 /// the queue entry it is.
@@ -58,6 +58,8 @@ pub enum EngineReport {
     TrackFailed { entry: EntryId, reason: String },
     /// The last audio has been heard.
     EndOfAudio,
+    /// The output ran out of audio for a moment.
+    Dropout(DropoutCause),
     /// Something about plugins.
     Plugin(PluginReport),
 }

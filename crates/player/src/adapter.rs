@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
+use softaux_audio_engine::attribution::UnderrunCause;
 use softaux_audio_engine::chain::{ChainEvent, ChainUpdate, PreparedSlot, Retired, UpdateEntry};
 use softaux_audio_engine::decode::TrackRequest;
 use softaux_audio_engine::engine::{Engine, EngineEvent};
@@ -13,7 +14,7 @@ use softaux_playback_core::control::PolledEngine;
 use softaux_playback_core::ports::{
     ChainEntry, EnginePort, EngineReport, EngineTrack, PluginPort, PluginReport,
 };
-use softaux_playback_core::state::{EntryId, ParamValue, SlotId};
+use softaux_playback_core::state::{DropoutCause, EntryId, ParamValue, SlotId};
 use softaux_plugin_host::catalog::{Origin, load_package};
 use softaux_plugin_host::compile::CompileWorkers;
 use softaux_plugin_host::decoders::Decoders;
@@ -46,6 +47,10 @@ pub struct PluginSetup {
     pub plugins: softaux_playback_core::state::Plugins,
     /// The most frames the render thread passes a plugin at a time.
     pub block_frames: usize,
+    /// Whether the plugin directories are still to be looked through: the
+    /// adapter then does it in the background and tells Playback Core
+    /// when it is done, instead of telling it at once what was found.
+    pub scan_pending: bool,
 }
 
 /// A request to make an instance of a DSP plugin ready.
@@ -179,15 +184,21 @@ impl EngineAdapter {
                     }
                 });
         }
-        Self {
+        let scan_pending = setup.scan_pending;
+        let adapter = Self {
             engine,
             paths: setup.paths,
             workers: setup.workers,
             decoders: setup.decoders,
             decoder_values: setup.decoder_values,
             installed: setup.installed,
-            // Playback Core is first told what is installed.
-            reports: vec![EngineReport::Plugin(PluginReport::Scanned(setup.plugins))],
+            // Playback Core is first told what is installed, when that is
+            // known already.
+            reports: if setup.scan_pending {
+                Vec::new()
+            } else {
+                vec![EngineReport::Plugin(PluginReport::Scanned(setup.plugins))]
+            },
             prepare_requests,
             done_sender,
             done,
@@ -195,7 +206,11 @@ impl EngineAdapter {
             prepared: HashMap::new(),
             in_chain: HashSet::new(),
             wanted_chain: None,
+        };
+        if scan_pending {
+            adapter.rescan_after(|| Ok(()));
         }
+        adapter
     }
 
     fn report(&mut self, report: PluginReport) {
@@ -573,10 +588,15 @@ impl PolledEngine for EngineAdapter {
                     self.collect_retired(!format_changed);
                     self.report(PluginReport::OutputReopened { format_changed });
                 }
-                // Reported to the listener once the user interface shows
-                // them (SOFT-31).
+                EngineEvent::Underrun { cause } => {
+                    self.reports.push(EngineReport::Dropout(match cause {
+                        UnderrunCause::Plugin { slot, .. } => DropoutCause::Slot(SlotId(slot)),
+                        UnderrunCause::Decoder { decoder } => DropoutCause::Decoder(decoder),
+                        UnderrunCause::System { .. } => DropoutCause::System,
+                    }));
+                }
+                // Seen in a plugin's details, which read the diagnostics.
                 EngineEvent::Chain(ChainEvent::BlockSilenced { .. })
-                | EngineEvent::Underrun { .. }
                 | EngineEvent::Recovered
                 | EngineEvent::Device(_)
                 | EngineEvent::DeviceUnavailable { .. } => {}

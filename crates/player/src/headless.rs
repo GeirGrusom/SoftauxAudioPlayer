@@ -11,50 +11,14 @@
 //! `uninstall PLUGIN`, `quit`.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use softaux_audio_engine::engine::{Engine, EngineConfig};
-use softaux_audio_engine::output::DEFAULT_BUFFER;
-use softaux_audio_engine::output_device::IDLE_CLOSE;
-use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
-use softaux_library::service::Library;
-use softaux_library::tags::{DecoderParams, DecoderTags};
-use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
-use softaux_platform::single_instance::InstanceListener;
-use softaux_platform::{desktop_entry, media_integration};
-use softaux_playback_core::control::{Control, Message, Parts};
-use softaux_playback_core::core::{Command, Place, PluginCommand, Target};
-use softaux_playback_core::media::MediaBridge;
-use softaux_playback_core::persist::{self, FileStore};
+use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
     ChainSlot, Change, EntryId, ParamValue, Repeat, SlotId, SlotStatus, Transport,
 };
-use softaux_plugin_host::engine as wasm_engine;
-use softaux_plugin_host::sandbox::PluginRuntime;
 
-use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup};
-use crate::desktop;
-use crate::plugins::{self, PluginPaths, Scan};
-use crate::resolver::{self, LibraryAdapter};
-
-pub struct Options {
-    pub plugins: PluginPaths,
-    /// Where the state is saved, and loaded from at start.
-    pub config: PathBuf,
-    /// Where the player's own playlists are kept.
-    pub playlists: PathBuf,
-    /// Play to nobody, at a device's pace.
-    pub no_sound: bool,
-    /// Take part in the desktop: media keys and now-playing panel, and the
-    /// desktop entry.
-    pub desktop: bool,
-    /// This is the first instance, and listens here for the files of later
-    /// starts.
-    pub instance: Option<InstanceListener>,
-    pub files: Vec<PathBuf>,
-}
+use crate::startup::{self, Discovery, Options};
 
 fn describe(transport: &Transport) -> String {
     let entry = transport
@@ -172,135 +136,10 @@ pub fn run(
     input: impl BufRead,
     mut output: impl Write + Send + 'static,
 ) -> Result<(), String> {
-    let runtime = Arc::new(
-        PluginRuntime::new(wasm_engine::new().map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?,
-    );
-    let workers = plugins::compile_workers(&runtime, &options.plugins);
-    // The plugins are found before anything can be played, so that the
-    // decoders are there for the first track.
-    let Scan {
-        plugins: found,
-        installed,
-        decoders,
-    } = plugins::scan(&options.plugins, &workers);
-    let mime_types: Vec<String> = found
-        .installed
-        .iter()
-        .flat_map(|plugin| plugin.media_types.iter().cloned())
-        .collect();
-    let decoders = Arc::new(RwLock::new(decoders));
-    let decoder_values: DecoderValues = Arc::default();
-    let no_sound = options.no_sound;
-    let paths = options.plugins.clone();
-    let config = options.config.clone();
-    let playlists = options.playlists.clone();
-    let (saved, unreadable) = persist::load(&config);
-
-    let (started, start_result) = std::sync::mpsc::channel();
-    let library_decoders = Arc::clone(&decoders);
-    let library_runtime = Arc::clone(&runtime);
-    let tag_values = Arc::clone(&decoder_values);
-    let tag_params: DecoderParams = Arc::new(move |id| {
-        tag_values
-            .read()
-            .ok()
-            .and_then(|values| values.get(id).cloned())
-            .unwrap_or_default()
-    });
-    let control = Control::spawn(move |answers| {
-        let values = Arc::clone(&decoder_values);
-        let engine = Engine::start(EngineConfig {
-            host: if no_sound {
-                null_host()
-            } else {
-                default_host()
-            },
-            device: DeviceChoice::Default,
-            idle_close: IDLE_CLOSE,
-            runtime: Arc::clone(&runtime),
-            decoders: Arc::clone(&decoders),
-            decoder_params: Arc::new(move |id| {
-                values
-                    .read()
-                    .ok()
-                    .and_then(|values| values.get(id).cloned())
-                    .unwrap_or_default()
-            }),
-            volume: 1.0,
-            rendered_buffer: DEFAULT_BUFFER,
-            block_frames: DEFAULT_BLOCK_FRAMES,
-        });
-        match engine {
-            Ok(engine) => {
-                let _ = started.send(Ok(()));
-                let setup = PluginSetup {
-                    runtime,
-                    paths,
-                    workers,
-                    decoders,
-                    decoder_values,
-                    installed,
-                    plugins: found,
-                    block_frames: DEFAULT_BLOCK_FRAMES,
-                };
-                Some(Parts {
-                    engine: EngineAdapter::new(engine, setup),
-                    library: LibraryAdapter::new(Arc::new(Library::start(
-                        resolver::extensions_of(Arc::clone(&library_decoders)),
-                        Arc::new(DecoderTags {
-                            runtime: library_runtime,
-                            decoders: library_decoders,
-                            params: tag_params,
-                        }),
-                        playlists,
-                        resolver::to_control(answers),
-                    ))),
-                    store: Box::new(FileStore::start(config)),
-                    saved,
-                    unreadable,
-                })
-            }
-            Err(error) => {
-                let _ = started.send(Err(error.to_string()));
-                None
-            }
-        }
-    });
-    start_result
-        .recv()
-        .map_err(|_| "the control thread did not start".to_owned())??;
-
-    // Files a later start is given are queued here, and the first is played.
-    let _listening = options.instance.map(|listener| {
-        let messages = control.sender();
-        listener.listen(move |files| {
-            let _ = messages.send(Message::Command(Command::Add {
-                sources: files,
-                place: Place::End,
-                play: true,
-            }));
-        })
-    });
-    if options.desktop {
-        let identity = desktop::identity(mime_types);
-        // The media keys are a convenience: without them the player plays.
-        let bridge = MediaBridge::start(
-            control.sender(),
-            control.subscribe(),
-            |on_command| media_integration::start(identity, on_command),
-            |_| {},
-        );
-        if let Err(error) = bridge {
-            eprintln!("{error}");
-        }
-        if let (Some(directory), Ok(executable)) = (
-            desktop_entry::applications_directory(),
-            std::env::current_exe(),
-        ) {
-            desktop::keep_entry(control.subscribe(), directory, executable);
-        }
-    }
+    // The plugins are found before anything can be played, so that a
+    // command given at once has the decoders it needs.
+    let started = startup::start(options, Discovery::First, false)?;
+    let control = &started.control;
 
     // State changes are printed as they arrive, by a thread of their own.
     let changes = control.subscribe();
@@ -343,7 +182,8 @@ pub fn run(
                 | Change::Output(_)
                 | Change::Visualizer(_)
                 | Change::Decoders(_)
-                | Change::Presets(_) => None,
+                | Change::Presets(_)
+                | Change::Settings(_) => None,
             };
             // The position moves all the time; only a change of state is news.
             if let Some(line) = line
@@ -356,12 +196,6 @@ pub fn run(
         }
     });
 
-    // Files and folders named on the command line make up the queue.
-    control.command(Command::Add {
-        sources: options.files,
-        place: Place::End,
-        play: false,
-    });
     for line in input.lines() {
         let Ok(line) = line else { break };
         let line = line.trim();
@@ -372,7 +206,7 @@ pub fn run(
             control.command(command);
         }
     }
-    drop(control);
+    drop(started);
     let _ = printer.join();
     Ok(())
 }

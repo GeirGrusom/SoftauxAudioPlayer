@@ -79,6 +79,12 @@ pub enum Command {
     SetRepeat(Repeat),
     SetVolume(f32),
     SetMuted(bool),
+    /// Keeps a value for the user interface under a key, such as the
+    /// window's size. An empty value forgets the key.
+    SetUiSetting {
+        key: String,
+        value: String,
+    },
     /// Something about plugins.
     Plugin(PluginCommand),
 }
@@ -191,6 +197,11 @@ pub struct Core<E, L> {
     pending_start: Option<Duration>,
     /// What every subscriber is told about how the player started.
     startup_notices: Vec<Notice>,
+    /// Whether the Plugin Host has said what is installed. Until it has,
+    /// no decoder is there to open a file with.
+    plugins_known: bool,
+    /// The entry to play once the plugins are known.
+    deferred_load: Option<EntryId>,
 }
 
 impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
@@ -233,6 +244,8 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             resume_at: None,
             pending_start: None,
             startup_notices: Vec::new(),
+            plugins_known: true,
+            deferred_load: None,
         }
     }
 
@@ -284,7 +297,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn publish(&mut self, change: Change) {
         // What is published is what is saved.
         match &change {
-            Change::Output(_) => self.mark_dirty(SavedFile::Settings),
+            Change::Output(_) | Change::Settings(_) => self.mark_dirty(SavedFile::Settings),
             Change::Queue(_) => self.mark_dirty(SavedFile::Queue),
             Change::Chain(_) | Change::Visualizer(_) | Change::Decoders(_) | Change::Presets(_) => {
                 self.mark_dirty(SavedFile::Plugins)
@@ -366,6 +379,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn load(&mut self, entry: EntryId) {
         self.resume_at = None;
         self.pending_start = None;
+        self.deferred_load = None;
         self.awaited
             .retain(|awaited| awaited.purpose != Purpose::Next);
         self.planned_next = None;
@@ -386,7 +400,19 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 ..Transport::default()
             };
         });
-        self.ask_for(entry, Purpose::Play);
+        if self.plugins_known {
+            self.ask_for(entry, Purpose::Play);
+        } else {
+            // Asked for when the plugins have been found.
+            self.deferred_load = Some(entry);
+        }
+    }
+
+    /// Makes the core hold what is to be played until the Plugin Host has
+    /// said what is installed: the player's window opens, and play can be
+    /// pressed, before the plugins have been found.
+    pub fn wait_for_plugins(&mut self) {
+        self.plugins_known = false;
     }
 
     /// Makes `entry` the current one: plays it, or when stopped, stays
@@ -412,6 +438,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         self.planned_next = None;
         self.failures = 0;
         self.resume_at = None;
+        self.deferred_load = None;
         if stop_engine {
             self.engine.stop();
         }
@@ -881,6 +908,18 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 self.engine.set_muted(muted);
                 self.update_output(|output| output.muted = muted);
             }
+            Command::SetUiSetting { key, value } => {
+                let before = self.state.settings.clone();
+                let ui = &mut self.state.settings.ui;
+                ui.retain(|(existing, _)| *existing != key);
+                if !value.is_empty() {
+                    ui.push((key, value));
+                    ui.sort();
+                }
+                if self.state.settings != before {
+                    self.publish(Change::Settings(self.state.settings.clone()));
+                }
+            }
             Command::Plugin(command) => self.plugin_command(command),
         }
     }
@@ -1042,6 +1081,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 }
             }
             EngineReport::Plugin(report) => self.plugin_report(report),
+            EngineReport::Dropout(cause) => {
+                self.publish(Change::Notice(Notice::Dropout(cause)));
+            }
             EngineReport::EndOfAudio => {
                 // While a track is being loaded, the end of the audio before
                 // it is not the end of playback.
@@ -1675,6 +1717,25 @@ mod tests {
         rig.core.report(EngineReport::EndOfAudio);
 
         assert_eq!(rig.core.state(), &before);
+    }
+
+    #[test]
+    fn dropout_is_announced_with_what_it_is_put_down_to() {
+        let mut rig = rig(1);
+        rig.playing();
+        rig.published();
+
+        rig.core
+            .report(EngineReport::Dropout(crate::state::DropoutCause::Decoder(
+                "org.example.slow".into(),
+            )));
+
+        assert_eq!(
+            rig.published(),
+            [Change::Notice(Notice::Dropout(
+                crate::state::DropoutCause::Decoder("org.example.slow".into())
+            ))]
+        );
     }
 
     #[test]

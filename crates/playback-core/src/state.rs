@@ -94,6 +94,17 @@ impl Default for Output {
     }
 }
 
+/// What a dropout is put down to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropoutCause {
+    /// The plugin in this chain slot took longer than real time.
+    Slot(SlotId),
+    /// The decoder plugin with this id is slower than real time.
+    Decoder(String),
+    /// Neither: the machine was busy, or reading the file stalled.
+    System,
+}
+
 /// Something the listener should be told that is not a state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
@@ -102,6 +113,9 @@ pub enum Notice {
     /// Playback stopped because this many entries in a row could not be
     /// played.
     StoppedAfterFailures { failures: u32 },
+    /// The output ran out of audio for a moment, and what it is put down
+    /// to: a chain slot that was too slow, a decoder, or the machine.
+    Dropout(DropoutCause),
     /// A plugin in the chain was switched off.
     PluginSwitchedOff {
         slot: SlotId,
@@ -231,6 +245,24 @@ pub struct PluginPresets {
     pub presets: Vec<Preset>,
 }
 
+/// What the listener can set that is not part of anything else.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Settings {
+    /// What the user interface asks to have kept, such as the window's
+    /// size and the pane that is open, by key in key order. Playback Core
+    /// keeps the values without reading them.
+    pub ui: Vec<(String, String)>,
+}
+
+impl Settings {
+    pub fn ui(&self, key: &str) -> Option<&str> {
+        self.ui
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 /// Everything Playback Core owns.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
@@ -246,6 +278,7 @@ pub struct State {
     pub plugins: Plugins,
     /// The listener's presets.
     pub presets: Vec<PluginPresets>,
+    pub settings: Settings,
 }
 
 impl State {
@@ -262,6 +295,7 @@ impl State {
             Change::Decoders(decoders) => self.decoders.clone_from(decoders),
             Change::Plugins(plugins) => self.plugins = plugins.clone(),
             Change::Presets(presets) => self.presets.clone_from(presets),
+            Change::Settings(settings) => self.settings = settings.clone(),
             Change::Notice(_) => {}
         }
     }
@@ -280,5 +314,6 @@ pub enum Change {
     Decoders(Vec<DecoderConfig>),
     Plugins(Plugins),
     Presets(Vec<PluginPresets>),
+    Settings(Settings),
     Notice(Notice),
 }

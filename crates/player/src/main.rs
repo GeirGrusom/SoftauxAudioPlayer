@@ -1,24 +1,27 @@
 //! Softaux Audio Player: the application binary.
 //!
-//! Until the user interface exists, the player runs without one:
-//!
 //! ```text
-//! softaux-player --headless [--no-sound] [--no-desktop]
+//! softaux-player [--headless] [--no-sound] [--no-desktop]
 //!                [--bundled-plugins DIR] [--plugins DIR] [--cache DIR]
 //!                [--config DIR] [--playlists DIR] [--instance-socket PATH]
 //!                FILE...
 //! ```
 //!
-//! and takes commands on standard input; see the `headless` module.
+//! With `--headless` there is no window and the player takes commands on
+//! standard input; see the `headless` module. `--snapshot FILE` saves a
+//! picture of the window after a moment and closes it.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use softaux_platform::directories::AppDirectories;
 use softaux_platform::single_instance::{self, Claim};
+use softaux_player::app::{self, Snapshot};
 use softaux_player::desktop::APP_ID;
-use softaux_player::headless::{self, Options};
+use softaux_player::headless;
 use softaux_player::plugins::PluginPaths;
+use softaux_player::startup::Options;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
@@ -31,6 +34,7 @@ fn main() -> ExitCode {
     let mut playlists = None;
     let mut desktop = true;
     let mut instance_socket = None;
+    let mut snapshot = None;
     let mut files = Vec::new();
     while let Some(argument) = arguments.next() {
         let mut directory = |name: &str| -> Option<PathBuf> {
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
             "--config" => config = directory("--config"),
             "--playlists" => playlists = directory("--playlists"),
             "--no-desktop" => desktop = false,
+            "--snapshot" => snapshot = directory("--snapshot"),
             "--instance-socket" => instance_socket = directory("--instance-socket"),
             "--version" => {
                 println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
@@ -56,15 +61,6 @@ fn main() -> ExitCode {
             }
             file => files.push(PathBuf::from(file)),
         }
-    }
-
-    if !headless {
-        eprintln!(
-            "{} {}: there is no user interface yet. Run with --headless.",
-            env!("CARGO_PKG_NAME"),
-            env!("CARGO_PKG_VERSION")
-        );
-        return ExitCode::FAILURE;
     }
 
     // If the player is already running, it is given the files and this
@@ -130,7 +126,18 @@ fn main() -> ExitCode {
         instance,
         files,
     };
-    match headless::run(options, std::io::stdin().lock(), std::io::stdout()) {
+    let result = if headless {
+        headless::run(options, std::io::stdin().lock(), std::io::stdout())
+    } else {
+        app::run(
+            options,
+            snapshot.map(|file| Snapshot {
+                file,
+                after: Duration::from_millis(1500),
+            }),
+        )
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("the player could not start: {error}");

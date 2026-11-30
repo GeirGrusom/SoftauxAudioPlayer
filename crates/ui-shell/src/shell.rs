@@ -1,0 +1,635 @@
+//! The window, kept in step with Playback Core.
+//!
+//! Everything here runs on the main thread. Changes from Playback Core and
+//! answers from the Library are brought to it by whoever owns the shell and
+//! handed to [`Shell::apply`] and [`Shell::library_event`]; what the
+//! listener does goes out as commands. The shell shows the last state it
+//! was given and keeps none of its own.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use slint::{
+    CloseRequestResponse, ComponentHandle, Image, LogicalSize, Model, ModelNotify, ModelRc,
+    ModelTracker, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+};
+use softaux_library::TrackRef;
+use softaux_library::cover::CoverImage;
+use softaux_library::metadata::TrackMetadata;
+use softaux_library::reading::Priority;
+use softaux_library::service::{Library, LibraryEvent};
+use softaux_playback_core::core::Command;
+use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntry, Repeat, State};
+
+use crate::ui;
+use crate::view::{
+    NoticeKind, NoticeTarget, NoticeView, displayed_position, format_time, notice_view, track_lines,
+};
+
+/// How often the position shown is moved on while a track plays.
+pub const POSITION_TICK: Duration = Duration::from_millis(100);
+
+/// How many notices are kept on screen. An older one makes way for a new.
+pub const NOTICES_SHOWN: usize = 5;
+
+/// The side, in pixels, cover art is asked for at for the transport.
+const COVER_SIZE: u32 = 256;
+
+/// The keys the shell keeps its own settings under.
+mod keys {
+    pub const PANE: &str = "pane";
+    pub const WIDTH: &str = "window.width";
+    pub const HEIGHT: &str = "window.height";
+}
+
+/// What the shell asks of the Library. Nothing here waits: the answers come
+/// back as events.
+pub trait LibraryRequests {
+    fn metadata(&self, ticket: u64, track: TrackRef, priority: Priority);
+    fn cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority);
+    /// The answer to the request made with `ticket` is no longer wanted.
+    fn cancel(&self, ticket: u64);
+}
+
+impl LibraryRequests for Library {
+    fn metadata(&self, ticket: u64, track: TrackRef, priority: Priority) {
+        self.request_metadata(ticket, track, priority);
+    }
+
+    fn cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority) {
+        self.request_cover_art(ticket, track, size, priority);
+    }
+
+    fn cancel(&self, ticket: u64) {
+        self.cancel_read(ticket);
+    }
+}
+
+impl<T: LibraryRequests> LibraryRequests for Arc<T> {
+    fn metadata(&self, ticket: u64, track: TrackRef, priority: Priority) {
+        (**self).metadata(ticket, track, priority);
+    }
+
+    fn cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority) {
+        (**self).cover_art(ticket, track, size, priority);
+    }
+
+    fn cancel(&self, ticket: u64) {
+        (**self).cancel(ticket);
+    }
+}
+
+/// The queue as the list shows it. Rows are made when the list asks for
+/// them, so a queue of any length costs what is on screen.
+pub struct QueueModel {
+    entries: RefCell<Vec<QueueEntry>>,
+    current: Cell<Option<EntryId>>,
+    metadata: RefCell<HashMap<TrackRef, Arc<TrackMetadata>>>,
+    notify: ModelNotify,
+}
+
+impl QueueModel {
+    fn new() -> Self {
+        Self {
+            entries: RefCell::new(Vec::new()),
+            current: Cell::new(None),
+            metadata: RefCell::new(HashMap::new()),
+            notify: ModelNotify::default(),
+        }
+    }
+
+    fn set_entries(&self, entries: &[QueueEntry]) {
+        if *self.entries.borrow() == entries {
+            return;
+        }
+        *self.entries.borrow_mut() = entries.to_vec();
+        self.notify.reset();
+    }
+
+    fn set_current(&self, current: Option<EntryId>) {
+        let before = self.current.replace(current);
+        if before == current {
+            return;
+        }
+        // The two rows whose look changes.
+        let entries = self.entries.borrow();
+        for changed in [before, current].into_iter().flatten() {
+            if let Some(row) = entries.iter().position(|entry| entry.id == changed) {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    fn set_metadata(&self, track: &TrackRef, metadata: Arc<TrackMetadata>) {
+        self.metadata.borrow_mut().insert(track.clone(), metadata);
+        for (row, entry) in self.entries.borrow().iter().enumerate() {
+            if entry.track == *track {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    fn metadata_of(&self, track: &TrackRef) -> Option<Arc<TrackMetadata>> {
+        self.metadata.borrow().get(track).cloned()
+    }
+
+    fn entry(&self, row: usize) -> Option<QueueEntry> {
+        self.entries.borrow().get(row).cloned()
+    }
+}
+
+impl Model for QueueModel {
+    type Data = ui::QueueRow;
+
+    fn row_count(&self) -> usize {
+        self.entries.borrow().len()
+    }
+
+    fn row_data(&self, row: usize) -> Option<ui::QueueRow> {
+        let entries = self.entries.borrow();
+        let entry = entries.get(row)?;
+        let metadata = self.metadata.borrow().get(&entry.track).cloned();
+        let (title, subtitle) = track_lines(&entry.track, metadata.as_deref());
+        Some(ui::QueueRow {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            duration: metadata
+                .and_then(|metadata| metadata.duration)
+                .map(format_time)
+                .unwrap_or_default()
+                .into(),
+            current: self.current.get() == Some(entry.id),
+            problem: entry.unplayable.clone().unwrap_or_default().into(),
+        })
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+struct Inner {
+    window: slint::Weak<ui::AppWindow>,
+    commands: Box<dyn Fn(Command)>,
+    library: Box<dyn LibraryRequests>,
+    /// The last state Playback Core published.
+    state: RefCell<State>,
+    queue: Rc<QueueModel>,
+    notices: RefCell<Vec<NoticeView>>,
+    notice_rows: Rc<VecModel<ui::NoticeRow>>,
+    /// The position as last reported, and when.
+    reported: Cell<(Duration, Instant)>,
+    /// The track the transport shows, to tell when it becomes another.
+    shown_track: RefCell<Option<TrackRef>>,
+    /// The ticket of the request for the picture the transport waits for.
+    cover_ticket: Cell<u64>,
+    next_ticket: Cell<u64>,
+    /// Whether the window has been given the size and pane it was closed
+    /// with.
+    restored: Cell<bool>,
+}
+
+impl Inner {
+    fn window(&self) -> Option<ui::AppWindow> {
+        self.window.upgrade()
+    }
+
+    fn send(&self, command: Command) {
+        (self.commands)(command);
+    }
+
+    fn ticket(&self) -> u64 {
+        let ticket = self.next_ticket.get();
+        self.next_ticket.set(ticket + 1);
+        ticket
+    }
+
+    /// The track of the current entry.
+    fn current_track(&self) -> Option<TrackRef> {
+        let state = self.state.borrow();
+        let current = state.transport.current?;
+        Some(state.queue.entry(current)?.track.clone())
+    }
+
+    fn show_position(&self, window: &ui::AppWindow, now: Instant) {
+        let state = self.state.borrow();
+        let (reported, at) = self.reported.get();
+        let position = displayed_position(
+            reported,
+            now.saturating_duration_since(at),
+            state.transport.state == PlayState::Playing,
+            state.transport.duration,
+        );
+        let transport = window.global::<ui::Transport>();
+        transport.set_position_ms(i32::try_from(position.as_millis()).unwrap_or(i32::MAX));
+        transport.set_position_text(format_time(position).into());
+    }
+
+    /// Shows what is playing and how.
+    fn show_transport(&self) {
+        let Some(window) = self.window() else { return };
+        let transport = window.global::<ui::Transport>();
+        let track = self.current_track();
+        {
+            let state = self.state.borrow();
+            let playing = &state.transport;
+            transport.set_state(match playing.state {
+                PlayState::Stopped => ui::PlayState::Stopped,
+                PlayState::Loading => ui::PlayState::Loading,
+                PlayState::Playing => ui::PlayState::Playing,
+                PlayState::Paused => ui::PlayState::Paused,
+            });
+            transport.set_has_duration(playing.duration.is_some());
+            let length = playing.duration.unwrap_or_default();
+            transport.set_duration_ms(i32::try_from(length.as_millis()).unwrap_or(i32::MAX));
+            transport
+                .set_duration_text(playing.duration.map(format_time).unwrap_or_default().into());
+            transport.set_seekable(playing.seekable);
+            transport.set_has_entries(!state.queue.entries.is_empty());
+            transport.set_shuffle(state.queue.shuffle);
+            transport.set_repeat(match state.queue.repeat {
+                Repeat::Off => ui::RepeatMode::Off,
+                Repeat::All => ui::RepeatMode::All,
+                Repeat::One => ui::RepeatMode::One,
+            });
+            self.reported.set((playing.position, Instant::now()));
+        }
+        self.show_position(&window, Instant::now());
+
+        match &track {
+            Some(track) => {
+                let metadata = self.queue.metadata_of(track);
+                let (title, subtitle) = track_lines(track, metadata.as_deref());
+                transport.set_title(title.into());
+                transport.set_subtitle(subtitle.into());
+            }
+            None => {
+                transport.set_title("".into());
+                transport.set_subtitle("".into());
+            }
+        }
+        // Another track: its tags and picture are asked for, ahead of
+        // everything else that is being read.
+        if *self.shown_track.borrow() != track {
+            transport.set_has_cover(false);
+            self.library.cancel(self.cover_ticket.get());
+            if let Some(track) = &track {
+                if self.queue.metadata_of(track).is_none() {
+                    self.library
+                        .metadata(self.ticket(), track.clone(), Priority::Playing);
+                }
+                let ticket = self.ticket();
+                self.cover_ticket.set(ticket);
+                self.library
+                    .cover_art(ticket, track.clone(), COVER_SIZE, Priority::Playing);
+            }
+            *self.shown_track.borrow_mut() = track;
+        }
+        self.queue
+            .set_current(self.state.borrow().transport.current);
+    }
+
+    fn show_output(&self) {
+        let Some(window) = self.window() else { return };
+        let transport = window.global::<ui::Transport>();
+        let state = self.state.borrow();
+        transport.set_volume(state.output.volume);
+        transport.set_muted(state.output.muted);
+    }
+
+    fn show_queue(&self) {
+        self.queue.set_entries(&self.state.borrow().queue.entries);
+    }
+
+    fn show_notice(&self, notice: &Notice) {
+        let view = notice_view(notice, &self.state.borrow());
+        self.notice_rows.push(ui::NoticeRow {
+            kind: match view.kind {
+                NoticeKind::Unplayable => ui::NoticeKind::Unplayable,
+                NoticeKind::StoppedAfterFailures => ui::NoticeKind::StoppedAfterFailures,
+                NoticeKind::DropoutSlot => ui::NoticeKind::DropoutSlot,
+                NoticeKind::DropoutDecoder => ui::NoticeKind::DropoutDecoder,
+                NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
+                NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
+                NoticeKind::InstallFailed => ui::NoticeKind::InstallFailed,
+                NoticeKind::RemoveFailed => ui::NoticeKind::RemoveFailed,
+                NoticeKind::StateUnreadable => ui::NoticeKind::StateUnreadable,
+            },
+            subject: view.subject.as_str().into(),
+            detail: view.detail.as_str().into(),
+            link: match view.target {
+                NoticeTarget::Nothing => ui::NoticeLink::Nothing,
+                NoticeTarget::Entry(_) => ui::NoticeLink::Track,
+                NoticeTarget::Slot(_) | NoticeTarget::Plugins => ui::NoticeLink::Plugin,
+            },
+        });
+        let mut notices = self.notices.borrow_mut();
+        notices.push(view);
+        // The oldest makes way.
+        while notices.len() > NOTICES_SHOWN {
+            notices.remove(0);
+            self.notice_rows.remove(0);
+        }
+    }
+
+    fn open_pane(&self, pane: &str) {
+        if let Some(window) = self.window() {
+            window.global::<ui::Shell>().set_pane(pane.into());
+        }
+        self.send(Command::SetUiSetting {
+            key: keys::PANE.into(),
+            value: pane.into(),
+        });
+    }
+
+    /// Gives the window the size and the pane it was closed with. Done
+    /// once, with the first state.
+    fn restore(&self) {
+        if self.restored.replace(true) {
+            return;
+        }
+        let Some(window) = self.window() else { return };
+        let state = self.state.borrow();
+        let setting = |key: &str| state.settings.ui(key);
+        if let Some(pane) = setting(keys::PANE) {
+            window.global::<ui::Shell>().set_pane(pane.into());
+        }
+        let number = |key: &str| setting(key).and_then(|value| value.parse::<f32>().ok());
+        if let (Some(width), Some(height)) = (number(keys::WIDTH), number(keys::HEIGHT))
+            && width >= 200.0
+            && height >= 200.0
+        {
+            window.window().set_size(LogicalSize::new(width, height));
+        }
+    }
+
+    /// Has Playback Core keep the window's size.
+    fn save_geometry(&self) {
+        let Some(window) = self.window() else { return };
+        let size = window
+            .window()
+            .size()
+            .to_logical(window.window().scale_factor());
+        for (key, value) in [(keys::WIDTH, size.width), (keys::HEIGHT, size.height)] {
+            self.send(Command::SetUiSetting {
+                key: key.into(),
+                value: format!("{}", value.round()),
+            });
+        }
+    }
+}
+
+/// The player's window.
+pub struct Shell {
+    window: ui::AppWindow,
+    inner: Rc<Inner>,
+    /// Moves the position on while a track plays.
+    clock: Timer,
+}
+
+impl Shell {
+    /// Creates the window. What the listener does is passed to `commands`;
+    /// metadata and pictures are asked of `library`. The window shows
+    /// nothing until it is given a state.
+    pub fn new(
+        commands: impl Fn(Command) + 'static,
+        library: impl LibraryRequests + 'static,
+    ) -> Result<Self, slint::PlatformError> {
+        let window = ui::AppWindow::new()?;
+        let queue = Rc::new(QueueModel::new());
+        let notice_rows = Rc::new(VecModel::default());
+        let inner = Rc::new(Inner {
+            window: window.as_weak(),
+            commands: Box::new(commands),
+            library: Box::new(library),
+            state: RefCell::new(State::default()),
+            queue: Rc::clone(&queue),
+            notices: RefCell::new(Vec::new()),
+            notice_rows: Rc::clone(&notice_rows),
+            reported: Cell::new((Duration::ZERO, Instant::now())),
+            shown_track: RefCell::new(None),
+            cover_ticket: Cell::new(0),
+            // Above the tickets Playback Core uses with the same Library.
+            next_ticket: Cell::new(1 << 40),
+            restored: Cell::new(false),
+        });
+
+        window
+            .global::<ui::QueueView>()
+            .set_rows(ModelRc::from(queue as Rc<dyn Model<Data = ui::QueueRow>>));
+        window
+            .global::<ui::Notices>()
+            .set_rows(ModelRc::from(notice_rows));
+
+        let transport = window.global::<ui::Transport>();
+        let send = |command: fn() -> Command| {
+            let inner = Rc::clone(&inner);
+            move || inner.send(command())
+        };
+        transport.on_toggle_play(send(|| Command::TogglePlay));
+        transport.on_stop(send(|| Command::Stop));
+        transport.on_next(send(|| Command::Next));
+        transport.on_previous(send(|| Command::Previous));
+        transport.on_seek({
+            let inner = Rc::clone(&inner);
+            move |milliseconds| {
+                inner.send(Command::Seek(Duration::from_millis(
+                    u64::try_from(milliseconds).unwrap_or(0),
+                )));
+            }
+        });
+        transport.on_set_volume({
+            let inner = Rc::clone(&inner);
+            move |volume| inner.send(Command::SetVolume(volume))
+        });
+        transport.on_toggle_mute({
+            let inner = Rc::clone(&inner);
+            move || {
+                let muted = inner.state.borrow().output.muted;
+                inner.send(Command::SetMuted(!muted));
+            }
+        });
+        transport.on_set_shuffle({
+            let inner = Rc::clone(&inner);
+            move |shuffle| inner.send(Command::SetShuffle(shuffle))
+        });
+        transport.on_cycle_repeat({
+            let inner = Rc::clone(&inner);
+            move || {
+                let next = match inner.state.borrow().queue.repeat {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                };
+                inner.send(Command::SetRepeat(next));
+            }
+        });
+
+        window.global::<ui::QueueView>().on_play({
+            let inner = Rc::clone(&inner);
+            move |row| {
+                if let Some(entry) = usize::try_from(row)
+                    .ok()
+                    .and_then(|row| inner.queue.entry(row))
+                {
+                    inner.send(Command::PlayEntry(entry.id));
+                }
+            }
+        });
+
+        let notices = window.global::<ui::Notices>();
+        notices.on_dismiss({
+            let inner = Rc::clone(&inner);
+            move |row| {
+                let Ok(row) = usize::try_from(row) else {
+                    return;
+                };
+                if row < inner.notices.borrow().len() {
+                    inner.notices.borrow_mut().remove(row);
+                    inner.notice_rows.remove(row);
+                }
+            }
+        });
+        notices.on_follow({
+            let inner = Rc::clone(&inner);
+            move |row| {
+                let target = usize::try_from(row).ok().and_then(|row| {
+                    inner
+                        .notices
+                        .borrow()
+                        .get(row)
+                        .map(|view| view.target.clone())
+                });
+                match target {
+                    Some(NoticeTarget::Entry(_)) => inner.open_pane("queue"),
+                    Some(NoticeTarget::Slot(_)) => inner.open_pane("chain"),
+                    Some(NoticeTarget::Plugins) => inner.open_pane("plugins"),
+                    Some(NoticeTarget::Nothing) | None => {}
+                }
+            }
+        });
+
+        window.global::<ui::Shell>().on_pane_opened({
+            let inner = Rc::clone(&inner);
+            move |pane| {
+                inner.send(Command::SetUiSetting {
+                    key: keys::PANE.into(),
+                    value: pane.as_str().into(),
+                });
+            }
+        });
+
+        window.window().on_close_requested({
+            let inner = Rc::clone(&inner);
+            move || {
+                inner.save_geometry();
+                CloseRequestResponse::HideWindow
+            }
+        });
+
+        let clock = Timer::default();
+        clock.start(TimerMode::Repeated, POSITION_TICK, {
+            let inner = Rc::clone(&inner);
+            move || {
+                if let Some(window) = inner.window() {
+                    inner.show_position(&window, Instant::now());
+                }
+            }
+        });
+
+        Ok(Self {
+            window,
+            inner,
+            clock,
+        })
+    }
+
+    pub fn window(&self) -> &ui::AppWindow {
+        &self.window
+    }
+
+    /// Takes in a change Playback Core published and shows it.
+    pub fn apply(&self, change: &Change) {
+        let inner = &self.inner;
+        inner.state.borrow_mut().apply(change);
+        match change {
+            Change::Everything(_) => {
+                inner.restore();
+                inner.show_queue();
+                inner.show_transport();
+                inner.show_output();
+            }
+            Change::Transport(_) => inner.show_transport(),
+            Change::Queue(_) => {
+                inner.show_queue();
+                inner.show_transport();
+            }
+            Change::Output(_) => inner.show_output(),
+            Change::Notice(notice) => inner.show_notice(notice),
+            // Shown by views that come with later work.
+            Change::Chain(_)
+            | Change::Visualizer(_)
+            | Change::Decoders(_)
+            | Change::Plugins(_)
+            | Change::Presets(_)
+            | Change::Settings(_) => {}
+        }
+    }
+
+    /// Takes in an answer from the Library.
+    pub fn library_event(&self, event: LibraryEvent) {
+        let inner = &self.inner;
+        match event {
+            LibraryEvent::Metadata {
+                track,
+                result: Ok(metadata),
+                ..
+            } => {
+                inner.queue.set_metadata(&track, metadata);
+                if inner.current_track().as_ref() == Some(&track) {
+                    inner.show_transport();
+                }
+            }
+            LibraryEvent::CoverArt {
+                ticket,
+                result: Ok(Some(image)),
+                ..
+            } if ticket == inner.cover_ticket.get() => {
+                if let Some(window) = inner.window() {
+                    let transport = window.global::<ui::Transport>();
+                    transport.set_cover(cover_image(&image));
+                    transport.set_has_cover(true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves the position shown on to where playback is at `now`. The
+    /// shell's own clock does this ten times a second.
+    pub fn tick(&self, now: Instant) {
+        self.inner.show_position(&self.window, now);
+    }
+
+    /// Shows the window and runs until it is closed.
+    pub fn run(&self) -> Result<(), slint::PlatformError> {
+        let _clock = &self.clock;
+        self.window.run()
+    }
+}
+
+/// A picture from the Library as an image the window can show.
+fn cover_image(image: &CoverImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &image.rgba,
+        image.width,
+        image.height,
+    ))
+}

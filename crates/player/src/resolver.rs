@@ -21,9 +21,13 @@ pub fn extensions_of(decoders: Arc<RwLock<Decoders>>) -> ExtensionSource {
 }
 
 /// Passes the Library's answers about playback to the control thread as
-/// messages. Other events are for whoever else uses the Library.
-pub fn to_control(messages: Sender<Message>) -> EventSink {
+/// messages, and the others to the user interface.
+pub fn to_control_and_interface(
+    messages: Sender<Message>,
+    interface: Sender<LibraryEvent>,
+) -> EventSink {
     let messages = Mutex::new(messages);
+    let interface = Mutex::new(interface);
     Arc::new(move |event| {
         let message = match event {
             LibraryEvent::Expanded {
@@ -39,13 +43,18 @@ pub fn to_control(messages: Sender<Message>) -> EventSink {
                 ticket,
                 result: result.map_err(|unplayable| unplayable.to_string()),
             }),
-            // For the user interface, which has its own way to them.
-            LibraryEvent::FolderListed { .. }
+            other @ (LibraryEvent::FolderListed { .. }
             | LibraryEvent::Playlists { .. }
             | LibraryEvent::PlaylistLoaded { .. }
             | LibraryEvent::PlaylistChanged { .. }
             | LibraryEvent::Metadata { .. }
-            | LibraryEvent::CoverArt { .. } => return,
+            | LibraryEvent::CoverArt { .. }) => {
+                let _ = interface
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send(other);
+                return;
+            }
         };
         let _ = messages
             .lock()

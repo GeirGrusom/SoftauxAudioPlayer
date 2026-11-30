@@ -48,6 +48,9 @@ pub struct Parts<E, L> {
     pub saved: Saved,
     /// The saved files that could not be read.
     pub unreadable: Vec<Unreadable>,
+    /// Whether what is to be played is held until the Plugin Host has said
+    /// what is installed.
+    pub wait_for_plugins: bool,
 }
 
 impl<E, L> Parts<E, L> {
@@ -59,6 +62,7 @@ impl<E, L> Parts<E, L> {
             store: Box::new(NoStore),
             saved: Saved::default(),
             unreadable: Vec::new(),
+            wait_for_plugins: false,
         }
     }
 }
@@ -93,6 +97,9 @@ impl Control {
                     let mut core = Core::new(parts.engine, parts.library);
                     core.set_store(parts.store);
                     core.restore(parts.saved, parts.unreadable);
+                    if parts.wait_for_plugins {
+                        core.wait_for_plugins();
+                    }
                     run(core, &inbox);
                 }
             })

@@ -1,0 +1,77 @@
+// The queue.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { QueueRow } from "common.slint";
+
+export global QueueView {
+    in property <[QueueRow]> rows;
+    // Plays the entry in this row.
+    callback play(int);
+}
+
+export component QueuePane inherits Rectangle {
+    if QueueView.rows.length == 0: Text {
+        text: @tr("The queue is empty. Open files or folders to play them.");
+        color: Palette.foreground.transparentize(40%);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ListView {
+        accessible-role: list;
+        accessible-label: @tr("Queue");
+        for row[index] in QueueView.rows: line := Rectangle {
+            height: 34px;
+            background: row.current ? Palette.accent-background.transparentize(75%)
+                : touch.has-hover ? Palette.control-background
+                : transparent;
+
+            accessible-role: list-item;
+            accessible-label: row.title;
+            accessible-description: row.problem != "" ? row.problem : row.subtitle;
+            accessible-item-index: index;
+            accessible-item-selected: row.current;
+            accessible-action-default => {
+                QueueView.play(index);
+            }
+
+            touch := TouchArea {
+                double-clicked => {
+                    QueueView.play(index);
+                }
+            }
+
+            // Columns of fixed shares, so that they line up from row to
+            // row whatever the texts are.
+            property <length> shared: self.width - 24px - 60px - 24px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Text {
+                    width: line.shared * 55%;
+                    text: row.title;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    font-weight: row.current ? 600 : 400;
+                    color: row.problem != "" ? Palette.foreground.transparentize(50%) : Palette.foreground;
+                }
+
+                Text {
+                    width: line.shared * 45%;
+                    text: row.problem != "" ? row.problem : row.subtitle;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    color: Palette.foreground.transparentize(40%);
+                }
+
+                Text {
+                    width: 60px;
+                    text: row.duration;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+}

@@ -2255,6 +2255,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "i-slint-backend-testing"
+version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "930e2c0fc1722c5e14b5dca9ac3e1f11e7cf60f5f8ba50bc208b0671cebcdbe2"
+dependencies = [
+ "cfg_aliases",
+ "i-slint-common",
+ "i-slint-core",
+ "vtable",
+]
+
+[[package]]
 name = "i-slint-backend-winit"
 version = "1.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2330,6 +2342,7 @@ dependencies = [
  "i-slint-common",
  "icu_normalizer",
  "icu_properties",
+ "image",
  "indexmap",
  "itertools 0.15.0",
  "lyon_extra",
@@ -2338,11 +2351,16 @@ dependencies = [
  "once_cell",
  "proc-macro2",
  "quote",
+ "rayon",
+ "resvg",
  "rowan",
+ "rspolib",
  "serde",
  "serde_json",
+ "skrifa",
  "smol_str 0.3.7",
  "strum",
+ "swash",
  "syn 3.0.10",
  "typed-index-collections",
  "unicode-segmentation",
@@ -2944,6 +2962,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
 name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3286,6 +3310,12 @@ dependencies = [
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "natord"
+version = "1.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "308d96db8debc727c3fd9744aac51751243420e46edf401010908da7f8d5e57c"
 
 [[package]]
 name = "ndk"
@@ -4466,6 +4496,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rspolib"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fda9a7796aff63a7b1b39ccc93fffaaf65e20042984b4843041a49ca4677535"
+dependencies = [
+ "lazy_static",
+ "natord",
+ "snafu",
+ "unicode-linebreak",
+ "unicode-width",
+]
+
+[[package]]
 name = "rtrb"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4821,6 +4864,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "slint-build"
+version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4f942e3dff10848c7027e465ecdde27297cff5f8db597800d61922e8c083931"
+dependencies = [
+ "derive_more",
+ "fontique",
+ "i-slint-compiler",
+ "spin_on",
+ "toml_edit",
+]
+
+[[package]]
 name = "slint-macros"
 version = "1.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4933,6 +4989,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "snafu"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e84b3f4eacbf3a1ce05eac6763b4d629d60cbc94d632e4092c54ade71f1e1a2"
+dependencies = [
+ "snafu-derive",
+]
+
+[[package]]
+name = "snafu-derive"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1c97747dbf44bb1ca44a561ece23508e99cb592e862f22222dcf42f51d1e451"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "softaux-audio-engine"
 version = "0.1.0"
 dependencies = [
@@ -4990,13 +5067,16 @@ dependencies = [
 name = "softaux-player"
 version = "0.1.0"
 dependencies = [
+ "image",
  "pollster",
+ "slint",
  "softaux-audio-engine",
  "softaux-library",
  "softaux-platform",
  "softaux-playback-core",
  "softaux-plugin-host",
  "softaux-test-fixtures",
+ "softaux-ui-shell",
  "softaux-visualization-host",
  "tempfile",
  "wasmtime",
@@ -5033,8 +5113,11 @@ dependencies = [
 name = "softaux-ui-shell"
 version = "0.1.0"
 dependencies = [
+ "i-slint-backend-testing",
  "slint",
- "wgpu",
+ "slint-build",
+ "softaux-library",
+ "softaux-playback-core",
 ]
 
 [[package]]
@@ -5451,6 +5534,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use super::Core;
 use crate::persist::{
-    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSlot, StorePort, Unreadable,
-    plugins_to_text, queue_to_text, session_to_text, settings_to_text,
+    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSettings, SavedSlot, StorePort,
+    Unreadable, plugins_to_text, queue_to_text, session_to_text, settings_to_text,
 };
 use crate::ports::{EnginePort, LibraryPort, PluginPort};
 use crate::state::{EntryId, Notice, PlayState, QueueEntry, SlotStatus, Transport};
@@ -42,7 +42,10 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn text_of(&self, file: SavedFile) -> String {
         let state = &self.state;
         match file {
-            SavedFile::Settings => settings_to_text(&state.output),
+            SavedFile::Settings => settings_to_text(&SavedSettings {
+                output: state.output.clone(),
+                ui: state.settings.ui.clone(),
+            }),
             SavedFile::Plugins => plugins_to_text(&SavedPlugins {
                 chain: state
                     .chain
@@ -115,10 +118,11 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     /// was closed with; the chain's slots are made ready when the plugins
     /// have been found.
     pub fn restore(&mut self, saved: Saved, unreadable: Vec<Unreadable>) {
-        if let Some(output) = saved.output {
-            self.engine.set_volume(output.volume);
-            self.engine.set_muted(output.muted);
-            self.state.output = output;
+        if let Some(settings) = saved.settings {
+            self.engine.set_volume(settings.output.volume);
+            self.engine.set_muted(settings.output.muted);
+            self.state.output = settings.output;
+            self.state.settings.ui = settings.ui;
         }
 
         if let Some(queue) = saved.queue {

@@ -1,0 +1,100 @@
+// The player's window.
+
+import { Palette } from "std-widgets.slint";
+import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, ToolButton } from "common.slint";
+import { Transport, TransportBar } from "transport.slint";
+import { QueueView, QueuePane } from "queue.slint";
+import { Notices, NoticeList } from "notices.slint";
+
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, Transport, QueueView, Notices }
+
+export global Shell {
+    // The pane that is open, by name.
+    in-out property <string> pane: "queue";
+    // The listener opened a pane.
+    callback pane-opened(string);
+}
+
+component PaneButton inherits ToolButton {
+    in property <string> pane;
+    checked: Shell.pane == pane;
+    clicked => {
+        Shell.pane = pane;
+        Shell.pane-opened(pane);
+    }
+}
+
+export component AppWindow inherits Window {
+    title: @tr("Softaux Audio Player");
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 640px;
+    min-height: 360px;
+    background: Palette.background;
+
+    VerticalLayout {
+        NoticeList { }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            Rectangle {
+                width: 150px;
+                background: Palette.alternate-background;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 4px;
+                    alignment: start;
+                    PaneButton {
+                        pane: "queue";
+                        label: @tr("Queue");
+                        text: @tr("Queue");
+                    }
+
+                    PaneButton {
+                        pane: "files";
+                        label: @tr("Files");
+                        text: @tr("Files");
+                    }
+
+                    PaneButton {
+                        pane: "playlists";
+                        label: @tr("Playlists");
+                        text: @tr("Playlists");
+                    }
+
+                    PaneButton {
+                        pane: "chain";
+                        label: @tr("Effects");
+                        text: @tr("Effects");
+                    }
+
+                    PaneButton {
+                        pane: "visualization";
+                        label: @tr("Visualization");
+                        text: @tr("Visualization");
+                    }
+
+                    PaneButton {
+                        pane: "plugins";
+                        label: @tr("Plugins");
+                        text: @tr("Plugins");
+                    }
+
+                    PaneButton {
+                        pane: "settings";
+                        label: @tr("Settings");
+                        text: @tr("Settings");
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                if Shell.pane == "queue": QueuePane { }
+            }
+        }
+
+        TransportBar { }
+    }
+}

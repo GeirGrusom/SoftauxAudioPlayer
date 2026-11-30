@@ -59,6 +59,8 @@ thiserror = "2"
 toml = "1"
 zbus = "5"
 pollster = "0.4"
+slint-build = "=1.19.1"
+i-slint-backend-testing = "=1.19.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 # Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
@@ -75,6 +77,7 @@ softaux-audio-engine = { path = "crates/audio-engine" }
 softaux-library = { path = "crates/library" }
 softaux-platform = { path = "crates/platform" }
 softaux-visualization-host = { path = "crates/visualization-host" }
+softaux-ui-shell = { path = "crates/ui-shell" }
 softaux-playback-core = { path = "crates/playback-core" }
 softaux-plugin-host = { path = "crates/plugin-host" }
 softaux-test-fixtures = { path = "crates/test-fixtures" }
@@ -92,3 +95,12 @@ undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
 # An `allow` or `expect` must say why, which is what makes the unsafe opt-in explicit.
 allow_attributes_without_reason = "deny"
+
+# Debug information for the player's own code only, and no more of it than a
+# backtrace needs. With full debug information for Wasmtime, wgpu and Slint in
+# every test binary, the build output passes forty gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

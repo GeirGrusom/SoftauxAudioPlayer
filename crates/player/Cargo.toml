@@ -13,13 +13,16 @@ softaux-audio-engine.workspace = true
 softaux-library.workspace = true
 softaux-platform.workspace = true
 softaux-playback-core.workspace = true
+image.workspace = true
+pollster.workspace = true
+slint.workspace = true
 softaux-plugin-host.workspace = true
+softaux-ui-shell.workspace = true
+softaux-visualization-host.workspace = true
 wasmtime.workspace = true
+wgpu.workspace = true
 
 [dev-dependencies]
-pollster.workspace = true
-softaux-visualization-host.workspace = true
-wgpu.workspace = true
 softaux-test-fixtures.workspace = true
 tempfile.workspace = true
 

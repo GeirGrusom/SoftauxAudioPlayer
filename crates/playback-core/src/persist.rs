@@ -95,7 +95,7 @@ pub struct SavedSession {
 /// not be read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Saved {
-    pub output: Option<Output>,
+    pub settings: Option<SavedSettings>,
     pub plugins: Option<SavedPlugins>,
     pub queue: Option<SavedQueue>,
     pub session: Option<SavedSession>,
@@ -176,6 +176,16 @@ const SETTINGS_SCHEMA: u32 = 1;
 struct SettingsFile {
     schema: u32,
     output: OutputFile,
+    /// What the user interface asked to have kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ui: BTreeMap<String, String>,
+}
+
+/// The settings as saved.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SavedSettings {
+    pub output: Output,
+    pub ui: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -184,21 +194,25 @@ struct OutputFile {
     muted: bool,
 }
 
-pub fn settings_to_text(output: &Output) -> String {
+pub fn settings_to_text(settings: &SavedSettings) -> String {
     write(&SettingsFile {
         schema: SETTINGS_SCHEMA,
         output: OutputFile {
-            volume: tidy(output.volume),
-            muted: output.muted,
+            volume: tidy(settings.output.volume),
+            muted: settings.output.muted,
         },
+        ui: settings.ui.iter().cloned().collect(),
     })
 }
 
-pub fn settings_from_text(text: &str) -> Result<Output, LoadError> {
+pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
     let file: SettingsFile = read(text, SETTINGS_SCHEMA, &[])?;
-    Ok(Output {
-        volume: (file.output.volume as f32).clamp(0.0, 1.0),
-        muted: file.output.muted,
+    Ok(SavedSettings {
+        output: Output {
+            volume: (file.output.volume as f32).clamp(0.0, 1.0),
+            muted: file.output.muted,
+        },
+        ui: file.ui.into_iter().collect(),
     })
 }
 
@@ -634,7 +648,7 @@ fn load_file<T>(
 pub fn load(directory: &Path) -> (Saved, Vec<Unreadable>) {
     let mut problems = Vec::new();
     let saved = Saved {
-        output: load_file(
+        settings: load_file(
             directory,
             SavedFile::Settings,
             settings_from_text,
@@ -808,14 +822,20 @@ mod tests {
 
     #[test]
     fn settings_read_back_as_they_were_written() {
-        let output = Output {
-            volume: 0.35,
-            muted: true,
+        let settings = SavedSettings {
+            output: Output {
+                volume: 0.35,
+                muted: true,
+            },
+            ui: vec![
+                ("pane".into(), "queue".into()),
+                ("window.width".into(), "1024".into()),
+            ],
         };
 
-        let read = settings_from_text(&settings_to_text(&output));
+        let read = settings_from_text(&settings_to_text(&settings));
 
-        assert_eq!(read, Ok(output));
+        assert_eq!(read, Ok(settings));
     }
 
     #[test]
@@ -862,7 +882,7 @@ mod tests {
     #[test]
     fn every_file_says_which_schema_version_it_is_written_in() {
         let texts = [
-            settings_to_text(&Output::default()),
+            settings_to_text(&SavedSettings::default()),
             plugins_to_text(&plugins()),
             queue_to_text(&queue()),
             session_to_text(&SavedSession::default()),
@@ -877,9 +897,12 @@ mod tests {
 
     #[test]
     fn float_is_written_as_the_short_decimal_it_was_set_to() {
-        let text = settings_to_text(&Output {
-            volume: 0.1,
-            muted: false,
+        let text = settings_to_text(&SavedSettings {
+            output: Output {
+                volume: 0.1,
+                muted: false,
+            },
+            ui: Vec::new(),
         });
 
         assert!(text.contains("volume = 0.1\n"), "the file was:\n{text}");
@@ -927,19 +950,23 @@ mod tests {
         assert_eq!(read, Err(LoadError::NoSchema));
     }
 
+    fn half_volume() -> SavedSettings {
+        SavedSettings {
+            output: Output {
+                volume: 0.5,
+                muted: false,
+            },
+            ui: Vec::new(),
+        }
+    }
+
     /// A directory with every part saved.
     fn saved_directory() -> TempDir {
         let directory = TempDir::new().unwrap();
         let write = |file: SavedFile, text: String| {
             write_file(directory.path(), file.name(), &text).unwrap();
         };
-        write(
-            SavedFile::Settings,
-            settings_to_text(&Output {
-                volume: 0.5,
-                muted: false,
-            }),
-        );
+        write(SavedFile::Settings, settings_to_text(&half_volume()));
         write(SavedFile::Plugins, plugins_to_text(&plugins()));
         write(SavedFile::Queue, queue_to_text(&queue()));
         write(
@@ -961,10 +988,7 @@ mod tests {
         assert_eq!(
             saved,
             Saved {
-                output: Some(Output {
-                    volume: 0.5,
-                    muted: false
-                }),
+                settings: Some(half_volume()),
                 plugins: Some(plugins()),
                 queue: Some(queue()),
                 session: Some(SavedSession {

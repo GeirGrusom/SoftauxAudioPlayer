@@ -338,6 +338,12 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     }
 
     fn scanned(&mut self, plugins: Plugins) {
+        // What was to be played before the decoders were there is played
+        // now.
+        self.plugins_known = true;
+        if let Some(entry) = self.deferred_load.take() {
+            self.ask_for(entry, super::Purpose::Play);
+        }
         if self.state.plugins != plugins {
             self.state.plugins = plugins;
             self.publish(Change::Plugins(self.state.plugins.clone()));
