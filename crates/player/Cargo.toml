@@ -9,6 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+softaux-audio-engine.workspace = true
+softaux-platform.workspace = true
+softaux-playback-core.workspace = true
+softaux-plugin-host.workspace = true
+wasmtime.workspace = true
+
+[dev-dependencies]
+softaux-test-fixtures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

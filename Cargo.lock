@@ -4964,6 +4964,15 @@ version = "0.1.0"
 [[package]]
 name = "softaux-player"
 version = "0.1.0"
+dependencies = [
+ "softaux-audio-engine",
+ "softaux-platform",
+ "softaux-playback-core",
+ "softaux-plugin-host",
+ "softaux-test-fixtures",
+ "tempfile",
+ "wasmtime",
+]
 
 [[package]]
 name = "softaux-plugin-host"

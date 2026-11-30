@@ -9,6 +9,7 @@
 //! talks to PipeWire when a PipeWire server is running and to ALSA otherwise.
 
 mod cpal_host;
+mod null_host;
 
 use std::time::{Duration, Instant};
 
@@ -162,4 +163,10 @@ pub trait AudioHost {
 /// The audio system of this machine.
 pub fn default_host() -> Box<dyn AudioHost> {
     Box::new(cpal_host::CpalHost::new())
+}
+
+/// An audio system with one device that takes audio at a device's pace and
+/// plays it to nobody: 48 kHz, stereo.
+pub fn null_host() -> Box<dyn AudioHost> {
+    Box::new(null_host::NullHost)
 }

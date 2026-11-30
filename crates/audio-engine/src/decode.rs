@@ -199,6 +199,8 @@ struct Worker {
     frames_written: u64,
     /// An end-of-stream marker has been placed and nothing has played since.
     stream_ended: bool,
+    /// The stream ended because it was stopped, not because it ran out.
+    stopped: bool,
 }
 
 fn extension_of(path: &Path) -> Option<String> {
@@ -219,6 +221,7 @@ impl Worker {
             pending_written: 0,
             frames_written: 0,
             stream_ended: true,
+            stopped: true,
         }
     }
 
@@ -399,12 +402,14 @@ impl Worker {
         match command {
             DecodeCommand::Play(request) => {
                 self.flush();
+                self.stopped = false;
                 self.stream_ended = false;
                 let opened = self.open(&request);
                 self.start(opened);
             }
             DecodeCommand::Stop => {
                 self.flush();
+                self.stopped = true;
                 self.stream_ended = false;
                 self.start(None);
             }
@@ -418,6 +423,17 @@ impl Worker {
                 if !kept {
                     self.next = None;
                     self.next_request = request;
+                }
+                // The current track may have been decoded to its end before
+                // it was known what follows it: a short track, or an answer
+                // that took a while. What follows is then appended where the
+                // stream ended. The listener is still seconds behind.
+                if self.current.is_none()
+                    && !self.stopped
+                    && let Some(request) = self.next_request.take()
+                    && let Some(opened) = self.open(&request)
+                {
+                    self.start(Some(opened));
                 }
             }
             DecodeCommand::Shutdown => return false,
@@ -1123,6 +1139,42 @@ mod tests {
             panic!("the stream ends with a flush and an end: {markers:?}");
         };
         assert_eq!(flushed, ended);
+    }
+
+    #[test]
+    fn next_track_given_after_the_current_one_was_decoded_follows_it_all_the_same() {
+        let mut rig = rig(RigOptions::default());
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &[100, 200, 300, 400]));
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[500, 600]));
+        rig.send(DecodeCommand::Play(first));
+        rig.events_until(is_end_of(1));
+
+        rig.send(DecodeCommand::SetNext(Some(second)));
+        rig.events_until(is_end_of(2));
+
+        assert_eq!(rig.read_all(), as_f32(&[100, 200, 300, 400, 500, 600], 16));
+    }
+
+    #[test]
+    fn next_track_given_after_a_stop_is_not_played() {
+        let mut rig = rig(RigOptions::default());
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &[100, 200, 300, 400]));
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[500, 600]));
+        rig.send(DecodeCommand::Play(first));
+        rig.events_until(is_end_of(1));
+        rig.send(DecodeCommand::Stop);
+
+        rig.send(DecodeCommand::SetNext(Some(second.clone())));
+        rig.send(DecodeCommand::Play(second));
+
+        // The second track is opened once, by the play, not by the set-next
+        // before it as well.
+        let opened = rig
+            .events_until(is_end_of(2))
+            .into_iter()
+            .filter(|event| matches!(event, DecodeEvent::TrackOpened { track: 2, .. }))
+            .count();
+        assert_eq!(opened, 1);
     }
 
     #[test]
