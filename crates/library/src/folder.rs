@@ -45,6 +45,7 @@ mod tests {
         directory
     }
 
+    // nornheim: SOFT-24/AC7
     #[test]
     fn listing_holds_the_folders_and_playable_files_directly_inside() {
         let directory = music();
@@ -61,6 +62,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC7
     #[test]
     fn listing_again_shows_a_file_added_since() {
         let directory = music();
@@ -78,6 +80,7 @@ mod tests {
         assert_eq!(names, ["2.flac", "3.flac", "10.flac"]);
     }
 
+    // nornheim: SOFT-24/AC7
     #[test]
     fn folder_that_is_not_there_is_reported_with_the_reason() {
         let directory = TempDir::new().unwrap();

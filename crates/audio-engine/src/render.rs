@@ -696,6 +696,7 @@ mod tests {
         matches!(event, RenderEvent::StreamEnded { .. })
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn audio_passes_from_the_decoded_buffer_to_the_rendered_buffer_through_an_empty_chain() {
         let mut rig = rig(MONO);
@@ -705,6 +706,7 @@ mod tests {
         assert_eq!(rig.read(3000), signal(3000));
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn stereo_audio_keeps_each_channel_in_its_place_through_the_render_thread() {
         let mut rig = rig(PipelineFormat {
@@ -721,6 +723,7 @@ mod tests {
         assert_eq!(rig.read(2000), frames);
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn slot_added_before_any_audio_processes_the_audio_from_its_first_frame() {
         let mut rig = rig(MONO);
@@ -737,6 +740,7 @@ mod tests {
         assert_eq!(rig.read(2000), gain::reference(&input, 1, 0.5));
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn audio_is_processed_by_the_plugin_in_the_chain() {
         let mut rig = rig(MONO);
@@ -762,6 +766,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC18
     #[test]
     fn latency_published_is_that_of_the_chain() {
         let mut rig = rig(MONO);
@@ -776,6 +781,7 @@ mod tests {
         assert_eq!(rig.status.latency_frames(), gain::LATENCY_FRAMES as u64);
     }
 
+    // nornheim: SOFT-14
     #[test]
     fn frames_rendered_counts_the_frames_written() {
         let mut rig = rig(MONO);
@@ -785,6 +791,7 @@ mod tests {
         assert_eq!(rig.status.frames_rendered(), 3000);
     }
 
+    // nornheim: SOFT-16/AC12
     #[test]
     fn marker_is_reported_at_its_position_plus_the_chains_latency() {
         let mut rig = rig(MONO);
@@ -813,6 +820,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC19
     #[test]
     fn tail_of_the_chain_is_rendered_after_the_end_of_the_stream() {
         let mut rig = rig(MONO);
@@ -843,6 +851,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC19
     #[test]
     fn end_of_the_stream_is_reported_after_the_tail_with_the_frames_rendered() {
         let mut rig = rig(MONO);
@@ -867,6 +876,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14
     #[test]
     fn device_is_told_that_no_more_audio_is_coming_when_the_stream_has_ended() {
         let mut rig = rig(MONO);
@@ -895,6 +905,7 @@ mod tests {
         assert_eq!(device_buffer, [signal(500), vec![0.0; 100]].concat());
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn audio_from_before_a_flush_marker_is_not_rendered() {
         let mut rig = rig(MONO);
@@ -919,6 +930,7 @@ mod tests {
         assert_eq!(rendered[at_output_frame as usize..], new);
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn device_callback_is_told_to_skip_what_was_rendered_before_a_flush() {
         let mut rig = rig(MONO);
@@ -949,6 +961,7 @@ mod tests {
         assert_eq!(device_buffer, [0.0; 16]);
     }
 
+    // nornheim: SOFT-16/AC12
     #[test]
     fn marker_after_a_flush_is_reported_at_its_place_in_the_rendered_stream() {
         let mut rig = rig(MONO);
@@ -980,6 +993,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC11
     #[test]
     fn slots_are_handed_back_when_the_render_thread_shuts_down() {
         let mut rig = rig(MONO);

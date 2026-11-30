@@ -96,6 +96,7 @@ fn now(player: &Player) -> (usize, Instant) {
     (player.recording.len().saturating_sub(1920), Instant::now())
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn play_is_heard_within_a_hundred_milliseconds() {
     let (mut player, _) = with_a_file(&[Fixture::PcmDecoder]);
@@ -108,6 +109,7 @@ fn play_is_heard_within_a_hundred_milliseconds() {
     assert!(after <= TRANSPORT, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn pause_is_heard_within_a_hundred_milliseconds() {
     let (mut player, audio) = with_a_file(&[Fixture::PcmDecoder]);
@@ -122,6 +124,7 @@ fn pause_is_heard_within_a_hundred_milliseconds() {
     assert!(after <= TRANSPORT, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn playing_on_after_a_pause_is_heard_within_a_hundred_milliseconds() {
     let (mut player, _) = with_a_file(&[Fixture::PcmDecoder]);
@@ -145,6 +148,7 @@ fn playing_on_after_a_pause_is_heard_within_a_hundred_milliseconds() {
     assert!(after <= TRANSPORT, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn seek_is_heard_within_a_hundred_milliseconds() {
     let (mut player, audio) = with_a_file(&[Fixture::PcmDecoder]);
@@ -159,6 +163,7 @@ fn seek_is_heard_within_a_hundred_milliseconds() {
     assert!(after <= TRANSPORT, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn audio_from_the_position_sought_is_heard_within_a_hundred_milliseconds() {
     let mut player = Player::start(&[Fixture::PcmDecoder]);
@@ -202,6 +207,7 @@ fn audio_from_the_position_sought_is_heard_within_a_hundred_milliseconds() {
     assert!(after <= TRANSPORT, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn volume_is_heard_within_a_hundred_milliseconds() {
     let (mut player, audio) = with_a_file(&[Fixture::PcmDecoder]);
@@ -233,6 +239,7 @@ fn through_an_effect() -> (
     (player, slot, began, reference)
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn parameter_change_is_heard_within_the_rendered_buffer_and_the_margin() {
     let (mut player, slot, began, reference) = through_an_effect();
@@ -250,6 +257,7 @@ fn parameter_change_is_heard_within_the_rendered_buffer_and_the_margin() {
     assert!(after <= BUFFER + MARGIN, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37/AC9
 #[test]
 fn chain_edit_is_heard_within_the_rendered_buffer_and_the_margin() {
     let (mut player, slot, began, reference) = through_an_effect();
@@ -266,6 +274,7 @@ fn chain_edit_is_heard_within_the_rendered_buffer_and_the_margin() {
     assert!(after <= BUFFER + MARGIN, "heard after {after:?}");
 }
 
+// nornheim: SOFT-37
 #[test]
 fn parameter_change_is_heard_no_sooner_than_the_audio_already_rendered_allows() {
     let (mut player, slot, began, reference) = through_an_effect();

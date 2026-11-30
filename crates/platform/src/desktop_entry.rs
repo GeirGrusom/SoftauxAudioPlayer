@@ -81,6 +81,7 @@ mod tests {
         entry.lines().find_map(|line| line.strip_prefix(key))
     }
 
+    // nornheim: SOFT-23/AC4
     #[test]
     fn entry_lists_the_media_types_once_each_in_order() {
         let entry = render(
@@ -93,6 +94,7 @@ mod tests {
         assert_eq!(line(&entry, "MimeType="), Some("audio/flac;audio/mpeg;"));
     }
 
+    // nornheim: SOFT-23/AC4
     #[test]
     fn entry_starts_the_executable_with_the_files_to_open() {
         let entry = render(
@@ -108,6 +110,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC4
     #[test]
     fn installed_entry_holds_the_text() {
         let directory = TempDir::new().unwrap();
@@ -120,6 +123,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn installing_the_text_the_file_already_holds_reports_nothing_written() {
         let directory = TempDir::new().unwrap();
@@ -130,6 +134,7 @@ mod tests {
         assert_eq!(written.ok(), Some(false));
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn installing_another_text_replaces_the_files_contents() {
         let directory = TempDir::new().unwrap();

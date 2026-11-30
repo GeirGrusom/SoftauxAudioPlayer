@@ -92,6 +92,7 @@ fn with_panel() -> Rig {
     rig
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn transport_controls_that_are_pressed_are_buttons() {
     let rig = showing(playing());
@@ -102,6 +103,7 @@ fn transport_controls_that_are_pressed_are_buttons() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn position_and_volume_are_sliders() {
     let rig = showing(playing());
@@ -112,6 +114,7 @@ fn position_and_volume_are_sliders() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn generated_control_for_a_number_is_a_slider_named_for_its_parameter() {
     let rig = with_panel();
@@ -122,6 +125,7 @@ fn generated_control_for_a_number_is_a_slider_named_for_its_parameter() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn generated_control_for_a_number_has_a_text_field_for_typing_the_value() {
     let rig = with_panel();
@@ -132,6 +136,7 @@ fn generated_control_for_a_number_has_a_text_field_for_typing_the_value() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn generated_control_for_a_boolean_is_a_switch_named_for_its_parameter() {
     let rig = with_panel();
@@ -142,6 +147,7 @@ fn generated_control_for_a_boolean_is_a_switch_named_for_its_parameter() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn generated_control_for_a_choice_is_a_combo_box_named_for_its_parameter() {
     let rig = with_panel();
@@ -152,6 +158,7 @@ fn generated_control_for_a_choice_is_a_combo_box_named_for_its_parameter() {
     );
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn settings_controls_carry_the_names_shown_beside_them() {
     let rig = showing(playing());

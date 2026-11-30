@@ -203,6 +203,7 @@ mod tests {
         arena
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn first_request_is_served_at_the_start_of_the_region() {
         let arena = reserved(256);
@@ -212,6 +213,7 @@ mod tests {
         assert_eq!(block as usize, arena.region().unwrap().start);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn second_request_is_placed_directly_after_the_first() {
         let arena = reserved(256);
@@ -222,6 +224,7 @@ mod tests {
         assert_eq!(second as usize, first as usize + 24);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn request_is_placed_at_the_next_address_aligned_for_its_layout() {
         let arena = reserved(256);
@@ -232,6 +235,7 @@ mod tests {
         assert_eq!(block as usize, arena.region().unwrap().start + 8);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn request_after_all_blocks_are_released_is_served_at_the_start_again() {
         let arena = reserved(256);
@@ -245,6 +249,7 @@ mod tests {
         assert_eq!(block as usize, arena.region().unwrap().start);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn request_while_another_block_is_live_is_placed_after_everything_handed_out() {
         let arena = reserved(256);
@@ -257,6 +262,7 @@ mod tests {
         assert_eq!(block as usize, arena.region().unwrap().start + 150);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn request_larger_than_the_arena_is_counted_as_served_by_the_general_allocator() {
         let arena = reserved(64);
@@ -275,6 +281,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn request_before_the_arena_is_reserved_is_counted_as_served_by_the_general_allocator() {
         let arena = BlockArena::new();
@@ -285,6 +292,7 @@ mod tests {
         assert_eq!(arena.counters().general, 1);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn high_water_is_the_most_bytes_held_at_once() {
         let arena = reserved(256);
@@ -297,6 +305,7 @@ mod tests {
         assert_eq!(arena.counters().high_water, 100);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn second_reserve_keeps_the_region_of_the_first() {
         let arena = reserved(64);

@@ -454,6 +454,7 @@ mod tests {
         decoder
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn probe_of_a_file_in_the_decoders_format_answers_certain() {
         let runtime = runtime();
@@ -465,6 +466,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn probe_of_a_file_in_another_format_answers_no() {
         let runtime = runtime();
@@ -476,6 +478,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn open_reports_the_format_and_length_of_the_file() {
         let runtime = runtime();
@@ -501,6 +504,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC11, SOFT-9/AC14
     #[test]
     fn decode_returns_the_samples_of_the_file_channel_after_channel() {
         let runtime = runtime();
@@ -509,6 +513,7 @@ mod tests {
         assert_eq!(decoder.decode(1024), Ok(planar(&SAMPLES)));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn decode_of_fewer_frames_than_remain_returns_that_many_frames() {
         let runtime = runtime();
@@ -517,6 +522,7 @@ mod tests {
         assert_eq!(decoder.decode(3), Ok(planar(&SAMPLES[..6])));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn decode_after_the_last_frame_returns_an_empty_block() {
         let runtime = runtime();
@@ -526,6 +532,7 @@ mod tests {
         assert_eq!(decoder.decode(1024), Ok(Vec::new()));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn decode_after_a_seek_returns_the_samples_from_that_frame() {
         let runtime = runtime();
@@ -536,6 +543,7 @@ mod tests {
         assert_eq!(decoder.decode(1024), Ok(planar(&SAMPLES[4..])));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn seek_reports_the_frame_it_reached() {
         let runtime = runtime();
@@ -544,6 +552,7 @@ mod tests {
         assert_eq!(decoder.seek(3), Ok(3));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn metadata_returns_the_tags_of_the_file() {
         let runtime = runtime();
@@ -564,6 +573,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn pictures_returns_the_picture_of_the_file() {
         let runtime = runtime();
@@ -579,6 +589,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC13
     #[test]
     fn tag_value_over_its_limit_is_cut_to_the_limit() {
         let runtime = runtime();
@@ -601,6 +612,7 @@ mod tests {
         assert_eq!(values, ["Bl", "Ad"]);
     }
 
+    // nornheim: SOFT-9/AC13
     #[test]
     fn tags_beyond_the_limit_on_their_number_are_left_out() {
         let runtime = runtime();
@@ -616,6 +628,7 @@ mod tests {
         assert_eq!(decoder.metadata().unwrap().len(), 1);
     }
 
+    // nornheim: SOFT-9/AC13
     #[test]
     fn picture_over_its_size_limit_is_dropped_and_counted() {
         let runtime = runtime();
@@ -633,6 +646,7 @@ mod tests {
         assert_eq!((pictures.len(), decoder.dropped_pictures()), (0, 1));
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn file_shorter_than_its_header_states_fails_decode_with_bad_data() {
         let runtime = runtime();
@@ -651,6 +665,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn open_of_a_file_in_another_format_fails_as_unsupported() {
         let runtime = runtime();
@@ -669,6 +684,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn decode_before_open_fails_as_not_open() {
         let runtime = runtime();
@@ -690,6 +706,7 @@ mod tests {
         ])
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn synthesizing_decoder_reports_the_output_format_it_was_given_and_no_length() {
         let runtime = runtime();
@@ -711,6 +728,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC14
     #[test]
     fn synthesizing_decoder_renders_at_the_output_rate_it_was_given() {
         let runtime = runtime();
@@ -729,6 +747,7 @@ mod tests {
         assert_eq!(block, sxtone::render(first, 96_000, 2, 0, 500));
     }
 
+    // nornheim: SOFT-9/AC14
     #[test]
     fn second_block_of_a_synthesizing_decoder_continues_the_first() {
         let runtime = runtime();
@@ -744,6 +763,7 @@ mod tests {
         assert_eq!(block, sxtone::render(first, 48_000, 2, 300, 300));
     }
 
+    // nornheim: SOFT-9/AC14
     #[test]
     fn subsong_given_at_open_is_the_one_rendered() {
         let runtime = runtime();
@@ -762,6 +782,7 @@ mod tests {
         assert_eq!(block, sxtone::render(second, 48_000, 2, 0, 100));
     }
 
+    // nornheim: SOFT-9/AC11
     #[test]
     fn seek_on_a_source_that_cannot_seek_fails_as_unsupported() {
         let runtime = runtime();
@@ -778,6 +799,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn open_that_the_plugin_refuses_returns_the_plugins_error() {
         let runtime = runtime();
@@ -806,6 +828,7 @@ mod tests {
         assert_eq!(decoder.decode(1024), Ok(vec![faulty_decoder::SAMPLE; 200]));
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn error_mid_track_is_returned_as_the_plugins_error() {
         let runtime = runtime();
@@ -820,6 +843,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC9
     #[test]
     fn trap_mid_track_fails_the_instance() {
         let runtime = runtime();
@@ -831,6 +855,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-9/AC12
     #[test]
     fn block_that_is_not_whole_frames_is_rejected_as_malformed() {
         let runtime = runtime();
@@ -846,6 +871,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC12
     #[test]
     fn block_with_more_frames_than_asked_for_is_rejected_as_malformed() {
         let runtime = runtime();
@@ -861,6 +887,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC13
     #[test]
     fn samples_that_are_not_finite_are_replaced_with_silence() {
         let runtime = runtime();
@@ -869,6 +896,7 @@ mod tests {
         assert_eq!(decoder.decode(10), Ok(vec![0.0; 20]));
     }
 
+    // nornheim: SOFT-9/AC13
     #[test]
     fn samples_replaced_with_silence_are_counted() {
         let runtime = runtime();
@@ -878,6 +906,7 @@ mod tests {
         assert_eq!(decoder.sanitized_samples(), 20);
     }
 
+    // nornheim: SOFT-11
     #[test]
     fn diagnostics_count_one_call_per_decode() {
         let runtime = runtime();
@@ -888,6 +917,7 @@ mod tests {
         assert_eq!(decoder.sandbox().diagnostics().snapshot().calls, 2);
     }
 
+    // nornheim: SOFT-8/AC8
     #[test]
     fn decode_call_that_does_not_return_fails_with_its_time_limit() {
         let runtime = runtime();

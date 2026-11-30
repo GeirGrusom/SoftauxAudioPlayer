@@ -57,6 +57,7 @@ mod tests {
         20.0 * factor.log10()
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn track_mode_plays_a_track_at_its_own_adjustment() {
         let factor = factor(&settings(ReplayGainMode::Track, 0.0), &stored());
@@ -64,6 +65,7 @@ mod tests {
         assert!((decibels(factor) + 6.0).abs() < 0.001, "{factor}");
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn album_mode_plays_a_track_at_its_albums_adjustment() {
         let factor = factor(&settings(ReplayGainMode::Album, 0.0), &stored());
@@ -71,6 +73,7 @@ mod tests {
         assert!((decibels(factor) + 3.0).abs() < 0.001, "{factor}");
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn album_mode_uses_the_tracks_adjustment_where_the_albums_is_not_stored() {
         let stored = ReplayGain {
@@ -83,6 +86,7 @@ mod tests {
         assert!((decibels(factor) + 6.0).abs() < 0.001, "{factor}");
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn pre_amplification_is_added_to_the_adjustment() {
         let factor = factor(&settings(ReplayGainMode::Track, 4.0), &stored());
@@ -90,11 +94,13 @@ mod tests {
         assert!((decibels(factor) + 2.0).abs() < 0.001, "{factor}");
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn off_plays_a_track_as_it_is() {
         assert_eq!(factor(&settings(ReplayGainMode::Off, 4.0), &stored()), 1.0);
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn track_with_no_adjustment_stored_is_played_as_it_is() {
         assert_eq!(
@@ -106,6 +112,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn factor_is_held_down_so_that_the_stored_peak_stays_within_full_scale() {
         let stored = ReplayGain {

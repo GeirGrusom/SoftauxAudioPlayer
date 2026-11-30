@@ -320,6 +320,7 @@ mod tests {
         block
     }
 
+    // nornheim: SOFT-10/AC1
     #[test]
     fn prepared_instance_reports_the_plugins_latency_and_tail() {
         let runtime = runtime();
@@ -335,6 +336,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn process_replaces_the_block_with_the_plugins_output() {
         let runtime = runtime();
@@ -345,6 +347,7 @@ mod tests {
         assert_eq!(output, gain::reference(&ramp(256), 1, 0.5));
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn process_of_a_stereo_block_handles_each_channel_separately() {
         let runtime = runtime();
@@ -362,6 +365,7 @@ mod tests {
         assert_eq!(output, gain::reference(&input, 2, 2.0));
     }
 
+    // nornheim: SOFT-10/AC7
     #[test]
     fn instance_prepared_on_one_thread_processes_on_another() {
         let runtime = runtime();
@@ -374,6 +378,7 @@ mod tests {
         assert_eq!(output, gain::reference(&ramp(256), 1, 0.5));
     }
 
+    // nornheim: SOFT-10/AC10
     #[test]
     fn parameter_change_takes_effect_at_its_frame_offset() {
         let runtime = runtime();
@@ -395,6 +400,7 @@ mod tests {
         assert_eq!(output, expected);
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn parameter_change_stays_in_force_for_the_next_block() {
         let runtime = runtime();
@@ -413,6 +419,7 @@ mod tests {
         assert_eq!([first, second].concat(), gain::reference(&both, 1, 0.5));
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn output_after_reset_is_that_of_a_freshly_prepared_instance() {
         let runtime = runtime();
@@ -425,6 +432,7 @@ mod tests {
         assert_eq!(output, gain::reference(&ramp(256), 1, 1.0));
     }
 
+    // nornheim: SOFT-10/AC11
     #[test]
     fn fresh_instance_given_a_saved_state_continues_with_the_same_output() {
         let runtime = runtime();
@@ -441,6 +449,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn state_the_plugin_does_not_recognise_is_refused_with_the_plugins_error() {
         let runtime = runtime();
@@ -454,6 +463,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10/AC11
     #[test]
     fn state_over_the_size_limit_is_refused_naming_size_and_limit() {
         let runtime = runtime();
@@ -468,6 +478,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10/AC12
     #[test]
     fn plugin_that_cannot_prepare_yields_its_reason() {
         let runtime = runtime();
@@ -482,6 +493,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10/AC9
     #[test]
     fn plugin_asking_for_memory_while_processing_fails_as_memory_growth() {
         let runtime = runtime();
@@ -495,6 +507,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn block_of_non_finite_output_is_reported_with_the_number_of_samples() {
         let runtime = runtime();
@@ -505,6 +518,7 @@ mod tests {
         assert_eq!(outcome, Ok(BlockOutcome::SilencedNonFinite { samples: 64 }));
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn block_of_non_finite_output_is_replaced_with_silence() {
         let runtime = runtime();
@@ -515,6 +529,7 @@ mod tests {
         assert_eq!(output, [0.0; 64]);
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn block_returned_with_the_wrong_length_is_reported_with_that_length() {
         let runtime = runtime();
@@ -528,6 +543,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10
     #[test]
     fn block_returned_with_the_wrong_length_is_replaced_with_silence() {
         let runtime = runtime();
@@ -538,6 +554,7 @@ mod tests {
         assert_eq!(output, [0.0; 64]);
     }
 
+    // nornheim: SOFT-11
     #[test]
     fn diagnostics_count_one_call_per_block_processed() {
         let runtime = runtime();
@@ -549,6 +566,7 @@ mod tests {
         assert_eq!(instance.sandbox().diagnostics().snapshot().calls, 5);
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn diagnostics_count_a_silenced_block_and_its_non_finite_samples() {
         let runtime = runtime();
@@ -563,6 +581,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-11/AC3
     #[test]
     fn diagnostics_are_readable_from_another_thread_while_the_instance_processes() {
         let runtime = runtime();
@@ -580,6 +599,7 @@ mod tests {
         assert_eq!(diagnostics.snapshot().calls, 3);
     }
 
+    // nornheim: SOFT-8/AC9
     #[test]
     fn process_call_that_traps_fails_the_instance() {
         let runtime = runtime();
@@ -590,6 +610,7 @@ mod tests {
         assert!(matches!(result, Err(Failure::Trap(_))));
     }
 
+    // nornheim: SOFT-8/AC8
     #[test]
     fn process_call_that_does_not_return_fails_with_its_time_limit() {
         let runtime = runtime();

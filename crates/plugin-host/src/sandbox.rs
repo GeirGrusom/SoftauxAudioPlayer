@@ -470,6 +470,7 @@ mod tests {
         (dsp, package)
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn instance_returns_what_the_plugin_computes() {
         let runtime = runtime();
@@ -480,6 +481,7 @@ mod tests {
         assert_eq!(output, gain::reference(&ramp(256), 1, 0.5));
     }
 
+    // nornheim: SOFT-8/AC1
     #[test]
     fn instance_prepared_on_one_thread_processes_on_another() {
         let runtime = runtime();
@@ -492,6 +494,7 @@ mod tests {
         assert_eq!(output, gain::reference(&ramp(256), 1, 0.5));
     }
 
+    // nornheim: SOFT-8/AC7
     #[test]
     fn plugin_growing_past_its_ceiling_fails_naming_the_ceiling() {
         let runtime = runtime();
@@ -506,6 +509,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-10/AC9
     #[test]
     fn plugin_growing_while_frozen_fails_as_growth_while_processing() {
         let runtime = runtime();
@@ -524,6 +528,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-8/AC8
     #[test]
     fn call_that_does_not_return_fails_with_its_time_limit() {
         let runtime = runtime();
@@ -539,6 +544,7 @@ mod tests {
         assert_eq!(result, Err(Failure::TimeLimit { limit }));
     }
 
+    // nornheim: SOFT-8/AC8
     #[test]
     fn call_that_does_not_return_is_interrupted_between_its_limit_and_its_limit_plus_the_margin() {
         let runtime = runtime();
@@ -562,6 +568,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC9
     #[test]
     fn trap_fails_the_call_with_the_trap_as_the_reason() {
         let runtime = runtime();
@@ -576,6 +583,7 @@ mod tests {
         assert!(matches!(result, Err(Failure::Trap(_))));
     }
 
+    // nornheim: SOFT-8/AC9
     #[test]
     fn instance_that_trapped_is_marked_failed_with_the_reason() {
         let runtime = runtime();
@@ -590,6 +598,7 @@ mod tests {
         assert_eq!(dsp.sandbox.failure(), Some(&failure));
     }
 
+    // nornheim: SOFT-8/AC9
     #[test]
     fn call_on_a_failed_instance_returns_the_original_failure() {
         let runtime = runtime();
@@ -606,6 +615,7 @@ mod tests {
         assert_eq!(later, Err(Failure::TimeLimit { limit }));
     }
 
+    // nornheim: SOFT-8/AC10
     #[test]
     fn another_instance_of_the_same_plugin_returns_its_block_after_one_traps() {
         let runtime = runtime();
@@ -626,6 +636,7 @@ mod tests {
         assert_eq!(output, ramp(64));
     }
 
+    // nornheim: SOFT-8/AC10
     #[test]
     fn instance_of_another_plugin_continues_its_output_after_one_traps() {
         let runtime = runtime();
@@ -645,6 +656,7 @@ mod tests {
         assert_eq!([first, second].concat(), gain::reference(&both, 1, 1.0));
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn line_logged_at_prepare_is_kept_with_its_level() {
         let runtime = runtime();
@@ -661,6 +673,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC12
     #[test]
     fn asset_requested_at_prepare_is_read_from_the_plugin_package() {
         let runtime = runtime();
@@ -674,6 +687,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC12
     #[test]
     fn asset_requested_during_process_is_answered_with_none() {
         let runtime = runtime();
@@ -684,6 +698,7 @@ mod tests {
         assert_eq!(output[host_calls::SAMPLE_ASSET_IN_PROCESS], 0.0);
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn asset_whose_name_the_package_does_not_list_is_none() {
         let assets = Assets::of_package(
@@ -698,6 +713,7 @@ mod tests {
         assert_eq!(assets.read("../manifest.toml"), None);
     }
 
+    // nornheim: SOFT-11/AC4
     #[test]
     fn lines_logged_during_real_time_processing_are_counted_as_dropped() {
         let runtime = runtime();
@@ -709,6 +725,7 @@ mod tests {
         assert_eq!(dsp.sandbox.diagnostics().snapshot().dropped_log_lines, 5);
     }
 
+    // nornheim: SOFT-8/AC11
     #[test]
     fn line_longer_than_the_limit_is_kept_cut_to_the_limit() {
         let runtime = runtime();
@@ -723,6 +740,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC11, SOFT-11/AC4
     #[test]
     fn lines_over_the_rate_are_counted_as_dropped() {
         let runtime = runtime();
@@ -739,6 +757,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC13
     #[test]
     fn component_importing_wasi_fails_to_instantiate_naming_the_import() {
         let runtime = runtime();
@@ -759,6 +778,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn memory_reported_for_an_instance_grows_by_at_least_what_the_plugin_allocates() {
         let runtime = runtime();
@@ -775,6 +795,7 @@ mod tests {
         assert!(dsp.sandbox.memory_bytes() - before >= 8 * MIB);
     }
 
+    // nornheim: SOFT-11/AC1, SOFT-11/AC3
     #[test]
     fn failure_of_an_instance_is_readable_through_its_diagnostics_from_another_thread() {
         let runtime = runtime();
@@ -792,6 +813,7 @@ mod tests {
         assert_eq!(diagnostics.snapshot().failure, Some(failure));
     }
 
+    // nornheim: SOFT-11/AC3
     #[test]
     fn diagnostics_asked_for_by_plugin_id_are_those_of_its_latest_instance() {
         let runtime = runtime();
@@ -804,6 +826,7 @@ mod tests {
         assert_eq!(found.snapshot().overruns, 1);
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn memory_in_diagnostics_is_the_memory_the_instance_has() {
         let runtime = runtime();
@@ -827,11 +850,13 @@ mod tests {
         .unwrap()
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn ceiling_for_a_manifest_that_asks_for_none_is_the_default_for_its_kind() {
         assert_eq!(MemoryPolicy::default().ceiling(&manifest("")), 64 * MIB);
     }
 
+    // nornheim: SOFT-8/AC7
     #[test]
     fn ceiling_for_a_manifest_that_asks_below_the_cap_is_what_it_asks() {
         assert_eq!(
@@ -840,6 +865,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC7
     #[test]
     fn ceiling_for_a_manifest_that_asks_above_the_cap_is_the_cap() {
         assert_eq!(

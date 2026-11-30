@@ -191,6 +191,7 @@ mod tests {
         ]
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn first_start_is_told_it_is_the_first() {
         let directory = TempDir::new().unwrap();
@@ -200,6 +201,7 @@ mod tests {
         assert!(matches!(claim, Claim::First(_)));
     }
 
+    // nornheim: SOFT-23/AC3
     #[test]
     fn second_start_is_told_its_files_were_forwarded() {
         let directory = TempDir::new().unwrap();
@@ -214,6 +216,7 @@ mod tests {
         assert!(matches!(second, Claim::Forwarded));
     }
 
+    // nornheim: SOFT-23/AC3
     #[test]
     fn files_of_the_second_start_reach_the_first_as_given() {
         let directory = TempDir::new().unwrap();
@@ -231,6 +234,7 @@ mod tests {
         assert_eq!(forwarded.recv_timeout(Duration::from_secs(10)), Ok(files()));
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn start_after_the_first_instance_has_gone_is_the_first_again() {
         let directory = TempDir::new().unwrap();
@@ -245,6 +249,7 @@ mod tests {
         assert!(matches!(next, Claim::First(_)));
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn socket_left_behind_by_an_instance_that_crashed_is_taken_over() {
         let directory = TempDir::new().unwrap();

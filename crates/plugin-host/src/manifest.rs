@@ -755,6 +755,7 @@ api = "0.1"
         }
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn minimal_dsp_manifest_parses_with_its_identity() {
         let manifest = Manifest::parse(DSP).unwrap();
@@ -775,6 +776,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn dsp_manifest_without_a_dsp_section_accepts_any_channels() {
         let manifest = Manifest::parse(DSP).unwrap();
@@ -782,6 +784,7 @@ api = "0.1"
         assert_eq!(manifest.dsp.unwrap().channels, Channels::Any);
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn dsp_channel_list_is_kept_in_order() {
         let manifest = with(DSP, "[dsp]\nchannels = [\"mono\", \"stereo\"]").unwrap();
@@ -792,6 +795,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn unknown_channel_layout_is_rejected_naming_it() {
         assert_eq!(
@@ -804,6 +808,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn id_with_an_uppercase_letter_is_rejected_naming_the_id() {
         let error = replaced("com.example.eq", "com.Example.eq").unwrap_err();
@@ -815,6 +820,7 @@ api = "0.1"
         ));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn id_of_a_single_part_is_rejected() {
         let error = replaced("com.example.eq", "eq").unwrap_err();
@@ -822,6 +828,7 @@ api = "0.1"
         assert!(matches!(error, ManifestError::Invalid { ref field, .. } if field == "plugin.id"));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn version_that_is_not_semantic_is_rejected_naming_it() {
         let error = replaced("1.2.0", "latest").unwrap_err();
@@ -833,6 +840,7 @@ api = "0.1"
         ));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn unknown_kind_is_rejected_naming_it() {
         assert_eq!(
@@ -845,6 +853,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn api_without_a_minor_number_is_rejected_naming_it() {
         let error = replaced("api = \"0.1\"", "api = \"1\"").unwrap_err();
@@ -855,6 +864,7 @@ api = "0.1"
         ));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn unknown_field_is_rejected_as_a_syntax_error_naming_it() {
         let error = with(DSP, "[extra]\nvalue = 1").unwrap_err();
@@ -862,6 +872,7 @@ api = "0.1"
         assert!(matches!(error, ManifestError::Syntax(ref message) if message.contains("extra")));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn name_over_the_limit_is_rejected_naming_the_limit() {
         let long_name = "x".repeat(101);
@@ -875,6 +886,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn decoder_manifest_lists_its_extensions() {
         let manifest = with(DECODER, "[decoder]\nextensions = [\"flac\", \"fla\"]").unwrap();
@@ -882,6 +894,7 @@ api = "0.1"
         assert_eq!(manifest.decoder.unwrap().extensions, ["flac", "fla"]);
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn decoder_manifest_without_extensions_is_rejected() {
         assert_eq!(
@@ -890,6 +903,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn decoder_manifest_without_a_decoder_section_is_rejected() {
         assert_eq!(
@@ -898,6 +912,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn extension_with_a_dot_is_rejected_naming_it() {
         let error = with(DECODER, "[decoder]\nextensions = [\".flac\"]").unwrap_err();
@@ -909,6 +924,7 @@ api = "0.1"
         ));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn decoder_section_in_a_dsp_manifest_is_rejected_naming_both_kinds() {
         assert_eq!(
@@ -921,6 +937,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn gpu_memory_limit_in_a_dsp_manifest_is_rejected() {
         assert_eq!(
@@ -933,6 +950,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn float_parameter_parses_with_range_default_and_scale() {
         let manifest = with(
@@ -958,6 +976,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn enum_parameter_default_is_the_index_of_its_choice() {
         let manifest = with(
@@ -975,6 +994,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn parameters_keep_the_order_of_the_manifest() {
         let manifest = with(
@@ -991,6 +1011,7 @@ api = "0.1"
         assert_eq!(ids, ["b", "a"]);
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn duplicate_parameter_id_is_rejected_naming_the_id() {
         assert_eq!(
@@ -1002,6 +1023,7 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn float_default_outside_its_range_is_rejected_naming_the_values() {
         let problem = param_problem(with(
@@ -1012,6 +1034,7 @@ api = "0.1"
         assert_eq!(problem, "default 2 is outside the range 0 to 1");
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn log_scale_with_a_zero_minimum_is_rejected() {
         let problem = param_problem(with(
@@ -1022,6 +1045,7 @@ api = "0.1"
         assert_eq!(problem, "a log scale needs a min above zero, and min is 0");
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn int_parameter_without_a_maximum_is_rejected_naming_the_field() {
         let problem = param_problem(with(
@@ -1032,6 +1056,7 @@ api = "0.1"
         assert_eq!(problem, "a int parameter needs max");
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn enum_default_that_is_not_a_choice_is_rejected_naming_it() {
         let problem = param_problem(with(
@@ -1042,6 +1067,7 @@ api = "0.1"
         assert_eq!(problem, "default \"b\" is not one of the choices");
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn unknown_parameter_type_is_rejected_naming_it() {
         let problem = param_problem(with(
@@ -1055,26 +1081,31 @@ api = "0.1"
         );
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn host_before_1_0_loads_a_plugin_of_the_same_version() {
         assert!(ApiVersion::new(0, 1).loads(ApiVersion::new(0, 1)));
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn host_before_1_0_refuses_a_plugin_of_another_minor_version() {
         assert!(!ApiVersion::new(0, 2).loads(ApiVersion::new(0, 1)));
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn host_loads_a_plugin_built_against_an_older_minor_version() {
         assert!(ApiVersion::new(1, 3).loads(ApiVersion::new(1, 1)));
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn host_refuses_a_plugin_built_against_a_newer_minor_version() {
         assert!(!ApiVersion::new(1, 1).loads(ApiVersion::new(1, 2)));
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn host_refuses_a_plugin_of_another_major_version() {
         assert!(!ApiVersion::new(2, 0).loads(ApiVersion::new(1, 0)));

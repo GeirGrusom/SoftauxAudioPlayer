@@ -140,6 +140,7 @@ fn playing() -> NowPlaying {
 
 // Commands
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn play_call_is_delivered_as_the_play_command() {
     let rig = rig();
@@ -149,6 +150,7 @@ fn play_call_is_delivered_as_the_play_command() {
     assert_eq!(rig.command(), MediaCommand::Play);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn pause_call_is_delivered_as_the_pause_command() {
     let rig = rig();
@@ -158,6 +160,7 @@ fn pause_call_is_delivered_as_the_pause_command() {
     assert_eq!(rig.command(), MediaCommand::Pause);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn play_pause_call_is_delivered_as_the_play_pause_command() {
     let rig = rig();
@@ -167,6 +170,7 @@ fn play_pause_call_is_delivered_as_the_play_pause_command() {
     assert_eq!(rig.command(), MediaCommand::PlayPause);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn stop_call_is_delivered_as_the_stop_command() {
     let rig = rig();
@@ -176,6 +180,7 @@ fn stop_call_is_delivered_as_the_stop_command() {
     assert_eq!(rig.command(), MediaCommand::Stop);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn next_call_is_delivered_as_the_next_command() {
     let rig = rig();
@@ -185,6 +190,7 @@ fn next_call_is_delivered_as_the_next_command() {
     assert_eq!(rig.command(), MediaCommand::Next);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn previous_call_is_delivered_as_the_previous_command() {
     let rig = rig();
@@ -194,6 +200,7 @@ fn previous_call_is_delivered_as_the_previous_command() {
     assert_eq!(rig.command(), MediaCommand::Previous);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn seek_call_is_delivered_with_its_offset_in_microseconds() {
     let rig = rig();
@@ -203,6 +210,7 @@ fn seek_call_is_delivered_with_its_offset_in_microseconds() {
     assert_eq!(rig.command(), MediaCommand::SeekBy(-5_000_000));
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn set_position_call_is_delivered_with_the_track_and_the_position() {
     let rig = rig();
@@ -221,6 +229,7 @@ fn set_position_call_is_delivered_with_the_track_and_the_position() {
     );
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn volume_property_set_is_delivered_as_the_volume_command() {
     let rig = rig();
@@ -230,6 +239,7 @@ fn volume_property_set_is_delivered_as_the_volume_command() {
     assert_eq!(rig.command(), MediaCommand::SetVolume(0.25));
 }
 
+// nornheim: SOFT-23
 #[test]
 fn open_uri_call_is_delivered_with_the_uri() {
     let rig = rig();
@@ -246,6 +256,7 @@ fn open_uri_call_is_delivered_with_the_uri() {
 
 // What is published
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn playback_status_is_published_by_name() {
     let mut rig = rig();
@@ -260,6 +271,7 @@ fn playback_status_is_published_by_name() {
     );
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn position_is_published_in_microseconds() {
     let mut rig = rig();
@@ -272,6 +284,7 @@ fn position_is_published_in_microseconds() {
     );
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn volume_is_published_as_set() {
     let mut rig = rig();
@@ -281,6 +294,7 @@ fn volume_is_published_as_set() {
     assert_eq!(rig.player().get_property::<f64>("Volume").unwrap(), 0.5);
 }
 
+// nornheim: SOFT-23
 #[test]
 fn loop_status_is_published_by_name() {
     let mut rig = rig();
@@ -297,6 +311,7 @@ fn published_metadata(rig: &Rig) -> HashMap<String, OwnedValue> {
     rig.player().get_property("Metadata").unwrap()
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn metadata_holds_the_tracks_title() {
     let mut rig = rig();
@@ -311,6 +326,7 @@ fn metadata_holds_the_tracks_title() {
     assert_eq!(title, "Blue in Green");
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn metadata_holds_the_tracks_length_in_microseconds() {
     let mut rig = rig();
@@ -325,6 +341,7 @@ fn metadata_holds_the_tracks_length_in_microseconds() {
     assert_eq!(length, 337_000_000);
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn metadata_names_the_track_by_an_object_path_holding_its_id() {
     let mut rig = rig();
@@ -339,6 +356,7 @@ fn metadata_names_the_track_by_an_object_path_holding_its_id() {
     assert_eq!(track.as_str(), "/org/softaux/track/7");
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn metadata_without_a_track_names_the_no_track_path() {
     let rig = rig();
@@ -351,6 +369,7 @@ fn metadata_without_a_track_names_the_no_track_path() {
     assert_eq!(track.as_str(), "/org/mpris/MediaPlayer2/TrackList/NoTrack");
 }
 
+// nornheim: SOFT-23
 #[test]
 fn identity_is_published_on_the_root_interface() {
     let rig = rig();
@@ -363,6 +382,7 @@ fn identity_is_published_on_the_root_interface() {
     assert_eq!(identity, "Softaux Audio Player");
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn change_of_status_reaches_a_client_that_follows_property_changes() {
     let mut rig = rig();
@@ -387,6 +407,7 @@ fn change_of_status_reaches_a_client_that_follows_property_changes() {
     assert_eq!(status, "Playing");
 }
 
+// nornheim: SOFT-23/AC1
 #[test]
 fn seek_is_announced_with_the_new_position_in_microseconds() {
     let mut rig = rig();

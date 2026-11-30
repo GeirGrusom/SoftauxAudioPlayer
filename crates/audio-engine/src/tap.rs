@@ -246,6 +246,7 @@ mod tests {
             .collect()
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn latest_frames_are_the_ones_written_last() {
         let (mut writer, reader) = mono();
@@ -260,6 +261,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn frames_of_a_stereo_tap_keep_their_channels_next_to_each_other() {
         let (mut writer, reader) = tap(RATE, 2, Duration::from_millis(100));
@@ -271,6 +273,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC4
     #[test]
     fn reader_that_fell_behind_gets_the_most_recent_audio() {
         let (mut writer, reader) = mono();
@@ -283,6 +286,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC4
     #[test]
     fn frames_that_have_been_overwritten_cannot_be_read() {
         let (mut writer, reader) = mono();
@@ -291,6 +295,7 @@ mod tests {
         assert_eq!(reader.read_ending_at(5000, 100), None);
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn more_frames_than_have_been_written_cannot_be_read() {
         let (mut writer, reader) = mono();
@@ -299,6 +304,7 @@ mod tests {
         assert_eq!(reader.read_latest(100), None);
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn more_frames_than_the_tap_holds_cannot_be_read() {
         let (mut writer, reader) = mono();
@@ -307,6 +313,7 @@ mod tests {
         assert_eq!(reader.read_latest(4801), None);
     }
 
+    // nornheim: SOFT-18/AC6
     #[test]
     fn frame_heard_at_the_marked_moment_is_the_marked_frame() {
         let (mut writer, reader) = mono();
@@ -318,6 +325,7 @@ mod tests {
         assert_eq!(reader.frame_heard_at(heard_at), 480);
     }
 
+    // nornheim: SOFT-18/AC6
     #[test]
     fn frame_heard_some_time_after_the_mark_is_that_much_further_on_at_the_sample_rate() {
         let (mut writer, reader) = mono();
@@ -331,6 +339,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC6
     #[test]
     fn read_for_a_moment_returns_the_frames_that_end_with_the_one_heard_then() {
         let (mut writer, reader) = mono();
@@ -352,6 +361,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC6
     #[test]
     fn read_for_a_moment_later_than_everything_written_returns_the_latest_frames() {
         let (mut writer, reader) = mono();
@@ -364,6 +374,7 @@ mod tests {
         assert_eq!(slice.unwrap().first_frame, 380);
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn writer_counts_the_frames_it_wrote_whether_or_not_anything_reads() {
         let (mut writer, reader) = mono();
@@ -374,6 +385,7 @@ mod tests {
         assert_eq!(writer.frames_written(), 14_400);
     }
 
+    // nornheim: SOFT-18
     #[test]
     fn slice_read_while_the_writer_runs_holds_consecutive_frames() {
         let (mut writer, reader) = mono();

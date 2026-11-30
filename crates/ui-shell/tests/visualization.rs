@@ -122,6 +122,7 @@ fn frame(width: u32, height: u32) -> Frame {
 
 // Where a frame goes
 
+// nornheim: SOFT-33
 #[test]
 fn frame_in_an_area_on_whole_pixels_is_the_size_of_the_area() {
     let placed = placement((150.0, 0.0), (600.0, 400.0), 1.0);
@@ -138,6 +139,7 @@ fn frame_in_an_area_on_whole_pixels_is_the_size_of_the_area() {
     );
 }
 
+// nornheim: SOFT-33/AC10
 #[test]
 fn frame_at_a_fractional_scale_has_as_many_texels_as_the_image_covers_device_pixels() {
     let scale = 1.7;
@@ -151,6 +153,7 @@ fn frame_at_a_fractional_scale_has_as_many_texels_as_the_image_covers_device_pix
     assert_eq!(placed.pixels, covered);
 }
 
+// nornheim: SOFT-33/AC10
 #[test]
 fn image_at_a_fractional_scale_starts_on_a_device_pixel() {
     let scale = 1.7;
@@ -165,6 +168,7 @@ fn image_at_a_fractional_scale_starts_on_a_device_pixel() {
     );
 }
 
+// nornheim: SOFT-33/AC10
 #[test]
 fn image_at_a_fractional_scale_stays_within_the_area() {
     let placed = placement((150.3, 36.1), (600.2, 400.4), 1.7);
@@ -180,6 +184,7 @@ fn image_at_a_fractional_scale_stays_within_the_area() {
 
 // Telling the host of the area
 
+// nornheim: SOFT-33/AC7
 #[test]
 fn host_is_told_the_areas_size_in_device_pixels_and_the_scale() {
     let rig = showing(with_visualizers());
@@ -198,6 +203,7 @@ fn host_is_told_the_areas_size_in_device_pixels_and_the_scale() {
     );
 }
 
+// nornheim: SOFT-33/AC7
 #[test]
 fn area_that_keeps_changing_size_is_told_once_when_it_settles() {
     let rig = showing(with_visualizers());
@@ -220,6 +226,7 @@ fn area_that_keeps_changing_size_is_told_once_when_it_settles() {
     );
 }
 
+// nornheim: SOFT-33/AC7
 #[test]
 fn area_told_twice_at_the_same_size_is_reported_once() {
     let rig = showing(with_visualizers());
@@ -246,6 +253,7 @@ fn visibility(rig: &Rig) -> Vec<bool> {
         .collect()
 }
 
+// nornheim: SOFT-33/AC8
 #[test]
 fn opening_the_visualization_pane_tells_the_host_it_is_shown() {
     let rig = showing(with_visualizers());
@@ -255,6 +263,7 @@ fn opening_the_visualization_pane_tells_the_host_it_is_shown() {
     assert_eq!(visibility(&rig), [true]);
 }
 
+// nornheim: SOFT-33/AC8
 #[test]
 fn opening_another_pane_tells_the_host_the_visualization_is_hidden() {
     let rig = showing(with_visualizers());
@@ -265,6 +274,7 @@ fn opening_another_pane_tells_the_host_the_visualization_is_hidden() {
     assert_eq!(visibility(&rig), [true, false]);
 }
 
+// nornheim: SOFT-33
 #[test]
 fn showing_the_visualization_is_kept_by_playback_core() {
     let rig = showing(with_visualizers());
@@ -289,6 +299,7 @@ fn with_area() -> Rig {
     rig
 }
 
+// nornheim: SOFT-33/AC11
 #[test]
 fn frame_handed_over_is_set_as_the_image() {
     let rig = with_area();
@@ -298,6 +309,7 @@ fn frame_handed_over_is_set_as_the_image() {
     assert!(view(&rig).get_has_frame());
 }
 
+// nornheim: SOFT-33/AC11
 #[test]
 fn next_frame_hands_back_the_texture_of_the_one_it_replaces() {
     let rig = with_area();
@@ -308,6 +320,7 @@ fn next_frame_hands_back_the_texture_of_the_one_it_replaces() {
     assert_eq!(*rig.visualization.borrow(), [Told::GivenBack(64, 48)]);
 }
 
+// nornheim: SOFT-33
 #[test]
 fn frame_of_another_size_than_the_area_goes_straight_back() {
     let rig = with_area();
@@ -319,6 +332,7 @@ fn frame_of_another_size_than_the_area_goes_straight_back() {
 
 // Choosing a visualizer
 
+// nornheim: SOFT-33/AC5
 #[test]
 fn installed_visualizers_are_offered_after_the_choice_of_none() {
     let rig = showing(with_visualizers());
@@ -331,6 +345,7 @@ fn installed_visualizers_are_offered_after_the_choice_of_none() {
     assert_eq!(offered, ["None", "Scope", "Bars"]);
 }
 
+// nornheim: SOFT-33/AC5
 #[test]
 fn visualizer_that_draws_is_the_one_shown_as_chosen() {
     let rig = showing(with_visualizers());
@@ -338,6 +353,7 @@ fn visualizer_that_draws_is_the_one_shown_as_chosen() {
     assert_eq!(view(&rig).get_selected(), 1);
 }
 
+// nornheim: SOFT-33/AC5
 #[test]
 fn choosing_a_visualizer_selects_its_plugin() {
     let rig = showing(with_visualizers());
@@ -352,6 +368,7 @@ fn choosing_a_visualizer_selects_its_plugin() {
     );
 }
 
+// nornheim: SOFT-33/AC5
 #[test]
 fn choosing_none_selects_no_visualizer() {
     let rig = showing(with_visualizers());
@@ -364,6 +381,7 @@ fn choosing_none_selects_no_visualizer() {
     );
 }
 
+// nornheim: SOFT-33/AC5
 #[test]
 fn panel_in_the_visualization_pane_is_the_chosen_visualizers() {
     let rig = showing(with_visualizers());
@@ -375,6 +393,7 @@ fn panel_in_the_visualization_pane_is_the_chosen_visualizers() {
 
 // A window of its own
 
+// nornheim: SOFT-33/AC1
 #[test]
 fn own_window_button_moves_the_visualization_into_a_window_of_its_own() {
     let rig = showing(with_visualizers());
@@ -385,6 +404,7 @@ fn own_window_button_moves_the_visualization_into_a_window_of_its_own() {
     assert!(rig.shell.has_visualization_window());
 }
 
+// nornheim: SOFT-33/AC1, SOFT-33/AC8
 #[test]
 fn visualization_in_its_own_window_stays_shown_when_another_pane_is_opened() {
     let rig = showing(with_visualizers());
@@ -398,6 +418,7 @@ fn visualization_in_its_own_window_stays_shown_when_another_pane_is_opened() {
 
 // When the visualizer stops
 
+// nornheim: SOFT-30/AC5
 #[test]
 fn stopped_visualizer_is_announced_with_its_name_and_the_reason() {
     let rig = showing(with_visualizers());

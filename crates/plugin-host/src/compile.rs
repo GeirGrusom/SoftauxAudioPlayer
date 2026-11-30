@@ -426,6 +426,7 @@ mod tests {
         files
     }
 
+    // nornheim: SOFT-7/AC6
     #[test]
     fn component_not_in_the_cache_is_compiled_on_a_compile_worker() {
         let cache = TempDir::new().unwrap();
@@ -438,6 +439,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-7/AC2
     #[test]
     fn compiled_code_is_stored_in_the_cache_under_its_key() {
         let cache = TempDir::new().unwrap();
@@ -451,6 +453,7 @@ mod tests {
         assert_eq!(cache_files(&cache), [expected]);
     }
 
+    // nornheim: SOFT-7/AC7
     #[test]
     fn component_already_in_the_cache_is_loaded_from_the_cache() {
         let cache = TempDir::new().unwrap();
@@ -461,6 +464,7 @@ mod tests {
         assert_eq!(source, CodeSource::Cache);
     }
 
+    // nornheim: SOFT-7/AC7
     #[test]
     fn start_with_a_populated_cache_loads_every_plugin_from_the_cache() {
         let cache = TempDir::new().unwrap();
@@ -485,6 +489,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-7/AC2
     #[test]
     fn two_components_get_two_cache_entries() {
         let cache = TempDir::new().unwrap();
@@ -495,6 +500,7 @@ mod tests {
         assert_eq!(cache_files(&cache).len(), 2);
     }
 
+    // nornheim: SOFT-7/AC2
     #[test]
     fn key_for_an_engine_with_other_compiler_settings_is_a_different_key() {
         let mut other = engine::config();
@@ -507,6 +513,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-7/AC9
     #[test]
     fn damaged_cache_entry_is_replaced_by_a_fresh_compile() {
         let cache = TempDir::new().unwrap();
@@ -522,6 +529,7 @@ mod tests {
         assert!(matches!(source, CodeSource::Compiled { .. }));
     }
 
+    // nornheim: SOFT-7/AC9
     #[test]
     fn cache_entry_replaced_after_damage_is_loaded_from_the_cache_next_time() {
         let cache = TempDir::new().unwrap();
@@ -535,6 +543,7 @@ mod tests {
         assert_eq!(source, CodeSource::Cache);
     }
 
+    // nornheim: SOFT-7/AC8
     #[test]
     fn precompiled_code_for_the_component_is_loaded_in_place_of_compiling() {
         let cache = TempDir::new().unwrap();
@@ -550,6 +559,7 @@ mod tests {
         assert_eq!(source, CodeSource::Precompiled);
     }
 
+    // nornheim: SOFT-7/AC8
     #[test]
     fn precompiled_code_for_another_component_leads_to_compiling_the_component() {
         let cache = TempDir::new().unwrap();
@@ -565,6 +575,7 @@ mod tests {
         assert!(matches!(source, CodeSource::Compiled { .. }));
     }
 
+    // nornheim: SOFT-7/AC8
     #[test]
     fn precompiled_code_from_an_engine_with_other_settings_leads_to_compiling() {
         let cache = TempDir::new().unwrap();
@@ -582,6 +593,7 @@ mod tests {
         assert!(matches!(source, CodeSource::Compiled { .. }));
     }
 
+    // nornheim: SOFT-7
     #[test]
     fn bytes_that_are_not_a_component_fail_with_a_compilation_error() {
         let cache = TempDir::new().unwrap();
@@ -594,6 +606,7 @@ mod tests {
         assert!(matches!(result, Err(CompileError::Compilation(_))));
     }
 
+    // nornheim: SOFT-7/AC9
     #[test]
     fn stored_file_with_one_byte_changed_is_not_decoded() {
         let component = sha256(b"component");
@@ -603,6 +616,7 @@ mod tests {
         assert_eq!(decode(&file, &component), None);
     }
 
+    // nornheim: SOFT-7
     #[test]
     fn stored_file_decodes_to_the_code_it_was_encoded_from() {
         let component = sha256(b"component");

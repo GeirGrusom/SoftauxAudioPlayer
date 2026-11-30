@@ -528,6 +528,7 @@ mod tests {
         vec![value; frames]
     }
 
+    // nornheim: SOFT-12/AC12
     #[test]
     fn device_buffer_receives_the_rendered_samples_in_order() {
         let mut rig = rig(1);
@@ -537,6 +538,7 @@ mod tests {
         assert_eq!(rig.render_f32(500), audio[..500]);
     }
 
+    // nornheim: SOFT-12/AC12
     #[test]
     fn second_buffer_continues_where_the_first_ended() {
         let mut rig = rig(2);
@@ -547,6 +549,7 @@ mod tests {
         assert_eq!(rig.render_f32(600), audio[600..1200]);
     }
 
+    // nornheim: SOFT-12
     #[test]
     fn frames_played_counts_the_frames_the_device_took() {
         let mut rig = rig(2);
@@ -557,6 +560,7 @@ mod tests {
         assert_eq!(rig.controls.frames_played(), 600);
     }
 
+    // nornheim: SOFT-12/AC9
     #[test]
     fn volume_set_before_a_buffer_is_reached_within_one_ramp_of_that_buffer() {
         let mut rig = rig(1);
@@ -569,6 +573,7 @@ mod tests {
         assert_eq!(out[RAMP_FRAMES - 1..], level(0.4, 500 - RAMP_FRAMES + 1));
     }
 
+    // nornheim: SOFT-12/AC9
     #[test]
     fn volume_change_starts_from_the_level_the_previous_buffer_ended_at() {
         let mut rig = rig(1);
@@ -582,6 +587,7 @@ mod tests {
         assert_eq!(out[0], 0.8 * (1.0 - 1.0 / RAMP_FRAMES as f32));
     }
 
+    // nornheim: SOFT-12/AC9
     #[test]
     fn mute_brings_the_output_to_silence_within_one_ramp() {
         let mut rig = rig(1);
@@ -594,6 +600,7 @@ mod tests {
         assert_eq!(out[RAMP_FRAMES - 1..], level(0.0, 500 - RAMP_FRAMES + 1));
     }
 
+    // nornheim: SOFT-12/AC9
     #[test]
     fn track_gain_multiplies_with_the_volume() {
         let mut rig = rig(1);
@@ -605,6 +612,7 @@ mod tests {
         assert_eq!(rig.render_f32(100), level(0.2, 100));
     }
 
+    // nornheim: SOFT-12/AC12
     #[test]
     fn full_scale_converts_to_the_largest_16_bit_value() {
         let mut rig = rig(1);
@@ -617,6 +625,7 @@ mod tests {
         assert!(out.iter().all(|sample| *sample >= i16::MAX - 1));
     }
 
+    // nornheim: SOFT-12/AC13
     #[test]
     fn level_between_two_16_bit_steps_is_preserved_in_the_average() {
         let mut rig = rig(1);
@@ -629,6 +638,7 @@ mod tests {
         assert!((mean - 0.25).abs() < 0.01, "mean was {mean}");
     }
 
+    // nornheim: SOFT-12/AC13
     #[test]
     fn rounding_error_of_16_bit_output_is_uncorrelated_from_sample_to_sample() {
         let mut rig = rig(1);
@@ -644,6 +654,7 @@ mod tests {
         assert!(correlation.abs() < 0.02, "correlation was {correlation}");
     }
 
+    // nornheim: SOFT-12/AC12
     #[test]
     fn full_scale_converts_to_the_largest_32_bit_value() {
         let mut rig = rig(1);
@@ -656,6 +667,7 @@ mod tests {
         assert_eq!(out, vec![i32::MAX; 100]);
     }
 
+    // nornheim: SOFT-12/AC11
     #[test]
     fn buffer_running_dry_ends_the_output_in_a_fade_to_silence() {
         let mut rig = rig(1);
@@ -671,6 +683,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-12/AC11
     #[test]
     fn buffer_running_dry_is_reported_as_an_underrun_with_the_frames_played() {
         let mut rig = rig(1);
@@ -681,6 +694,7 @@ mod tests {
         assert_eq!(rig.events(), [OutputEvent::Underrun { frames_played: 300 }]);
     }
 
+    // nornheim: SOFT-12/AC11
     #[test]
     fn output_stays_silent_until_the_refill_amount_has_arrived() {
         let mut rig = rig(1);
@@ -691,6 +705,7 @@ mod tests {
         assert_eq!(rig.render_f32(200), level(0.0, 200));
     }
 
+    // nornheim: SOFT-12/AC11
     #[test]
     fn output_resumes_with_a_fade_in_once_the_refill_amount_has_arrived() {
         let mut rig = rig(1);
@@ -708,6 +723,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-12/AC11
     #[test]
     fn resuming_after_an_underrun_is_reported_as_recovered() {
         let mut rig = rig(1);
@@ -724,6 +740,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-12
     #[test]
     fn buffer_emptying_when_no_audio_is_expected_plays_out_at_full_level() {
         let mut rig = rig(1);
@@ -735,6 +752,7 @@ mod tests {
         assert_eq!(out, [level(0.8, 300), level(0.0, 200)].concat());
     }
 
+    // nornheim: SOFT-12
     #[test]
     fn buffer_emptying_when_no_audio_is_expected_reports_nothing() {
         let mut rig = rig(1);
@@ -746,6 +764,7 @@ mod tests {
         assert_eq!(rig.events(), []);
     }
 
+    // nornheim: SOFT-16/AC9
     #[test]
     fn pausing_fades_the_output_to_silence_within_one_ramp() {
         let mut rig = rig(1);
@@ -764,6 +783,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC9
     #[test]
     fn paused_output_takes_no_more_audio_than_its_fade() {
         let mut rig = rig(1);
@@ -776,6 +796,7 @@ mod tests {
         assert_eq!(rig.controls.frames_consumed(), (500 + RAMP_FRAMES) as u64);
     }
 
+    // nornheim: SOFT-16/AC9
     #[test]
     fn resuming_continues_with_the_audio_that_followed_the_pause_point() {
         let mut rig = rig(1);
@@ -797,6 +818,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC9
     #[test]
     fn resuming_fades_the_output_in() {
         let mut rig = rig(1);
@@ -811,6 +833,7 @@ mod tests {
         assert_eq!(out[0], 0.8 * (1.0 / RAMP_FRAMES as f32));
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn flush_makes_the_output_resume_with_the_audio_from_the_flush_point() {
         let mut rig = rig(1);
@@ -825,6 +848,7 @@ mod tests {
         assert_eq!(out[RAMP_FRAMES - 1..], audio[3000 + RAMP_FRAMES - 1..3500]);
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn flush_fades_out_what_was_playing() {
         let mut rig = rig(1);
@@ -843,6 +867,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn frames_consumed_after_a_flush_is_the_flush_point() {
         let mut rig = rig(1);
@@ -855,6 +880,7 @@ mod tests {
         assert_eq!(rig.controls.frames_consumed(), 3000);
     }
 
+    // nornheim: SOFT-16/AC12
     #[test]
     fn frames_played_leaves_out_the_frames_a_flush_threw_away() {
         let mut rig = rig(1);
@@ -867,6 +893,7 @@ mod tests {
         assert_eq!(rig.controls.frames_played(), (500 + RAMP_FRAMES) as u64);
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn waiting_for_audio_after_a_flush_is_silence_and_is_reported_as_nothing() {
         let mut rig = rig(1);
@@ -880,6 +907,7 @@ mod tests {
         assert_eq!((out, rig.events()), (level(0.0, 500), Vec::new()));
     }
 
+    // nornheim: SOFT-16/AC10, SOFT-16/AC11
     #[test]
     fn audio_arriving_after_a_flush_is_faded_in_without_waiting_for_the_refill_amount() {
         let mut rig = rig(1);
@@ -914,6 +942,7 @@ mod tests {
         )
     }
 
+    // nornheim: SOFT-18/AC1
     #[test]
     fn tap_receives_the_audio_as_it_was_before_the_volume() {
         let (mut rig, tap) = tapped_rig();
@@ -925,6 +954,7 @@ mod tests {
         assert_eq!(tap.read_latest(500).unwrap().samples, level(0.8, 500));
     }
 
+    // nornheim: SOFT-18/AC1
     #[test]
     fn tap_receives_silence_for_the_part_of_a_buffer_that_had_no_audio() {
         let (mut rig, tap) = tapped_rig();
@@ -939,6 +969,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC1
     #[test]
     fn tap_follows_the_fade_of_a_pause() {
         let (mut rig, tap) = tapped_rig();
@@ -957,6 +988,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-18/AC1
     #[test]
     fn first_frame_of_a_buffer_is_marked_as_heard_when_the_device_says_it_will_be() {
         let (mut rig, tap) = tapped_rig();
@@ -974,11 +1006,13 @@ mod tests {
         assert_eq!(tap.frame_heard_at(timing.heard_at()), 500);
     }
 
+    // nornheim: SOFT-12/AC6
     #[test]
     fn rendered_buffer_at_the_default_length_holds_150_ms() {
         assert_eq!(rendered_buffer_frames(48_000, DEFAULT_BUFFER), 7200);
     }
 
+    // nornheim: SOFT-12/AC6
     #[test]
     fn rendered_buffer_shorter_than_the_minimum_is_the_minimum() {
         assert_eq!(
@@ -987,6 +1021,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-12/AC6
     #[test]
     fn rendered_buffer_longer_than_the_maximum_is_the_maximum() {
         assert_eq!(

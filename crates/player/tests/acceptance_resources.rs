@@ -37,6 +37,7 @@ fn resident_bytes() -> u64 {
 /// stopped and the visualization hidden.
 const IDLE_SHARE: f64 = 0.02;
 
+// nornheim: SOFT-37/AC10
 #[test]
 fn player_with_playback_stopped_and_no_visualization_uses_under_two_hundredths_of_a_core() {
     let mut player = Player::start_on(
@@ -74,6 +75,7 @@ const GROWTH_ALLOWED: f64 = 0.10;
 /// ```
 ///
 /// `SOFTAUX_SOAK_MINUTES` sets how long it runs; three hours unless set.
+// nornheim: SOFT-37/AC11
 #[test]
 #[ignore = "runs for hours"]
 fn memory_at_the_end_of_a_run_of_hours_is_within_a_tenth_of_what_it_was_after_ten_minutes() {

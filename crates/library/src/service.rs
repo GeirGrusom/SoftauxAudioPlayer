@@ -415,6 +415,7 @@ mod tests {
             .expect("an event")
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn expand_is_answered_with_the_tracks_and_then_that_it_is_done() {
         let directory = music(2);
@@ -440,6 +441,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn request_cancelled_before_it_is_started_is_answered_with_nothing() {
         let directory = music(2);
@@ -460,6 +462,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC6
     #[test]
     fn resolve_is_answered_with_the_track_when_its_file_is_there() {
         let directory = music(1);
@@ -477,6 +480,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC6
     #[test]
     fn resolve_is_answered_with_the_reason_when_the_file_is_gone() {
         let directory = music(0);
@@ -493,6 +497,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC9
     #[test]
     fn metadata_request_is_answered_with_an_event_carrying_the_metadata() {
         let directory = music(1);
@@ -515,6 +520,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn cover_art_request_for_a_track_without_a_picture_is_answered_with_none() {
         let directory = music(1);
@@ -534,6 +540,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn saved_playlist_is_answered_as_saved_and_then_listed_by_name() {
         let (library, events) = library();
@@ -562,6 +569,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn loading_a_saved_playlist_is_answered_with_its_tracks() {
         let (library, events) = library();
@@ -586,6 +594,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn deleting_a_playlist_that_is_not_there_is_answered_with_the_reason() {
         let (library, events) = library();
@@ -601,6 +610,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC3
     #[test]
     fn playlist_saved_to_a_file_elsewhere_holds_paths_relative_to_its_folder() {
         let directory = music(1);
@@ -619,6 +629,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), "#EXTM3U\n0.flac\n");
     }
 
+    // nornheim: SOFT-24/AC7
     #[test]
     fn list_folder_is_answered_with_what_the_folder_holds() {
         let directory = music(1);

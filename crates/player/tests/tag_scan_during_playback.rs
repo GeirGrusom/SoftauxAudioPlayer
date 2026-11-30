@@ -45,6 +45,7 @@ fn pcm(path: &std::path::Path, seconds: u64, title: &str) {
     std::fs::write(path, sxpcm::write_file(&header, &samples)).unwrap();
 }
 
+// nornheim: SOFT-25/AC13
 #[test]
 fn decoded_audio_stays_above_half_a_second_while_three_thousand_files_have_their_tags_read() {
     let directory = TempDir::new().unwrap();

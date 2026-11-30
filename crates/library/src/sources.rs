@@ -229,6 +229,7 @@ mod tests {
             .collect()
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn file_given_by_name_becomes_one_track() {
         let directory = folder(&["a.flac", "b.flac"]);
@@ -236,6 +237,7 @@ mod tests {
         assert_eq!(found(&directory, &["b.flac"]), ["b.flac"]);
     }
 
+    // nornheim: SOFT-24/AC5
     #[test]
     fn file_given_by_name_is_taken_whatever_its_extension() {
         let directory = folder(&["tune.xyz"]);
@@ -243,6 +245,7 @@ mod tests {
         assert_eq!(found(&directory, &["tune.xyz"]), ["tune.xyz"]);
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn folder_gives_its_files_with_a_listed_extension() {
         let directory = folder(&["a.flac", "cover.jpg", "b.MP3", "notes.txt"]);
@@ -250,6 +253,7 @@ mod tests {
         assert_eq!(found(&directory, &[""]), ["a.flac", "b.MP3"]);
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn folder_gives_the_files_of_the_folders_in_it() {
         let directory = folder(&["one/a.flac", "one/deeper/b.flac", "two/c.flac"]);
@@ -260,6 +264,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn folder_gives_numbered_files_in_the_order_of_their_numbers() {
         let directory = folder(&[
@@ -282,6 +287,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn hidden_files_and_folders_are_passed_over() {
         let directory = folder(&[".hidden.flac", ".cache/a.flac", "b.flac"]);
@@ -289,6 +295,7 @@ mod tests {
         assert_eq!(found(&directory, &[""]), ["b.flac"]);
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn playlist_given_by_name_gives_the_tracks_it_lists_in_its_order() {
         let directory = folder(&["b.flac", "a.flac"]);
@@ -301,6 +308,7 @@ mod tests {
         assert_eq!(found(&directory, &["mix.m3u8"]), ["b.flac", "a.flac"]);
     }
 
+    // nornheim: SOFT-24
     #[test]
     fn playlist_inside_a_folder_is_passed_over_when_the_folder_is_walked() {
         let directory = folder(&["a.flac"]);
@@ -309,6 +317,7 @@ mod tests {
         assert_eq!(found(&directory, &[""]), ["a.flac"]);
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn sources_are_expanded_in_the_order_given() {
         let directory = folder(&["z/a.flac", "b.flac"]);
@@ -316,6 +325,7 @@ mod tests {
         assert_eq!(found(&directory, &["z", "b.flac"]), ["z/a.flac", "b.flac"]);
     }
 
+    // nornheim: SOFT-24/AC3
     #[cfg(unix)]
     #[test]
     fn link_back_to_a_folder_above_is_passed_over() {
@@ -325,6 +335,7 @@ mod tests {
         assert_eq!(found(&directory, &[""]), ["album/a.flac"]);
     }
 
+    // nornheim: SOFT-24/AC3
     #[cfg(unix)]
     #[test]
     fn link_to_a_folder_elsewhere_is_followed() {
@@ -338,6 +349,7 @@ mod tests {
         assert_eq!(found(&directory, &["shelf"]), ["shelf/linked/a.flac"]);
     }
 
+    // nornheim: SOFT-24/AC8
     #[cfg(unix)]
     #[test]
     fn file_whose_name_is_not_unicode_is_found_under_the_name_it_has() {
@@ -357,6 +369,7 @@ mod tests {
         assert_eq!(tracks, [TrackRef::file(directory.path().join(name))]);
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn tracks_are_handed_over_in_batches_as_they_are_found() {
         let names: Vec<String> = (0..150).map(|number| format!("{number}.flac")).collect();
@@ -373,6 +386,7 @@ mod tests {
         assert_eq!(sizes, [BATCH, BATCH, 150 - 2 * BATCH]);
     }
 
+    // nornheim: SOFT-24/AC2
     #[test]
     fn walk_cancelled_after_its_first_batch_hands_over_that_batch_only() {
         let names: Vec<String> = (0..500).map(|number| format!("{number}/a.flac")).collect();
@@ -388,6 +402,7 @@ mod tests {
         assert_eq!(batches, 1);
     }
 
+    // nornheim: SOFT-24/AC4
     #[test]
     fn folder_of_ten_thousand_files_is_listed_within_a_second() {
         let directory = TempDir::new().unwrap();

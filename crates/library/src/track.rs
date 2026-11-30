@@ -27,6 +27,7 @@ impl TrackRef {
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-24/AC1
     #[test]
     fn reference_to_a_relative_path_holds_the_path_under_the_working_directory() {
         let reference = TrackRef::file("album/track.flac");
@@ -37,6 +38,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC1
     #[test]
     fn reference_to_a_file_names_its_default_piece() {
         assert_eq!(TrackRef::file("/music/tune.mod").subsong, 0);

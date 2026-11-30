@@ -62,6 +62,7 @@ fn busy_run() -> &'static BusyRun {
     })
 }
 
+// nornheim: SOFT-37/AC6
 #[test]
 fn queue_through_a_chain_reaches_the_device_frame_for_frame_while_the_player_is_busy() {
     let run = busy_run();
@@ -69,6 +70,7 @@ fn queue_through_a_chain_reaches_the_device_frame_for_frame_while_the_player_is_
     assert_eq!(first_difference(&run.heard, &run.reference), None);
 }
 
+// nornheim: SOFT-37/AC6
 #[test]
 fn every_tag_asked_for_during_the_busy_run_was_read() {
     assert_eq!(busy_run().tags_read, TAGGED_FILES);
@@ -80,6 +82,7 @@ fn every_tag_asked_for_during_the_busy_run_was_read() {
 const FRAME_RATE_ON_A_GPU: f64 = 50.0;
 const FRAME_RATE_IN_SOFTWARE: f64 = 5.0;
 
+// nornheim: SOFT-37/AC6
 #[test]
 fn visualizer_kept_drawing_through_the_busy_run() {
     let run = busy_run();
@@ -192,6 +195,7 @@ fn edited_run() -> &'static EditedRun {
     })
 }
 
+// nornheim: SOFT-37/AC7
 #[test]
 fn audio_between_chain_edits_is_the_reference_rendering_of_the_chain_in_force() {
     let run = edited_run();
@@ -212,6 +216,7 @@ fn audio_between_chain_edits_is_the_reference_rendering_of_the_chain_in_force() 
     );
 }
 
+// nornheim: SOFT-37/AC7
 #[test]
 fn each_chain_edit_disturbs_no_more_than_a_tenth_of_a_second_of_audio() {
     let run = edited_run();

@@ -52,6 +52,7 @@ fn eq_plugin() -> Plugins {
 
 // When things are written
 
+// nornheim: SOFT-22/AC7
 #[test]
 fn change_is_written_once_it_has_stood_for_the_save_delay() {
     let mut rig = rig(1);
@@ -62,6 +63,7 @@ fn change_is_written_once_it_has_stood_for_the_save_delay() {
     assert_eq!(rig.saved(), [SavedFile::Settings]);
 }
 
+// nornheim: SOFT-22/AC7
 #[test]
 fn burst_of_changes_is_written_once_holding_the_last_value() {
     let mut rig = rig(1);
@@ -89,6 +91,7 @@ fn burst_of_changes_is_written_once_holding_the_last_value() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn queue_change_is_written_to_the_queue_file_with_its_tracks() {
     let mut rig = rig(1);
@@ -108,6 +111,7 @@ fn queue_change_is_written_to_the_queue_file_with_its_tracks() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn shuffle_order_is_written_as_places_in_the_queue() {
     let mut rig = rig(5);
@@ -129,6 +133,7 @@ fn shuffle_order_is_written_as_places_in_the_queue() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn chain_change_is_written_to_the_plugins_file() {
     let mut rig = rig(0);
@@ -153,6 +158,7 @@ fn chain_change_is_written_to_the_plugins_file() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn entry_becoming_current_is_written_to_the_session_file() {
     let mut rig = rig(3);
@@ -168,6 +174,7 @@ fn entry_becoming_current_is_written_to_the_session_file() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn position_is_written_every_interval_while_a_track_plays() {
     let mut rig = rig(1);
@@ -189,6 +196,7 @@ fn position_is_written_every_interval_while_a_track_plays() {
 
 // Closing
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn shutdown_writes_every_file_and_waits_for_the_store() {
     let mut rig = rig(1);
@@ -201,6 +209,7 @@ fn shutdown_writes_every_file_and_waits_for_the_store() {
     );
 }
 
+// nornheim: SOFT-22
 #[test]
 fn shutdown_while_playing_pauses_the_engine() {
     let mut rig = rig(1);
@@ -212,6 +221,7 @@ fn shutdown_while_playing_pauses_the_engine() {
     assert_eq!(rig.calls_since(mark), [Call::Pause]);
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn shutdown_writes_the_state_the_chains_plugins_want_kept() {
     let mut rig = rig(0);
@@ -255,6 +265,7 @@ fn restored(saved: Saved, unreadable: Vec<Unreadable>) -> Rig {
     rig_of(core, shared, now)
 }
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn restored_queue_holds_the_saved_tracks_and_repeat_setting() {
     let rig = restored(saved_queue(), Vec::new());
@@ -273,6 +284,7 @@ fn restored_queue_holds_the_saved_tracks_and_repeat_setting() {
     );
 }
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn restored_player_is_paused_at_the_saved_entry_and_position() {
     let rig = restored(saved_queue(), Vec::new());
@@ -288,6 +300,7 @@ fn restored_player_is_paused_at_the_saved_entry_and_position() {
     );
 }
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn play_after_a_restore_plays_the_entry_from_the_saved_position() {
     let mut rig = restored(saved_queue(), Vec::new());
@@ -301,6 +314,7 @@ fn play_after_a_restore_plays_the_entry_from_the_saved_position() {
     );
 }
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn seek_after_a_restore_moves_where_play_starts_from() {
     let mut rig = restored(saved_queue(), Vec::new());
@@ -315,6 +329,7 @@ fn seek_after_a_restore_moves_where_play_starts_from() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn restored_shuffle_order_is_the_saved_one() {
     let mut saved = saved_queue();
@@ -327,6 +342,7 @@ fn restored_shuffle_order_is_the_saved_one() {
     assert_eq!(rig.core.play_order(), [EntryId(3), EntryId(1), EntryId(2)]);
 }
 
+// nornheim: SOFT-22
 #[test]
 fn restored_shuffle_order_that_does_not_fit_the_queue_is_replaced_by_one_of_every_entry() {
     let mut saved = saved_queue();
@@ -341,6 +357,7 @@ fn restored_shuffle_order_that_does_not_fit_the_queue_is_replaced_by_one_of_ever
     assert_eq!(order, [EntryId(1), EntryId(2), EntryId(3)]);
 }
 
+// nornheim: SOFT-22/AC1, SOFT-34/AC5
 #[test]
 fn restored_volume_and_audio_settings_are_given_to_the_engine() {
     let (mut core, shared, _) = bare();
@@ -403,6 +420,7 @@ fn saved_chain() -> Saved {
     }
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn restored_slot_is_made_ready_with_its_saved_state_when_the_plugins_are_found() {
     let mut rig = restored(saved_chain(), Vec::new());
@@ -426,6 +444,7 @@ fn restored_slot_is_made_ready_with_its_saved_state_when_the_plugins_are_found()
     );
 }
 
+// nornheim: SOFT-21/AC4
 #[test]
 fn slot_switched_off_before_the_restart_is_still_switched_off_with_its_reason() {
     let mut rig = restored(saved_chain(), Vec::new());
@@ -439,6 +458,7 @@ fn slot_switched_off_before_the_restart_is_still_switched_off_with_its_reason() 
     );
 }
 
+// nornheim: SOFT-22
 #[test]
 fn slot_added_after_a_restore_gets_an_id_above_the_restored_ones() {
     let mut rig = restored(saved_chain(), Vec::new());
@@ -453,6 +473,7 @@ fn slot_added_after_a_restore_gets_an_id_above_the_restored_ones() {
     assert_eq!(rig.core.state().chain.last().unwrap().id, SlotId(7));
 }
 
+// nornheim: SOFT-22/AC9
 #[test]
 fn file_that_could_not_be_read_is_announced_to_a_subscriber() {
     let unreadable = Unreadable {
@@ -485,6 +506,7 @@ fn ui_setting(key: &str, value: &str) -> Command {
     }
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn ui_setting_is_kept_under_its_key_and_published_with_the_settings() {
     let mut rig = rig(0);
@@ -499,6 +521,7 @@ fn ui_setting_is_kept_under_its_key_and_published_with_the_settings() {
     );
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn ui_setting_given_again_replaces_the_value_kept() {
     let mut rig = rig(0);
@@ -509,6 +532,7 @@ fn ui_setting_given_again_replaces_the_value_kept() {
     assert_eq!(rig.core.state().settings.ui("pane"), Some("files"));
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn ui_setting_is_written_to_the_settings_file() {
     let mut rig = rig(0);
@@ -524,6 +548,7 @@ fn ui_setting_is_written_to_the_settings_file() {
     );
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
     let rig = restored(
@@ -543,6 +568,7 @@ fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
 
 // Play before the plugins have been found
 
+// nornheim: SOFT-30
 #[test]
 fn play_before_the_plugins_are_known_enters_loading_and_asks_for_nothing_yet() {
     let (mut core, shared, now) = bare();
@@ -561,6 +587,7 @@ fn play_before_the_plugins_are_known_enters_loading_and_asks_for_nothing_yet() {
     );
 }
 
+// nornheim: SOFT-30
 #[test]
 fn entry_waiting_for_the_plugins_is_asked_for_when_they_have_been_found() {
     let (mut core, shared, now) = bare();

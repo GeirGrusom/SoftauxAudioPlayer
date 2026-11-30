@@ -126,6 +126,7 @@ fn plugin_commands(rig: &Rig) -> Vec<PluginCommand> {
 
 // The list
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn plugins_are_listed_by_kind_with_decoders_in_order_of_preference_and_the_rest_by_name() {
     let rig = listing();
@@ -145,6 +146,7 @@ fn plugins_are_listed_by_kind_with_decoders_in_order_of_preference_and_the_rest_
     );
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn first_plugin_of_each_kind_has_the_kinds_heading_above_it() {
     let rig = listing();
@@ -157,6 +159,7 @@ fn first_plugin_of_each_kind_has_the_kinds_heading_above_it() {
     assert_eq!(headed, ["Many formats", "Equalizer", "Bars"]);
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn plugin_is_listed_with_its_version_author_and_the_first_line_of_its_licence() {
     let rig = listing();
@@ -172,6 +175,7 @@ fn plugin_is_listed_with_its_version_author_and_the_first_line_of_its_licence() 
     );
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn decoder_the_listener_disabled_is_listed_as_disabled() {
     let rig = listing();
@@ -179,6 +183,7 @@ fn decoder_the_listener_disabled_is_listed_as_disabled() {
     assert_eq!(row(&rig, "FLAC").status, ui::PluginStatus::Disabled);
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn effect_in_the_chain_is_listed_as_in_use() {
     let rig = listing();
@@ -186,6 +191,7 @@ fn effect_in_the_chain_is_listed_as_in_use() {
     assert_eq!(row(&rig, "Equalizer").status, ui::PluginStatus::InUse);
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn effect_outside_the_chain_is_listed_as_not_in_use() {
     let rig = listing();
@@ -193,6 +199,7 @@ fn effect_outside_the_chain_is_listed_as_not_in_use() {
     assert_eq!(row(&rig, "Gain").status, ui::PluginStatus::NotInUse);
 }
 
+// nornheim: SOFT-34/AC3
 #[test]
 fn effect_that_was_switched_off_is_listed_with_the_reason() {
     let rig = listing();
@@ -204,6 +211,7 @@ fn effect_that_was_switched_off_is_listed_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-34/AC1
 #[test]
 fn visualizer_that_draws_is_listed_as_in_use() {
     let rig = listing();
@@ -211,6 +219,7 @@ fn visualizer_that_draws_is_listed_as_in_use() {
     assert_eq!(row(&rig, "Scope").status, ui::PluginStatus::InUse);
 }
 
+// nornheim: SOFT-35/AC4
 #[test]
 fn plugin_row_reads_out_its_name_and_status() {
     let rig = listing();
@@ -221,6 +230,7 @@ fn plugin_row_reads_out_its_name_and_status() {
     );
 }
 
+// nornheim: SOFT-34/AC3
 #[test]
 fn package_that_could_not_be_loaded_is_listed_by_file_name_with_the_reason() {
     let rig = listing();
@@ -241,6 +251,7 @@ fn package_that_could_not_be_loaded_is_listed_by_file_name_with_the_reason() {
 
 // Managing plugins
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn install_button_asks_for_a_plugin_package() {
     let rig = listing();
@@ -250,6 +261,7 @@ fn install_button_asks_for_a_plugin_package() {
     assert_eq!(*rig.dialogs.borrow(), [Dialog::OpenPlugin]);
 }
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn package_chosen_in_the_dialog_is_installed() {
     let rig = listing();
@@ -266,6 +278,7 @@ fn package_chosen_in_the_dialog_is_installed() {
     );
 }
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn remove_button_removes_its_plugin() {
     let rig = listing();
@@ -278,6 +291,7 @@ fn remove_button_removes_its_plugin() {
     );
 }
 
+// nornheim: SOFT-34
 #[test]
 fn plugins_that_came_with_the_player_are_the_ones_listed_as_bundled() {
     let rig = listing();
@@ -290,6 +304,7 @@ fn plugins_that_came_with_the_player_are_the_ones_listed_as_bundled() {
     assert_eq!(bundled, ["FLAC"]);
 }
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn disable_button_disables_its_decoder() {
     let rig = listing();
@@ -305,6 +320,7 @@ fn disable_button_disables_its_decoder() {
     );
 }
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn enable_button_enables_a_bundled_decoder_that_was_disabled() {
     let rig = listing();
@@ -320,6 +336,7 @@ fn enable_button_enables_a_bundled_decoder_that_was_disabled() {
     );
 }
 
+// nornheim: SOFT-34/AC2
 #[test]
 fn prefer_button_puts_its_decoder_first() {
     let rig = listing();
@@ -358,6 +375,7 @@ fn panel(rig: &Rig) -> ui::Panel<'_> {
     rig.shell.window().global::<ui::Panel>()
 }
 
+// nornheim: SOFT-32
 #[test]
 fn settings_button_of_a_decoder_shows_its_panel() {
     let rig = with_decoder_settings();
@@ -367,6 +385,7 @@ fn settings_button_of_a_decoder_shows_its_panel() {
     assert_eq!(panel(&rig).get_title(), "FLAC");
 }
 
+// nornheim: SOFT-32
 #[test]
 fn decoders_panel_says_that_changes_are_heard_from_the_next_file() {
     let rig = with_decoder_settings();
@@ -381,6 +400,7 @@ fn decoders_panel_says_that_changes_are_heard_from_the_next_file() {
     );
 }
 
+// nornheim: SOFT-32
 #[test]
 fn switch_in_a_decoders_panel_sets_the_decoders_parameter() {
     let rig = with_decoder_settings();
@@ -398,6 +418,7 @@ fn switch_in_a_decoders_panel_sets_the_decoders_parameter() {
     );
 }
 
+// nornheim: SOFT-32
 #[test]
 fn decoders_with_settings_are_the_ones_listed_as_having_them() {
     let rig = with_decoder_settings();
@@ -439,6 +460,7 @@ fn with_details() -> Rig {
     rig
 }
 
+// nornheim: SOFT-34/AC4
 #[test]
 fn details_show_the_plugins_time_per_call_memory_overruns_and_frames_that_were_not_valid() {
     let rig = with_details();
@@ -457,6 +479,7 @@ fn details_show_the_plugins_time_per_call_memory_overruns_and_frames_that_were_n
     );
 }
 
+// nornheim: SOFT-34/AC4
 #[test]
 fn details_show_the_plugins_last_failure() {
     let rig = with_details();
@@ -467,6 +490,7 @@ fn details_show_the_plugins_last_failure() {
     );
 }
 
+// nornheim: SOFT-34/AC4
 #[test]
 fn details_list_the_plugins_log_lines_with_their_levels() {
     let rig = with_details();
@@ -485,6 +509,7 @@ fn details_list_the_plugins_log_lines_with_their_levels() {
     );
 }
 
+// nornheim: SOFT-34
 #[test]
 fn details_show_the_whole_licence_that_came_with_the_plugin() {
     let rig = with_details();
@@ -495,6 +520,7 @@ fn details_show_the_whole_licence_that_came_with_the_plugin() {
     );
 }
 
+// nornheim: SOFT-34
 #[test]
 fn details_of_a_plugin_that_has_not_run_say_so() {
     let rig = listing();
@@ -508,6 +534,7 @@ fn details_of_a_plugin_that_has_not_run_say_so() {
     );
 }
 
+// nornheim: SOFT-34/AC4
 #[test]
 fn open_details_show_the_figures_as_they_are_a_second_later() {
     let rig = with_details();
@@ -524,6 +551,7 @@ fn open_details_show_the_figures_as_they_are_a_second_later() {
     assert_eq!(view(&rig).get_details().calls, "1300");
 }
 
+// nornheim: SOFT-34/AC4
 #[test]
 fn details_that_were_closed_keep_the_figures_they_had_when_closed() {
     let rig = with_details();
@@ -541,6 +569,7 @@ fn details_that_were_closed_keep_the_figures_they_had_when_closed() {
     assert_eq!(view(&rig).get_details().calls, "1200");
 }
 
+// nornheim: SOFT-34
 #[test]
 fn details_of_a_plugin_that_is_removed_are_closed() {
     let rig = with_details();
@@ -595,6 +624,7 @@ fn audio_set(rig: &Rig) -> Vec<AudioSettings> {
         .collect()
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn output_devices_are_offered_after_the_systems_default() {
     let rig = showing(with_devices());
@@ -607,6 +637,7 @@ fn output_devices_are_offered_after_the_systems_default() {
     assert_eq!(offered, ["System default", "Speakers", "Headphones"]);
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn settings_show_the_device_buffer_replay_gain_and_colours_that_are_set() {
     let rig = showing(with_devices());
@@ -624,6 +655,7 @@ fn settings_show_the_device_buffer_replay_gain_and_colours_that_are_set() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn choosing_a_device_sets_it_by_its_id() {
     let rig = showing(with_devices());
@@ -639,6 +671,7 @@ fn choosing_a_device_sets_it_by_its_id() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn choosing_the_systems_default_sets_no_device() {
     let rig = showing(with_devices());
@@ -654,6 +687,7 @@ fn choosing_the_systems_default_sets_no_device() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn buffer_length_let_go_of_is_set_in_milliseconds() {
     let rig = showing(with_devices());
@@ -669,6 +703,7 @@ fn buffer_length_let_go_of_is_set_in_milliseconds() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn choosing_album_loudness_sets_replay_gain_to_album() {
     let rig = showing(with_devices());
@@ -684,6 +719,7 @@ fn choosing_album_loudness_sets_replay_gain_to_album() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn moving_the_pre_amplification_sets_it_in_decibels() {
     let rig = showing(with_devices());
@@ -699,6 +735,7 @@ fn moving_the_pre_amplification_sets_it_in_decibels() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn choosing_dark_colours_has_playback_core_keep_them() {
     let rig = showing(with_devices());
@@ -714,6 +751,7 @@ fn choosing_dark_colours_has_playback_core_keep_them() {
     );
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn opening_the_settings_asks_for_the_output_devices_to_be_looked_for() {
     let rig = showing(with_devices());
@@ -723,6 +761,7 @@ fn opening_the_settings_asks_for_the_output_devices_to_be_looked_for() {
     assert!(rig.commands().contains(&Command::ListDevices));
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn refresh_button_asks_for_the_output_devices_to_be_looked_for() {
     let rig = showing(with_devices());
@@ -734,6 +773,7 @@ fn refresh_button_asks_for_the_output_devices_to_be_looked_for() {
     assert_eq!(rig.commands()[before..], [Command::ListDevices]);
 }
 
+// nornheim: SOFT-34/AC5
 #[test]
 fn devices_reported_later_are_offered() {
     let rig = showing(playing());

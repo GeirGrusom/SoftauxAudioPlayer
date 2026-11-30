@@ -1193,6 +1193,7 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn play_when_stopped_starts_loading_the_first_entry() {
         let mut rig = rig(3);
@@ -1209,6 +1210,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn play_when_stopped_asks_the_library_where_the_entrys_track_is() {
         let mut rig = rig(3);
@@ -1218,6 +1220,7 @@ mod tests {
         assert_eq!(rig.shared.borrow().requests.last().unwrap().1, track(1));
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn entry_the_library_found_is_given_to_the_engine_to_play() {
         let mut rig = rig(3);
@@ -1228,6 +1231,7 @@ mod tests {
         assert_eq!(rig.calls(), [Call::Play(EntryId(1))]);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn track_started_while_loading_enters_playing() {
         let mut rig = rig(3);
@@ -1242,6 +1246,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Playing);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn track_opened_sets_the_duration_and_whether_it_can_be_sought_in() {
         let mut rig = rig(3);
@@ -1262,6 +1267,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn track_without_a_length_has_no_duration() {
         let mut rig = rig(3);
@@ -1278,6 +1284,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.duration, None);
     }
 
+    // nornheim: SOFT-20/AC5
     #[test]
     fn track_started_has_the_library_asked_for_the_entry_that_follows() {
         let mut rig = rig(3);
@@ -1287,6 +1294,7 @@ mod tests {
         assert_eq!(rig.shared.borrow().requests.last().unwrap().1, track(2));
     }
 
+    // nornheim: SOFT-20/AC5
     #[test]
     fn following_entry_the_library_found_is_given_to_the_engine_as_next() {
         let mut rig = rig(3);
@@ -1297,6 +1305,7 @@ mod tests {
         assert_eq!(rig.calls().last(), Some(&Call::SetNext(Some(EntryId(2)))));
     }
 
+    // nornheim: SOFT-20/AC5
     #[test]
     fn last_entry_starting_tells_the_engine_that_nothing_follows() {
         let mut rig = rig(1);
@@ -1306,6 +1315,7 @@ mod tests {
         assert_eq!(rig.calls().last(), Some(&Call::SetNext(None)));
     }
 
+    // nornheim: SOFT-19/AC8, SOFT-20/AC6
     #[test]
     fn entry_the_library_cannot_find_is_marked_with_the_reason() {
         let mut rig = rig(3);
@@ -1319,6 +1329,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8, SOFT-20/AC6
     #[test]
     fn entry_the_library_cannot_find_is_passed_over_for_the_one_after_it() {
         let mut rig = rig(3);
@@ -1336,6 +1347,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8, SOFT-20/AC6
     #[test]
     fn entry_the_engine_cannot_open_is_passed_over_for_the_one_after_it() {
         let mut rig = rig(3);
@@ -1350,6 +1362,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.current, Some(EntryId(2)));
     }
 
+    // nornheim: SOFT-30/AC5
     #[test]
     fn unplayable_entry_is_announced_with_a_notice() {
         let mut rig = rig(3);
@@ -1367,6 +1380,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn unplayable_last_entry_ends_in_stopped() {
         let mut rig = rig(1);
@@ -1377,6 +1391,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Stopped);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn pause_when_playing_enters_paused() {
         let mut rig = rig(3);
@@ -1387,6 +1402,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Paused);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn pause_when_playing_pauses_the_engine() {
         let mut rig = rig(3);
@@ -1397,6 +1413,7 @@ mod tests {
         assert_eq!(rig.calls().last(), Some(&Call::Pause));
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn play_when_paused_enters_playing() {
         let mut rig = rig(3);
@@ -1408,6 +1425,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Playing);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn play_when_paused_resumes_the_engine_without_loading_anything() {
         let mut rig = rig(3);
@@ -1420,6 +1438,7 @@ mod tests {
         assert_eq!(rig.calls_since(mark), [Call::Resume]);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn toggle_when_playing_pauses() {
         let mut rig = rig(3);
@@ -1430,6 +1449,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Paused);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn toggle_when_stopped_starts_loading() {
         let mut rig = rig(3);
@@ -1439,6 +1459,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Loading);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn seek_when_playing_tells_the_engine_the_position_in_frames() {
         let mut rig = rig(3);
@@ -1449,6 +1470,7 @@ mod tests {
         assert_eq!(rig.calls().last(), Some(&Call::Seek(96_000)));
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn seek_moves_the_published_position_at_once() {
         let mut rig = rig(3);
@@ -1459,6 +1481,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.position, 2 * SECOND);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn seek_when_paused_stays_paused() {
         let mut rig = rig(3);
@@ -1470,6 +1493,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.state, PlayState::Paused);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn seek_beyond_the_end_goes_to_the_end() {
         let mut rig = rig(3);
@@ -1480,6 +1504,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.position, 100 * SECOND);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn seek_in_a_track_that_cannot_be_sought_in_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1502,6 +1527,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn boundary_makes_the_prepared_entry_current_and_stays_playing() {
         let mut rig = rig(3);
@@ -1523,6 +1549,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn boundary_gives_the_new_current_entry_the_duration_it_was_opened_with() {
         let mut rig = rig(3);
@@ -1547,6 +1574,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn boundary_needs_no_instruction_to_the_engine_but_the_entry_after() {
         let mut rig = rig(3);
@@ -1563,6 +1591,7 @@ mod tests {
         assert_eq!(rig.calls_since(mark), [Call::SetNext(Some(EntryId(3)))]);
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn end_of_audio_when_playing_enters_stopped_at_the_start_of_the_current_entry() {
         let mut rig = rig(1);
@@ -1580,6 +1609,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn end_of_audio_with_an_entry_still_to_come_starts_loading_that_entry() {
         let mut rig = rig(3);
@@ -1597,6 +1627,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-20/AC6
     #[test]
     fn end_of_audio_passes_over_an_entry_already_found_unplayable() {
         let mut rig = rig(3);
@@ -1608,6 +1639,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.current, Some(EntryId(3)));
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn stop_when_playing_enters_stopped_at_the_start_of_the_current_entry() {
         let mut rig = rig(3);
@@ -1626,6 +1658,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn stop_stops_the_engine() {
         let mut rig = rig(3);
@@ -1636,6 +1669,7 @@ mod tests {
         assert!(rig.calls().contains(&Call::Stop));
     }
 
+    // nornheim: SOFT-19/AC8
     #[test]
     fn play_after_stop_loads_the_entry_that_was_current() {
         let mut rig = rig(3);
@@ -1652,6 +1686,7 @@ mod tests {
         assert_eq!(rig.core.state().transport.current, Some(EntryId(2)));
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn play_entry_starts_loading_that_entry() {
         let mut rig = rig(3);
@@ -1669,6 +1704,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC11
     #[test]
     fn pause_when_stopped_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1679,6 +1715,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC11
     #[test]
     fn command_that_does_not_apply_publishes_no_change() {
         let mut rig = rig(3);
@@ -1690,6 +1727,7 @@ mod tests {
         assert_eq!(rig.published(), []);
     }
 
+    // nornheim: SOFT-19/AC11
     #[test]
     fn play_entry_that_is_not_in_the_queue_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1701,6 +1739,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC11
     #[test]
     fn play_with_an_empty_queue_leaves_the_state_as_it_was() {
         let mut rig = rig(0);
@@ -1711,6 +1750,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn library_answer_that_arrives_after_stop_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1723,6 +1763,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn library_answer_that_arrives_after_stop_gives_the_engine_nothing_to_play() {
         let mut rig = rig(3);
@@ -1735,6 +1776,7 @@ mod tests {
         assert_eq!(rig.calls_since(mark), []);
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn library_answer_for_an_entry_since_replaced_by_another_is_not_played() {
         let mut rig = rig(3);
@@ -1751,6 +1793,7 @@ mod tests {
         assert_eq!(rig.calls_since(mark), []);
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn report_that_a_track_started_which_is_not_current_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1766,6 +1809,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn end_of_audio_while_loading_another_track_leaves_the_state_as_it_was() {
         let mut rig = rig(3);
@@ -1778,6 +1822,7 @@ mod tests {
         assert_eq!(rig.core.state(), &before);
     }
 
+    // nornheim: SOFT-30/AC5
     #[test]
     fn dropout_is_announced_with_what_it_is_put_down_to() {
         let mut rig = rig(1);
@@ -1797,6 +1842,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC2
     #[test]
     fn subscriber_is_sent_the_whole_state_when_it_subscribes() {
         let mut rig = rig(2);
@@ -1810,6 +1856,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC2
     #[test]
     fn subscriber_is_sent_the_transport_when_the_transport_changes() {
         let mut rig = rig(3);
@@ -1822,6 +1869,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC2
     #[test]
     fn subscriber_is_sent_the_queue_when_tracks_are_added() {
         let mut rig = rig(1);
@@ -1834,6 +1882,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-20/AC1
     #[test]
     fn tracks_added_become_entries_with_ids_of_their_own_at_the_end_of_the_queue() {
         let mut rig = rig(2);
@@ -1851,6 +1900,7 @@ mod tests {
         assert_eq!(ids, [1, 2, 3, 4]);
     }
 
+    // nornheim: SOFT-20/AC5
     #[test]
     fn track_added_while_the_last_entry_plays_is_prepared_to_follow_it() {
         let mut rig = rig(1);
@@ -1862,6 +1912,7 @@ mod tests {
         assert_eq!(rig.calls().last(), Some(&Call::SetNext(Some(EntryId(2)))));
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn volume_is_passed_to_the_engine_and_published() {
         let mut rig = rig(0);
@@ -1889,6 +1940,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn audio_settings_are_passed_to_the_engine_and_published() {
         let mut rig = rig(0);
@@ -1905,6 +1957,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn buffer_length_below_the_shortest_is_brought_up_to_the_shortest() {
         let mut rig = rig(0);
@@ -1917,6 +1970,7 @@ mod tests {
         assert_eq!(rig.core.state().audio.buffer_ms, 50);
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn pre_amplification_above_the_most_is_brought_down_to_the_most() {
         let mut rig = rig(0);
@@ -1929,6 +1983,7 @@ mod tests {
         assert_eq!(rig.core.state().audio.preamp_db, 15.0);
     }
 
+    // nornheim: SOFT-38/AC6
     #[test]
     fn player_started_without_an_audio_output_announces_it_with_the_reason() {
         let mut rig = rig(0);
@@ -1945,6 +2000,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn list_devices_asks_the_engine_for_the_output_devices() {
         let mut rig = rig(0);
@@ -1954,6 +2010,7 @@ mod tests {
         assert_eq!(rig.calls(), [Call::ListDevices]);
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn output_devices_reported_are_published() {
         let mut rig = rig(0);
@@ -1968,6 +2025,7 @@ mod tests {
         assert_eq!(rig.published(), [Change::Devices(devices)]);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn volume_above_full_is_brought_down_to_full() {
         let mut rig = rig(0);
@@ -1978,6 +2036,7 @@ mod tests {
         assert_eq!(rig.core.state().output.volume, 1.0);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn mute_is_passed_to_the_engine() {
         let mut rig = rig(0);
@@ -1987,6 +2046,7 @@ mod tests {
         assert_eq!(rig.calls(), [Call::SetMuted(true)]);
     }
 
+    // nornheim: SOFT-19
     #[test]
     fn tick_while_playing_publishes_the_engines_position() {
         let mut rig = rig(3);
@@ -2001,6 +2061,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC12
     #[test]
     fn tick_with_a_position_for_another_entry_leaves_the_state_as_it_was() {
         let mut rig = rig(3);

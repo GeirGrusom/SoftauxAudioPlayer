@@ -70,6 +70,7 @@ fn drawn(outcome: &FrameOutcome) -> bool {
 
 // GPU memory
 
+// nornheim: SOFT-28/AC7
 #[test]
 fn texture_that_would_pass_the_gpu_memory_budget_is_refused_for_that_call() {
     let mut rig = rig(Mode::Greedy);
@@ -87,6 +88,7 @@ fn texture_that_would_pass_the_gpu_memory_budget_is_refused_for_that_call() {
     assert_eq!(refused, ["gpu-device.create-texture"]);
 }
 
+// nornheim: SOFT-28/AC7
 #[test]
 fn gpu_memory_in_use_stops_at_what_fits_the_budget() {
     let mut rig = rig(Mode::Greedy);
@@ -99,6 +101,7 @@ fn gpu_memory_in_use_stops_at_what_fits_the_budget() {
     assert_eq!(rig.supervised.gpu_memory_used(), 3 * texture + 16);
 }
 
+// nornheim: SOFT-28/AC7
 #[test]
 fn plugin_at_its_gpu_memory_budget_still_draws_with_what_it_has() {
     let mut rig = rig(Mode::Greedy);
@@ -113,6 +116,7 @@ fn plugin_at_its_gpu_memory_budget_still_draws_with_what_it_has() {
     assert!(error <= Some(1), "the pixel was {middle:?}");
 }
 
+// nornheim: SOFT-28/AC7
 #[test]
 fn another_user_of_the_device_creates_a_texture_while_a_plugin_is_at_its_budget() {
     let mut rig = rig(Mode::Greedy);
@@ -129,6 +133,7 @@ fn another_user_of_the_device_creates_a_texture_while_a_plugin_is_at_its_budget(
 
 // Time
 
+// nornheim: SOFT-28/AC2
 #[test]
 fn cpu_time_of_a_frame_is_measured() {
     let mut rig = rig(Mode::Slow);
@@ -142,6 +147,7 @@ fn cpu_time_of_a_frame_is_measured() {
     );
 }
 
+// nornheim: SOFT-28/AC2
 #[test]
 fn gpu_time_of_a_frame_is_measured_once_the_gpu_has_finished_it() {
     let mut rig = rig(Mode::Good);
@@ -165,6 +171,7 @@ fn tight() -> Budgets {
     }
 }
 
+// nornheim: SOFT-28/AC8
 #[test]
 fn frame_after_one_that_was_over_its_cpu_budget_is_dropped() {
     let mut rig = rig_with(Mode::Slow, tight(), common::patient());
@@ -173,6 +180,7 @@ fn frame_after_one_that_was_over_its_cpu_budget_is_dropped() {
     assert_eq!(rig.frame(), FrameOutcome::Dropped);
 }
 
+// nornheim: SOFT-28/AC8
 #[test]
 fn visualizer_that_stays_over_budget_is_stopped_as_over_budget() {
     let mut rig = rig_with(Mode::Slow, tight(), common::patient());
@@ -188,6 +196,7 @@ fn visualizer_that_stays_over_budget_is_stopped_as_over_budget() {
     );
 }
 
+// nornheim: SOFT-28
 #[test]
 fn visualizer_within_budget_has_every_frame_drawn() {
     let mut rig = rig(Mode::Good);
@@ -199,6 +208,7 @@ fn visualizer_within_budget_has_every_frame_drawn() {
 
 // Faults
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn visualizer_that_traps_is_stopped_as_trapped() {
     let mut rig = rig(Mode::Trap);
@@ -211,6 +221,7 @@ fn visualizer_that_traps_is_stopped_as_trapped() {
     );
 }
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn visualizer_that_hangs_is_stopped_at_its_time_limit() {
     let times = VisualizerTimes {
@@ -225,6 +236,7 @@ fn visualizer_that_hangs_is_stopped_at_its_time_limit() {
     );
 }
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn visualizer_that_keeps_making_calls_that_are_not_valid_is_stopped_naming_the_call() {
     let budgets = Budgets {
@@ -241,6 +253,7 @@ fn visualizer_that_keeps_making_calls_that_are_not_valid_is_stopped_naming_the_c
     assert_eq!(error.call, "gpu-device.create-bind-group");
 }
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn stopped_visualizer_gives_the_reason_for_every_later_frame() {
     let mut rig = rig(Mode::Trap);
@@ -249,6 +262,7 @@ fn stopped_visualizer_gives_the_reason_for_every_later_frame() {
     assert_eq!(rig.frame(), first);
 }
 
+// nornheim: SOFT-28/AC10
 #[test]
 fn stopped_visualizer_has_no_gpu_memory_attributed_to_it() {
     let mut rig = rig(Mode::Greedy);
@@ -260,6 +274,7 @@ fn stopped_visualizer_has_no_gpu_memory_attributed_to_it() {
     assert_eq!(rig.supervised.gpu_memory_used(), 0);
 }
 
+// nornheim: SOFT-28/AC10
 #[test]
 fn textures_of_a_stopped_visualizer_are_given_back_to_the_device() {
     let mut rig = rig(Mode::Greedy);

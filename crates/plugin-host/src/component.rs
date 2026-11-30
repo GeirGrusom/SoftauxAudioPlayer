@@ -202,6 +202,7 @@ mod tests {
         Manifest::parse(fixture.manifest()).unwrap()
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn dsp_fixture_passes_for_its_own_manifest() {
         assert_eq!(
@@ -210,6 +211,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn decoder_fixture_that_imports_the_input_stream_passes() {
         assert_eq!(
@@ -221,6 +223,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC3
     #[test]
     fn component_importing_wasi_is_rejected_naming_the_import_and_the_usual_cause() {
         assert_eq!(
@@ -236,6 +239,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC3
     #[test]
     fn decoder_component_under_a_dsp_manifest_is_rejected_naming_both_kinds() {
         assert_eq!(
@@ -247,6 +251,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn manifest_version_differing_from_the_component_is_rejected_naming_both() {
         let mut manifest = manifest(Fixture::Gain);
@@ -261,6 +266,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC7
     #[test]
     fn plugin_version_the_host_does_not_implement_is_rejected_naming_both() {
         assert_eq!(
@@ -276,6 +282,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn bytes_that_are_not_a_component_are_rejected_as_not_a_component() {
         let result = check_component(&manifest(Fixture::Gain), b"\0asm but not really");
@@ -283,11 +290,13 @@ mod tests {
         assert!(matches!(result, Err(ComponentError::NotAComponent(_))));
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn foreign_import_that_is_not_wasi_gets_no_hint() {
         assert_eq!(hint_for(&["vendor:thing/secret".to_owned()]), "");
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn host_interface_version_is_the_version_of_the_wit_package() {
         let wit = include_str!("../../../wit/types.wit");

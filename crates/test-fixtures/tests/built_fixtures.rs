@@ -41,36 +41,43 @@ fn package_entries(fixture: Fixture) -> Vec<String> {
         .collect()
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn gain_component_exports_the_dsp_interface() {
     assert_eq!(exports(Fixture::Gain), [DSP]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn faulty_dsp_component_exports_the_dsp_interface() {
     assert_eq!(exports(Fixture::FaultyDsp), [DSP]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn pcm_decoder_component_exports_the_decoder_interface() {
     assert_eq!(exports(Fixture::PcmDecoder), [DECODER]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn tone_decoder_component_exports_the_decoder_interface() {
     assert_eq!(exports(Fixture::ToneDecoder), [DECODER]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn faulty_decoder_component_exports_the_decoder_interface() {
     assert_eq!(exports(Fixture::FaultyDecoder), [DECODER]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn gain_component_imports_only_the_shared_types() {
     assert_eq!(imports(Fixture::Gain), ["softaux:plugin/types@0.1.0"]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn pcm_decoder_component_imports_the_input_stream_and_the_shared_types() {
     assert_eq!(
@@ -79,6 +86,7 @@ fn pcm_decoder_component_imports_the_input_stream_and_the_shared_types() {
     );
 }
 
+// nornheim: SOFT-5/AC4
 #[test]
 fn extra_import_component_imports_a_wasi_interface() {
     assert_eq!(
@@ -90,6 +98,7 @@ fn extra_import_component_imports_a_wasi_interface() {
     );
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn package_holds_the_manifest_and_the_component() {
     let mut entries = package_entries(Fixture::Gain);
@@ -98,6 +107,7 @@ fn package_holds_the_manifest_and_the_component() {
     assert_eq!(entries, ["manifest.toml", "plugin.wasm"]);
 }
 
+// nornheim: SOFT-5/AC6
 #[test]
 fn package_of_a_fixture_with_assets_holds_them_under_assets() {
     let mut entries = package_entries(Fixture::HostCalls);
@@ -106,6 +116,7 @@ fn package_of_a_fixture_with_assets_holds_them_under_assets() {
     assert_eq!(entries, ["assets/data.bin", "manifest.toml", "plugin.wasm"]);
 }
 
+// nornheim: SOFT-5
 #[test]
 fn host_calls_component_imports_the_host_interface() {
     assert_eq!(
@@ -114,6 +125,7 @@ fn host_calls_component_imports_the_host_interface() {
     );
 }
 
+// nornheim: SOFT-5
 #[test]
 fn fixture_id_is_the_id_in_its_manifest() {
     let ids_in_manifests = Fixture::ALL.map(|fixture| {

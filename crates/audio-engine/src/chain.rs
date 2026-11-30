@@ -842,6 +842,7 @@ mod tests {
         ((frame + 1) as f32 / FADE_FRAMES as f32).min(1.0)
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn empty_chain_leaves_a_block_as_it_is() {
         let mut rig = rig();
@@ -849,6 +850,7 @@ mod tests {
         assert_eq!(rig.run(&signal(600)), signal(600));
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn slot_entering_the_chain_fades_from_its_delayed_input_to_its_plugins_output() {
         let mut rig = rig();
@@ -865,6 +867,7 @@ mod tests {
         assert_eq!(output, expected);
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn slot_entering_a_chain_that_is_settled_outputs_what_its_plugin_produces_from_the_first_frame()
     {
@@ -877,6 +880,7 @@ mod tests {
         assert_eq!(rig.run(&signal(600)), gain::reference(&signal(600), 1, 0.5));
     }
 
+    // nornheim: SOFT-14
     #[test]
     fn slot_leaving_a_chain_that_is_settled_is_handed_back_at_once() {
         let mut rig = rig();
@@ -890,6 +894,7 @@ mod tests {
         assert_eq!(rig.run(&signal(600)), signal(600));
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn reason_for_a_plugin_slower_than_real_time_says_how_much_of_a_blocks_time_it_takes() {
         assert_eq!(
@@ -898,6 +903,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC11
     #[test]
     fn reason_for_samples_that_are_not_numbers_says_how_many_the_last_block_had() {
         assert_eq!(
@@ -907,6 +913,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15
     #[test]
     fn reason_for_blocks_of_the_wrong_length_says_how_long_the_last_was() {
         assert_eq!(
@@ -916,6 +923,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn slot_that_has_faded_in_outputs_what_its_plugin_produces() {
         let mut rig = rig();
@@ -930,6 +938,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn two_slots_pass_the_block_through_both_plugins_in_series() {
         let mut rig = rig();
@@ -953,6 +962,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC18
     #[test]
     fn bypassed_slot_outputs_its_input_delayed_by_the_plugins_latency() {
         let mut rig = rig();
@@ -964,6 +974,7 @@ mod tests {
         assert_eq!(output, delayed(&signal(1000)));
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn bypassing_a_slot_fades_from_its_plugins_output_to_its_delayed_input() {
         let mut rig = rig();
@@ -985,6 +996,7 @@ mod tests {
         assert_eq!(output, expected);
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn slot_taken_out_of_bypass_fades_back_to_its_plugins_output() {
         let mut rig = rig();
@@ -1002,6 +1014,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-14/AC11
     #[test]
     fn slot_removed_from_the_chain_is_handed_back_once_it_has_faded_out() {
         let mut rig = rig();
@@ -1015,6 +1028,7 @@ mod tests {
         assert_eq!(rig.retired_slots(), [7]);
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn slot_removed_from_the_chain_stays_in_it_while_it_fades_out() {
         let mut rig = rig();
@@ -1028,6 +1042,7 @@ mod tests {
         assert_eq!(rig.chain.order().collect::<Vec<_>>(), [7]);
     }
 
+    // nornheim: SOFT-14/AC8
     #[test]
     fn chain_with_its_only_slot_removed_passes_blocks_as_they_are() {
         let mut rig = rig();
@@ -1040,6 +1055,7 @@ mod tests {
         assert_eq!(rig.run(&signal(300)), signal(300));
     }
 
+    // nornheim: SOFT-14/AC11
     #[test]
     fn update_that_has_been_applied_is_handed_back() {
         let mut rig = rig();
@@ -1050,6 +1066,7 @@ mod tests {
         assert!(matches!(rig.retired.pop(), Ok(Retired::Update(_))));
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn update_is_in_progress_until_the_slots_leaving_have_faded_out() {
         let mut rig = rig();
@@ -1064,6 +1081,7 @@ mod tests {
         assert_eq!((during, rig.chain.is_updating()), (true, false));
     }
 
+    // nornheim: SOFT-14/AC17
     #[test]
     fn slots_given_in_another_order_end_up_in_that_order() {
         let mut rig = rig();
@@ -1080,6 +1098,7 @@ mod tests {
         assert_eq!(rig.chain.order().collect::<Vec<_>>(), [2, 1]);
     }
 
+    // nornheim: SOFT-14
     #[test]
     fn slot_added_between_two_others_takes_its_place_between_them() {
         let mut rig = rig();
@@ -1100,6 +1119,7 @@ mod tests {
         assert_eq!(rig.chain.order().collect::<Vec<_>>(), [1, 3, 2]);
     }
 
+    // nornheim: SOFT-14/AC12
     #[test]
     fn parameter_change_reaches_the_plugin_with_the_next_block() {
         let mut rig = rig();
@@ -1123,6 +1143,7 @@ mod tests {
         assert_eq!(output, expected);
     }
 
+    // nornheim: SOFT-14/AC18
     #[test]
     fn latency_of_the_chain_is_the_sum_of_its_slots_latencies() {
         let mut rig = rig();
@@ -1136,6 +1157,7 @@ mod tests {
         assert_eq!(rig.chain.latency_frames(), 2 * gain::LATENCY_FRAMES);
     }
 
+    // nornheim: SOFT-14/AC19
     #[test]
     fn tail_of_the_chain_is_the_longest_tail_of_a_slot_in_use() {
         let mut rig = rig();
@@ -1152,6 +1174,7 @@ mod tests {
         assert_eq!(rig.chain.tail_frames(), gain::TAIL_FRAMES);
     }
 
+    // nornheim: SOFT-14/AC19
     #[test]
     fn tail_of_a_chain_whose_slots_are_all_bypassed_is_zero() {
         let mut rig = rig();
@@ -1162,6 +1185,7 @@ mod tests {
         assert_eq!(rig.chain.tail_frames(), 0);
     }
 
+    // nornheim: SOFT-15/AC8
     #[test]
     fn slot_whose_plugin_traps_passes_its_input_once_the_fade_is_over() {
         let mut rig = rig();
@@ -1173,6 +1197,7 @@ mod tests {
         assert_eq!(output[FADE_FRAMES..], signal(1000)[FADE_FRAMES..]);
     }
 
+    // nornheim: SOFT-15/AC8
     #[test]
     fn slot_whose_plugin_fails_fades_from_its_last_output_to_its_input() {
         let mut rig = rig();
@@ -1195,6 +1220,7 @@ mod tests {
         assert_eq!(output, expected);
     }
 
+    // nornheim: SOFT-15/AC8
     #[test]
     fn slot_whose_plugin_traps_is_reported_as_failed_with_the_reason() {
         let mut rig = rig();
@@ -1212,6 +1238,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-15/AC11
     #[test]
     fn block_a_plugin_returned_unusable_is_reported_with_what_was_wrong() {
         let mut rig = rig();
@@ -1229,6 +1256,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC8
     #[test]
     fn slots_after_a_failed_one_keep_processing() {
         let mut rig = rig();
@@ -1253,6 +1281,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC10
     #[test]
     fn call_that_does_not_return_fails_the_slot_with_the_time_limit() {
         let limit = Duration::from_millis(30);
@@ -1271,6 +1300,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC12
     #[test]
     fn plugin_asking_for_memory_while_processing_fails_the_slot_for_that_reason() {
         let mut rig = rig();
@@ -1288,6 +1318,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-15/AC11
     #[test]
     fn plugin_returning_unusable_output_block_after_block_is_switched_off_for_that_reason() {
         let mut rig = rig();
@@ -1307,6 +1338,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC11
     #[test]
     fn plugin_returning_unusable_output_is_left_on_for_fewer_blocks_than_the_limit() {
         let mut rig = rig();
@@ -1324,6 +1356,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC11
     #[test]
     fn slot_switched_off_for_unusable_output_passes_its_input_once_faded_out() {
         let mut rig = rig();
@@ -1336,6 +1369,7 @@ mod tests {
         assert_eq!(output[faded..], signal(faded + 500)[faded..]);
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn plugin_slower_than_real_time_block_after_block_is_switched_off_as_over_budget() {
         let mut rig = rig();
@@ -1353,6 +1387,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn plugin_slower_than_real_time_is_left_on_for_fewer_blocks_than_the_limit() {
         let mut rig = rig();
@@ -1364,6 +1399,7 @@ mod tests {
         assert_eq!(rig.events(), []);
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn slot_switched_off_as_over_budget_passes_its_input_once_faded_out() {
         let mut rig = rig();
@@ -1376,6 +1412,7 @@ mod tests {
         assert_eq!(output[faded..], signal(faded + 500)[faded..]);
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn chain_slower_than_real_time_under_pressure_has_its_slowest_slot_switched_off_at_once() {
         let mut rig = rig();
@@ -1397,6 +1434,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-15/AC9
     #[test]
     fn chain_faster_than_real_time_under_pressure_keeps_all_its_slots() {
         let mut rig = rig();
@@ -1409,6 +1447,7 @@ mod tests {
         assert_eq!(rig.events(), []);
     }
 
+    // nornheim: SOFT-14/AC15
     #[test]
     fn load_names_the_slot_that_takes_the_most_time() {
         let mut rig = rig();
@@ -1423,6 +1462,7 @@ mod tests {
         assert!(matches!(rig.chain.load().slowest, Some((2, load)) if load > 0.25));
     }
 
+    // nornheim: SOFT-14
     #[test]
     fn load_of_an_empty_chain_is_zero_with_no_slowest_slot() {
         let rig = rig();
@@ -1430,6 +1470,7 @@ mod tests {
         assert_eq!(rig.chain.load(), ChainLoad::default());
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn output_after_a_reset_is_that_of_a_chain_that_has_heard_nothing() {
         let mut rig = rig();
@@ -1443,6 +1484,7 @@ mod tests {
         assert_eq!(output, gain::reference(&signal(600), 1, 0.5));
     }
 
+    // nornheim: SOFT-14/AC11
     #[test]
     fn clearing_the_chain_hands_back_every_slot() {
         let mut rig = rig();

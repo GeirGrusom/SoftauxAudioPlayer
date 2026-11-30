@@ -184,6 +184,7 @@ mod tests {
             .map(|decoder| decoder.id.clone())
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn decoder_that_lists_the_extension_and_accepts_the_file_is_chosen() {
         let registry = DecoderRegistry::new(vec![
@@ -197,6 +198,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn extension_is_matched_without_regard_to_case() {
         let registry = DecoderRegistry::new(vec![decoder("flac", Origin::Bundled, &["flac"])]);
@@ -207,6 +209,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn decoder_answering_certain_wins_over_one_answering_possible() {
         let registry = DecoderRegistry::new(vec![
@@ -224,6 +227,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn between_equal_answers_the_bundled_decoder_is_chosen() {
         let registry = DecoderRegistry::new(vec![
@@ -244,6 +248,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn between_equal_answers_the_listeners_preference_overrides_bundled_first() {
         let mut registry = DecoderRegistry::new(vec![
@@ -265,6 +270,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn better_answer_wins_over_the_listeners_preference() {
         let mut registry = DecoderRegistry::new(vec![
@@ -283,6 +289,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn decoder_listing_the_extension_wins_over_a_better_answer_from_one_that_does_not() {
         let registry = DecoderRegistry::new(vec![
@@ -303,6 +310,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC10
     #[test]
     fn file_whose_extension_no_decoder_lists_goes_to_the_decoder_whose_probe_accepts_it() {
         let registry = DecoderRegistry::new(vec![
@@ -316,6 +324,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn file_rejected_by_the_decoder_listing_its_extension_goes_to_another_that_accepts_it() {
         let registry = DecoderRegistry::new(vec![
@@ -329,6 +338,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC10
     #[test]
     fn file_without_an_extension_goes_to_the_decoder_whose_probe_accepts_it() {
         let registry = DecoderRegistry::new(vec![decoder("flac", Origin::Bundled, &["flac"])]);
@@ -339,6 +349,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn file_no_decoder_accepts_gets_no_decoder() {
         let registry = DecoderRegistry::new(vec![decoder("flac", Origin::Bundled, &["flac"])]);
@@ -346,6 +357,7 @@ mod tests {
         assert_eq!(chosen(&registry, Some("flac"), &[]), None);
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn disabled_decoder_is_passed_over_for_an_enabled_one() {
         let mut registry = DecoderRegistry::new(vec![
@@ -364,6 +376,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC5
     #[test]
     fn supported_extensions_list_each_extension_with_its_format_names() {
         let registry = DecoderRegistry::new(vec![
@@ -387,6 +400,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC5
     #[test]
     fn supported_extensions_leave_out_those_of_a_disabled_decoder() {
         let mut registry = DecoderRegistry::new(vec![
@@ -400,6 +414,7 @@ mod tests {
         assert_eq!(extensions, ["flac"]);
     }
 
+    // nornheim: SOFT-9/AC5
     #[test]
     fn re_enabled_decoder_has_its_extensions_listed_again() {
         let mut registry = DecoderRegistry::new(vec![decoder("mp3", Origin::Bundled, &["mp3"])]);

@@ -39,6 +39,7 @@ mod tests {
 
     use super::*;
 
+    // nornheim: SOFT-24/AC6
     #[test]
     fn track_whose_file_is_there_resolves_to_itself() {
         let directory = TempDir::new().unwrap();
@@ -51,6 +52,7 @@ mod tests {
         assert_eq!(resolve(&track), Ok(track));
     }
 
+    // nornheim: SOFT-24/AC6
     #[test]
     fn track_whose_file_is_gone_is_unplayable_as_missing() {
         let directory = TempDir::new().unwrap();
@@ -60,6 +62,7 @@ mod tests {
         assert_eq!(resolved, Err(Unplayable::Missing));
     }
 
+    // nornheim: SOFT-24/AC6
     #[test]
     fn track_that_is_a_folder_is_unplayable_as_not_a_file() {
         let directory = TempDir::new().unwrap();
@@ -69,6 +72,7 @@ mod tests {
         assert_eq!(resolved, Err(Unplayable::NotAFile));
     }
 
+    // nornheim: SOFT-24/AC6
     #[cfg(unix)]
     #[test]
     fn track_whose_file_may_not_be_read_is_unplayable_for_lack_of_permission() {
@@ -83,6 +87,7 @@ mod tests {
         assert_eq!(resolved, Err(Unplayable::NoPermission));
     }
 
+    // nornheim: SOFT-24/AC6, SOFT-24/AC8
     #[cfg(unix)]
     #[test]
     fn track_whose_file_name_is_not_unicode_resolves_to_itself() {

@@ -59,6 +59,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
+// nornheim: SOFT-12/AC12
 #[test]
 fn a_run_of_callbacks_through_underrun_and_recovery_makes_no_allocation() {
     let (mut rendered, consumer) = rtrb::RingBuffer::new(1 << 16);

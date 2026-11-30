@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 use common::{decoder_tags, pcm_file};
 
+// nornheim: SOFT-25
 #[test]
 fn tags_of_a_file_are_read_through_the_decoder_that_opens_it() {
     let directory = TempDir::new().unwrap();
@@ -36,6 +37,7 @@ fn tags_of_a_file_are_read_through_the_decoder_that_opens_it() {
     );
 }
 
+// nornheim: SOFT-25
 #[test]
 fn duration_of_a_file_comes_from_what_the_decoder_says_about_it() {
     let directory = TempDir::new().unwrap();
@@ -50,6 +52,7 @@ fn duration_of_a_file_comes_from_what_the_decoder_says_about_it() {
     );
 }
 
+// nornheim: SOFT-25/AC6
 #[test]
 fn picture_stored_in_a_file_is_read_as_its_front_cover() {
     let directory = TempDir::new().unwrap();
@@ -71,6 +74,7 @@ fn picture_stored_in_a_file_is_read_as_its_front_cover() {
     );
 }
 
+// nornheim: SOFT-25/AC12
 #[test]
 fn file_whose_decoder_fails_to_open_it_gives_the_reason_instead_of_tags() {
     let directory = TempDir::new().unwrap();
@@ -88,6 +92,7 @@ fn file_whose_decoder_fails_to_open_it_gives_the_reason_instead_of_tags() {
     );
 }
 
+// nornheim: SOFT-25/AC12
 #[test]
 fn file_whose_tags_cannot_be_read_still_resolves_for_playback() {
     let directory = TempDir::new().unwrap();
@@ -103,6 +108,7 @@ fn file_whose_tags_cannot_be_read_still_resolves_for_playback() {
     assert_eq!(resolve(&track), Ok(track));
 }
 
+// nornheim: SOFT-25
 #[test]
 fn file_no_decoder_accepts_gives_the_reason_instead_of_tags() {
     let directory = TempDir::new().unwrap();

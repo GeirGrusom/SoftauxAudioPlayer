@@ -290,6 +290,7 @@ mod tests {
         false
     }
 
+    // nornheim: SOFT-19/AC7
     #[test]
     fn engine_is_made_on_the_control_thread() {
         let seen = Arc::new(Mutex::new(Seen::default()));
@@ -304,6 +305,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-19/AC7
     #[test]
     fn commands_sent_to_the_control_thread_lead_to_playing_being_published() {
         let seen = Arc::new(Mutex::new(Seen::default()));
@@ -316,6 +318,7 @@ mod tests {
         assert!(wait_for(&changes, PlayState::Playing));
     }
 
+    // nornheim: SOFT-19/AC7
     #[test]
     fn entry_played_through_the_control_thread_reaches_the_engine() {
         let seen = Arc::new(Mutex::new(Seen::default()));

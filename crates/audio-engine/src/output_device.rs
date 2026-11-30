@@ -170,6 +170,7 @@ mod tests {
         Box::new(|_| unreachable!("the fake host never asks for callbacks"))
     }
 
+    // nornheim: SOFT-12/AC1
     #[test]
     fn open_returns_the_format_of_the_device() {
         let mut rig = rig();
@@ -177,6 +178,7 @@ mod tests {
         assert_eq!(rig.device.open(no_callback()), Ok(FORMAT));
     }
 
+    // nornheim: SOFT-12
     #[test]
     fn opening_again_leaves_one_stream_open() {
         let mut rig = rig();
@@ -187,6 +189,7 @@ mod tests {
         assert_eq!(rig.open_streams.get(), 1);
     }
 
+    // nornheim: SOFT-12/AC7
     #[test]
     fn device_is_closed_once_playback_has_been_stopped_for_the_idle_period() {
         let mut rig = rig();
@@ -199,6 +202,7 @@ mod tests {
         assert_eq!(rig.open_streams.get(), 0);
     }
 
+    // nornheim: SOFT-12/AC7
     #[test]
     fn device_stays_open_while_playback_has_been_stopped_for_less_than_the_idle_period() {
         let mut rig = rig();
@@ -212,6 +216,7 @@ mod tests {
         assert_eq!(rig.open_streams.get(), 1);
     }
 
+    // nornheim: SOFT-12/AC7
     #[test]
     fn device_stays_open_when_playback_resumed_before_the_idle_period_ended() {
         let mut rig = rig();
@@ -225,6 +230,7 @@ mod tests {
         assert_eq!(rig.open_streams.get(), 1);
     }
 
+    // nornheim: SOFT-12/AC7
     #[test]
     fn idle_period_is_counted_from_the_first_time_playback_was_reported_stopped() {
         let mut rig = rig();
@@ -238,6 +244,7 @@ mod tests {
         assert_eq!(rig.open_streams.get(), 0);
     }
 
+    // nornheim: SOFT-12
     #[test]
     fn format_of_a_closed_device_is_none() {
         let mut rig = rig();
@@ -248,6 +255,7 @@ mod tests {
         assert_eq!(rig.device.format(), None);
     }
 
+    // nornheim: SOFT-12/AC1
     #[test]
     fn device_chosen_is_the_one_asked_for_at_the_next_open() {
         let mut rig = rig();

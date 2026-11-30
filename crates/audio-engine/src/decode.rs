@@ -677,6 +677,7 @@ impl Worker {
 mod progress_tests {
     use super::*;
 
+    // nornheim: SOFT-13/AC17
     #[test]
     fn decoder_that_took_longer_than_the_audio_it_produced_lasts_is_named_as_slow() {
         let progress = DecodeProgress::default();
@@ -687,6 +688,7 @@ mod progress_tests {
         assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
     }
 
+    // nornheim: SOFT-13/AC17
     #[test]
     fn decoder_that_has_been_in_one_call_for_longer_than_allowed_is_named_as_slow() {
         let progress = DecodeProgress::default();
@@ -700,6 +702,7 @@ mod progress_tests {
         assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
     }
 
+    // nornheim: SOFT-13/AC17
     #[test]
     fn decoder_that_keeps_ahead_of_the_audio_it_produces_is_named_by_nobody() {
         let progress = DecodeProgress::default();
@@ -710,6 +713,7 @@ mod progress_tests {
         assert_eq!(progress.slow_decoder(), None);
     }
 
+    // nornheim: SOFT-13
     #[test]
     fn decoder_of_a_track_that_has_been_closed_is_named_by_nobody() {
         let progress = DecodeProgress::default();
@@ -1007,6 +1011,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-13/AC16
     #[test]
     fn sixteen_bit_file_in_the_output_format_reaches_the_buffer_bit_for_bit() {
         let mut rig = rig(RigOptions::default());
@@ -1021,6 +1026,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC16
     #[test]
     fn twenty_four_bit_file_in_the_output_format_reaches_the_buffer_bit_for_bit() {
         let mut rig = rig(RigOptions::default());
@@ -1035,6 +1041,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn file_at_another_rate_arrives_at_the_output_rate() {
         let mut rig = rig(RigOptions::default());
@@ -1046,6 +1053,7 @@ mod tests {
         assert_eq!(rig.stream().0.len(), 9600);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn mono_file_arrives_in_both_channels_of_a_stereo_output() {
         let mut rig = rig(RigOptions::default());
@@ -1056,6 +1064,7 @@ mod tests {
         assert_eq!(rig.stream().0, [0.25, 0.25, 0.5, 0.5]);
     }
 
+    // nornheim: SOFT-13/AC10
     #[test]
     fn synthesizing_decoder_is_given_the_output_format_and_its_audio_arrives_sample_for_sample() {
         let format = PipelineFormat {
@@ -1076,6 +1085,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC11
     #[test]
     fn source_without_a_length_keeps_producing_audio() {
         let mut rig = rig(RigOptions {
@@ -1094,6 +1104,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13
     #[test]
     fn opened_track_is_reported_with_its_decoder_and_format() {
         let mut rig = rig(RigOptions::default());
@@ -1117,6 +1128,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC14
     #[test]
     fn file_is_opened_and_its_decoder_created_on_the_decode_thread() {
         let mut rig = rig(RigOptions::default());
@@ -1131,6 +1143,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-13
     #[test]
     fn track_decoded_to_its_end_is_reported_as_decoded() {
         let mut rig = rig(RigOptions::default());
@@ -1142,6 +1155,7 @@ mod tests {
         assert_eq!(events.last(), Some(&DecodeEvent::TrackDecoded { track: 1 }));
     }
 
+    // nornheim: SOFT-16/AC7
     #[test]
     fn next_track_follows_the_current_one_without_a_frame_between_them() {
         let mut rig = rig(RigOptions::default());
@@ -1159,6 +1173,7 @@ mod tests {
         assert_eq!(rig.stream().0, as_f32(&[100, 200, 300, 400, 500, 600], 16));
     }
 
+    // nornheim: SOFT-16
     #[test]
     fn markers_place_each_track_at_its_frames_in_the_stream() {
         // A buffer smaller than the first track: the track cannot be decoded
@@ -1203,6 +1218,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn track_started_part_way_is_decoded_from_that_position() {
         let mut rig = rig(RigOptions::default());
@@ -1218,6 +1234,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn track_started_part_way_is_marked_with_its_position() {
         let mut rig = rig(RigOptions::default());
@@ -1236,6 +1253,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16/AC10
     #[test]
     fn start_position_in_a_file_at_another_rate_is_converted_to_the_files_rate() {
         let mut rig = rig(RigOptions::default());
@@ -1249,6 +1267,7 @@ mod tests {
         assert_eq!(rig.stream().0.len(), 1520 * 2);
     }
 
+    // nornheim: SOFT-16
     #[test]
     fn source_that_cannot_seek_starts_at_its_beginning_when_asked_to_start_part_way() {
         let mut rig = rig(RigOptions::default());
@@ -1263,6 +1282,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-16
     #[test]
     fn playing_another_track_marks_what_was_written_to_be_thrown_away() {
         let mut rig = rig(RigOptions {
@@ -1284,6 +1304,7 @@ mod tests {
         assert_eq!(flushes.len(), 1);
     }
 
+    // nornheim: SOFT-16
     #[test]
     fn stopping_marks_the_end_of_the_stream_at_the_flush_point() {
         let mut rig = rig(RigOptions {
@@ -1308,6 +1329,7 @@ mod tests {
         assert_eq!(flushed, ended);
     }
 
+    // nornheim: SOFT-16/AC7
     #[test]
     fn next_track_given_after_the_current_one_was_decoded_follows_it_all_the_same() {
         let mut rig = rig(RigOptions::default());
@@ -1322,6 +1344,7 @@ mod tests {
         assert_eq!(rig.read_all(), as_f32(&[100, 200, 300, 400, 500, 600], 16));
     }
 
+    // nornheim: SOFT-16
     #[test]
     fn next_track_given_after_a_stop_is_not_played() {
         let mut rig = rig(RigOptions::default());
@@ -1344,6 +1367,7 @@ mod tests {
         assert_eq!(opened, 1);
     }
 
+    // nornheim: SOFT-16/AC7
     #[test]
     fn tracks_of_different_rates_join_at_the_output_rate() {
         let mut rig = rig(RigOptions::default());
@@ -1366,6 +1390,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13
     #[test]
     fn missing_file_fails_the_track_as_a_file_error() {
         let rig = rig(RigOptions::default());
@@ -1382,6 +1407,7 @@ mod tests {
         assert!(matches!(failure_of(&events), Some(TrackFailure::File(_))));
     }
 
+    // nornheim: SOFT-13
     #[test]
     fn file_no_decoder_accepts_fails_the_track_as_no_decoder() {
         let mut rig = rig(RigOptions::default());
@@ -1393,6 +1419,7 @@ mod tests {
         assert_eq!(failure_of(&events), Some(&TrackFailure::NoDecoder));
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn open_refused_by_the_decoder_fails_the_track_with_the_decoders_error() {
         let mut rig = rig(RigOptions {
@@ -1420,6 +1447,7 @@ mod tests {
         ]
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn error_mid_track_fails_the_track_with_the_decoders_error() {
         let mut rig = rig(RigOptions {
@@ -1439,6 +1467,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn audio_decoded_before_a_fault_is_followed_directly_by_the_next_track() {
         let mut rig = rig(RigOptions {
@@ -1461,6 +1490,7 @@ mod tests {
         assert_eq!(rig.stream().0, expected);
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn trap_mid_track_fails_the_track_as_a_trap() {
         let mut rig = rig(RigOptions {
@@ -1478,6 +1508,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn malformed_block_fails_the_track_as_a_malformed_block() {
         let mut rig = rig(RigOptions {
@@ -1495,6 +1526,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn decode_call_that_does_not_return_fails_the_track_with_its_time_limit() {
         let limit = Duration::from_millis(50);
@@ -1516,6 +1548,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC12
     #[test]
     fn next_track_given_after_one_failed_to_open_follows_the_current_track() {
         // A buffer too small for the first track, so that it is still being
@@ -1539,6 +1572,7 @@ mod tests {
         assert_eq!(first_difference(&rig.stream().0, &expected), None);
     }
 
+    // nornheim: SOFT-13/AC17
     #[test]
     fn decoder_slower_than_real_time_with_the_buffer_empty_is_reported_by_name() {
         let mut rig = rig(RigOptions {

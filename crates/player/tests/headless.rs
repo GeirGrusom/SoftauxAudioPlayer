@@ -148,6 +148,7 @@ impl Setup {
     }
 }
 
+// nornheim: SOFT-19/AC6
 #[test]
 fn file_played_from_the_command_line_goes_from_loading_to_playing_to_stopped() {
     let setup = Setup::new();
@@ -166,6 +167,7 @@ fn file_played_from_the_command_line_goes_from_loading_to_playing_to_stopped() {
     );
 }
 
+// nornheim: SOFT-19/AC6
 #[test]
 fn second_file_follows_the_first_while_staying_in_playing() {
     let setup = Setup::new();
@@ -186,6 +188,7 @@ fn second_file_follows_the_first_while_staying_in_playing() {
     );
 }
 
+// nornheim: SOFT-20/AC6
 #[test]
 fn file_that_is_not_there_is_passed_over_for_the_next() {
     let setup = Setup::new();
@@ -202,6 +205,7 @@ fn file_that_is_not_there_is_passed_over_for_the_next() {
     );
 }
 
+// nornheim: SOFT-24/AC3
 #[test]
 fn folder_named_on_the_command_line_is_played_file_by_file_in_name_order() {
     let setup = Setup::new();
@@ -227,6 +231,7 @@ fn folder_named_on_the_command_line_is_played_file_by_file_in_name_order() {
     );
 }
 
+// nornheim: SOFT-19/AC6
 #[test]
 fn next_command_moves_playback_to_the_second_file() {
     let setup = Setup::new();
@@ -243,6 +248,7 @@ fn next_command_moves_playback_to_the_second_file() {
     );
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn plugin_added_to_the_chain_becomes_active_with_its_default_values() {
     let setup = Setup::new().with_plugin(Fixture::Gain);
@@ -258,6 +264,7 @@ fn plugin_added_to_the_chain_becomes_active_with_its_default_values() {
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn parameter_set_from_the_command_line_is_brought_into_the_plugins_range() {
     let setup = Setup::new().with_plugin(Fixture::Gain);
@@ -275,6 +282,7 @@ fn parameter_set_from_the_command_line_is_brought_into_the_plugins_range() {
     );
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn package_installed_from_a_file_is_listed_among_the_plugins() {
     let setup = Setup::new();
@@ -292,6 +300,7 @@ fn package_installed_from_a_file_is_listed_among_the_plugins() {
     );
 }
 
+// nornheim: SOFT-21
 #[test]
 fn file_that_is_not_a_package_is_refused_with_a_notice_naming_it() {
     let setup = Setup::new();
@@ -312,6 +321,7 @@ fn file_that_is_not_a_package_is_refused_with_a_notice_naming_it() {
     );
 }
 
+// nornheim: SOFT-21/AC6
 #[test]
 fn slot_whose_plugin_is_uninstalled_stays_in_the_chain_as_missing() {
     let setup = Setup::new().with_plugin(Fixture::Gain);
@@ -331,6 +341,7 @@ fn slot_whose_plugin_is_uninstalled_stays_in_the_chain_as_missing() {
 
 // Closing the player and starting it again
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn player_started_again_is_paused_at_the_entry_it_was_closed_on() {
     let setup = Setup::new();
@@ -348,6 +359,7 @@ fn player_started_again_is_paused_at_the_entry_it_was_closed_on() {
     );
 }
 
+// nornheim: SOFT-22/AC8
 #[test]
 fn play_after_starting_again_plays_the_entry_it_was_closed_on() {
     let setup = Setup::new();
@@ -365,6 +377,7 @@ fn play_after_starting_again_plays_the_entry_it_was_closed_on() {
     );
 }
 
+// nornheim: SOFT-22/AC1
 #[test]
 fn chain_is_active_with_its_parameter_values_after_the_player_is_started_again() {
     let setup = Setup::new().with_plugin(Fixture::Gain);
@@ -383,6 +396,7 @@ fn chain_is_active_with_its_parameter_values_after_the_player_is_started_again()
     );
 }
 
+// nornheim: SOFT-22/AC9
 #[test]
 fn saved_file_that_cannot_be_read_is_announced_when_the_player_starts() {
     let setup = Setup::new();
@@ -405,6 +419,7 @@ fn saved_file_that_cannot_be_read_is_announced_when_the_player_starts() {
 
 // A second start
 
+// nornheim: SOFT-23/AC3
 #[test]
 fn file_given_to_a_second_start_is_played_by_the_player_already_running() {
     let setup = Setup::new();
@@ -427,6 +442,7 @@ fn file_given_to_a_second_start_is_played_by_the_player_already_running() {
     );
 }
 
+// nornheim: SOFT-23
 #[test]
 fn second_start_ends_successfully_once_its_files_are_handed_over() {
     let setup = Setup::new();
@@ -447,6 +463,7 @@ fn second_start_ends_successfully_once_its_files_are_handed_over() {
 
 // Playlists
 
+// nornheim: SOFT-24/AC2, SOFT-26/AC3
 #[test]
 fn playlist_named_on_the_command_line_is_played_entry_by_entry() {
     let setup = Setup::new();
@@ -468,6 +485,7 @@ fn playlist_named_on_the_command_line_is_played_entry_by_entry() {
     );
 }
 
+// nornheim: SOFT-38/AC4
 #[test]
 fn version_names_the_commit_the_player_was_built_from() {
     // The commit as the build was told it, or as git has it here.

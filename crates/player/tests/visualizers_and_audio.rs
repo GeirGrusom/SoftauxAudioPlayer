@@ -193,6 +193,7 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
     heard[first..=last].to_vec()
 }
 
+// nornheim: SOFT-28/AC11, SOFT-29/AC10
 #[test]
 fn audio_delivered_is_the_same_with_visualizers_switched_and_misbehaving_as_with_none() {
     let reference = delivered(false);

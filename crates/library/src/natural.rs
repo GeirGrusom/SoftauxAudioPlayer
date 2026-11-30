@@ -81,6 +81,7 @@ mod tests {
         names
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn numbers_in_names_are_ordered_by_value() {
         assert_eq!(
@@ -89,6 +90,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn numbers_with_leading_zeros_are_ordered_by_value() {
         assert_eq!(
@@ -97,6 +99,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn numbers_too_long_for_an_integer_are_ordered_by_value() {
         assert_eq!(
@@ -111,6 +114,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn text_is_ordered_without_regard_to_case() {
         assert_eq!(
@@ -119,11 +123,13 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn names_that_differ_only_in_case_have_a_fixed_order() {
         assert_eq!(sorted(vec!["a.flac", "A.flac"]), ["A.flac", "a.flac"]);
     }
 
+    // nornheim: SOFT-24/AC3
     #[test]
     fn paths_are_ordered_folder_by_folder() {
         let mut paths = vec![

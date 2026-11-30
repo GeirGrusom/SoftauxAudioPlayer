@@ -125,6 +125,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-23/AC4
     #[test]
     fn media_types_are_those_of_the_enabled_decoders_in_order() {
         assert_eq!(
@@ -133,6 +134,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC4
     #[test]
     fn desktop_entry_is_written_with_the_media_types_of_the_state_received() {
         let directory = tempfile::TempDir::new().unwrap();

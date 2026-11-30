@@ -268,6 +268,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn playing_state_is_shown_with_the_current_entry_as_the_track() {
         let now = now_playing(&state());
@@ -286,6 +287,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn playing_state_is_shown_with_its_status_position_and_volume() {
         let now = now_playing(&state());
@@ -296,6 +298,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn muted_output_is_shown_as_volume_zero() {
         let mut state = state();
@@ -304,11 +307,13 @@ mod tests {
         assert_eq!(now_playing(&state).volume, 0.0);
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn repeat_all_is_shown_as_looping_the_playlist() {
         assert_eq!(now_playing(&state()).loop_status, LoopStatus::Playlist);
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn empty_queue_is_shown_as_nothing_to_play() {
         let now = now_playing(&State::default());
@@ -319,6 +324,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn play_pause_becomes_the_toggle_command() {
         assert_eq!(
@@ -327,6 +333,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn next_becomes_the_next_command() {
         assert_eq!(
@@ -335,6 +342,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn seek_by_an_offset_becomes_a_seek_to_the_position_plus_the_offset() {
         assert_eq!(
@@ -343,6 +351,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn seek_back_beyond_the_start_becomes_a_seek_to_the_start() {
         assert_eq!(
@@ -351,6 +360,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn set_position_for_the_current_track_becomes_a_seek() {
         let command = MediaCommand::SetPosition {
@@ -364,6 +374,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23/AC1
     #[test]
     fn set_position_for_a_track_that_is_no_longer_current_becomes_no_command() {
         let command = MediaCommand::SetPosition {
@@ -374,6 +385,7 @@ mod tests {
         assert_eq!(command_for(command, &state()), None);
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn loop_track_becomes_repeat_one() {
         assert_eq!(
@@ -382,6 +394,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn open_uri_of_a_file_becomes_adding_and_playing_that_file() {
         let command = MediaCommand::OpenUri("file:///music/My%20Song.flac".into());
@@ -396,6 +409,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn open_uri_that_is_not_a_file_becomes_no_command() {
         let command = MediaCommand::OpenUri("https://example.com/stream".into());
@@ -403,6 +417,7 @@ mod tests {
         assert_eq!(command_for(command, &state()), None);
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn file_url_reads_back_as_the_path_it_was_made_from() {
         let path = Path::new("/music/Ærø & co/100% (live).flac");
@@ -421,6 +436,7 @@ mod tests {
         fn seeked(&mut self, _position: Duration) {}
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn bridge_shows_the_integration_the_state_it_is_sent() {
         let (messages, _inbox) = std::sync::mpsc::channel();
@@ -444,6 +460,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-23
     #[test]
     fn bridge_passes_what_the_integration_asks_for_to_the_control_thread() {
         let (messages, inbox) = std::sync::mpsc::channel();

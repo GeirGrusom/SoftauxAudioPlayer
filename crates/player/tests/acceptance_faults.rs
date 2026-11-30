@@ -75,6 +75,7 @@ fn dropouts(notices: &[Notice]) -> Vec<DropoutCause> {
         .collect()
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_that_traps_ends_switched_off_as_having_crashed() {
     let run = effect_run(faulty_dsp::Mode::Trap);
@@ -85,6 +86,7 @@ fn effect_that_traps_ends_switched_off_as_having_crashed() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_that_hangs_ends_switched_off_for_running_past_its_time_limit() {
     let run = effect_run(faulty_dsp::Mode::Hang);
@@ -95,6 +97,7 @@ fn effect_that_hangs_ends_switched_off_for_running_past_its_time_limit() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_that_grows_its_memory_ends_switched_off_for_asking_for_memory_while_processing() {
     let run = effect_run(faulty_dsp::Mode::GrowMemory);
@@ -105,6 +108,7 @@ fn effect_that_grows_its_memory_ends_switched_off_for_asking_for_memory_while_pr
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_that_returns_samples_that_are_not_numbers_ends_switched_off_for_that() {
     let run = effect_run(faulty_dsp::Mode::NonFinite);
@@ -115,6 +119,7 @@ fn effect_that_returns_samples_that_are_not_numbers_ends_switched_off_for_that()
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_that_returns_blocks_of_the_wrong_length_ends_switched_off_for_that() {
     let run = effect_run(faulty_dsp::Mode::WrongLength);
@@ -125,6 +130,7 @@ fn effect_that_returns_blocks_of_the_wrong_length_ends_switched_off_for_that() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_slower_than_real_time_ends_switched_off_as_slower_than_real_time() {
     let run = effect_run(faulty_dsp::Mode::Slow);
@@ -137,6 +143,7 @@ fn effect_slower_than_real_time_ends_switched_off_as_slower_than_real_time() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn effect_slower_than_real_time_makes_the_output_run_dry() {
     let run = effect_run(faulty_dsp::Mode::Slow);
@@ -148,6 +155,7 @@ fn effect_slower_than_real_time_makes_the_output_run_dry() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn every_dropout_with_a_misbehaving_effect_is_put_down_to_its_slot() {
     let elsewhere: Vec<(faulty_dsp::Mode, DropoutCause)> = EFFECT_MODES
@@ -164,6 +172,7 @@ fn every_dropout_with_a_misbehaving_effect_is_put_down_to_its_slot() {
     assert_eq!(elsewhere, []);
 }
 
+// nornheim: SOFT-37
 #[test]
 fn effect_that_is_switched_off_is_announced_naming_its_plugin() {
     let run = effect_run(faulty_dsp::Mode::Hang);
@@ -245,6 +254,7 @@ fn unplayable_because(run: &DecoderRun) -> String {
     }
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_fails_to_open_it_is_marked_with_what_the_decoder_reported() {
     let run = decoder_run(faulty_decoder::Mode::OpenFails);
@@ -255,6 +265,7 @@ fn file_whose_decoder_fails_to_open_it_is_marked_with_what_the_decoder_reported(
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_reports_an_error_mid_track_is_marked_with_that_error() {
     let run = decoder_run(faulty_decoder::Mode::ErrorMidTrack);
@@ -265,6 +276,7 @@ fn file_whose_decoder_reports_an_error_mid_track_is_marked_with_that_error() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_traps_mid_track_is_marked_as_its_plugin_having_crashed() {
     let run = decoder_run(faulty_decoder::Mode::TrapMidTrack);
@@ -275,6 +287,7 @@ fn file_whose_decoder_traps_mid_track_is_marked_as_its_plugin_having_crashed() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_returns_a_block_that_is_not_whole_frames_is_marked_with_the_blocks_size() {
     let run = decoder_run(faulty_decoder::Mode::MalformedBlock);
@@ -285,6 +298,7 @@ fn file_whose_decoder_returns_a_block_that_is_not_whole_frames_is_marked_with_th
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_returns_more_frames_than_asked_for_is_marked_with_the_blocks_size() {
     let run = decoder_run(faulty_decoder::Mode::TooManyFrames);
@@ -295,6 +309,7 @@ fn file_whose_decoder_returns_more_frames_than_asked_for_is_marked_with_the_bloc
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn file_whose_decoder_hangs_is_marked_as_a_call_having_run_past_its_time_limit() {
     let run = decoder_run(faulty_decoder::Mode::Hang);
@@ -305,6 +320,7 @@ fn file_whose_decoder_hangs_is_marked_as_a_call_having_run_past_its_time_limit()
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn decoder_slower_than_real_time_makes_the_output_run_dry() {
     let run = decoder_run(faulty_decoder::Mode::Slow);
@@ -316,6 +332,7 @@ fn decoder_slower_than_real_time_makes_the_output_run_dry() {
     );
 }
 
+// nornheim: SOFT-37/AC8
 #[test]
 fn every_dropout_with_a_misbehaving_decoder_is_put_down_to_that_decoder() {
     let faulty = DropoutCause::Decoder(Fixture::FaultyDecoder.id().to_owned());
@@ -333,6 +350,7 @@ fn every_dropout_with_a_misbehaving_decoder_is_put_down_to_that_decoder() {
     assert_eq!(elsewhere, []);
 }
 
+// nornheim: SOFT-20/AC6
 #[test]
 fn good_file_after_the_faulty_decoders_is_played_whatever_went_wrong_before_it() {
     let after: Vec<(faulty_decoder::Mode, Option<String>)> = DECODER_MODES

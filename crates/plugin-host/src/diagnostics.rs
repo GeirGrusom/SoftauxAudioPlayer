@@ -156,6 +156,7 @@ impl Diagnostics {
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn average_is_the_mean_time_of_the_calls_recorded() {
         let diagnostics = Diagnostics::new();
@@ -165,6 +166,7 @@ mod tests {
         assert_eq!(diagnostics.snapshot().average, Duration::from_micros(20));
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn worst_is_the_longest_call_recorded() {
         let diagnostics = Diagnostics::new();
@@ -175,11 +177,13 @@ mod tests {
         assert_eq!(diagnostics.snapshot().worst, Duration::from_micros(30));
     }
 
+    // nornheim: SOFT-11
     #[test]
     fn snapshot_before_any_call_is_all_zero() {
         assert_eq!(Diagnostics::new().snapshot(), Snapshot::default());
     }
 
+    // nornheim: SOFT-11/AC1, SOFT-11/AC3
     #[test]
     fn counts_recorded_through_one_clone_are_read_through_another() {
         let diagnostics = Diagnostics::new();
@@ -200,6 +204,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn line_logged_off_the_audio_path_is_kept() {
         let diagnostics = Diagnostics::new();
@@ -215,6 +220,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-11/AC4
     #[test]
     fn line_logged_during_real_time_processing_is_counted_as_dropped() {
         let diagnostics = Diagnostics::new();
@@ -230,6 +236,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn first_failure_recorded_is_the_one_reported() {
         let diagnostics = Diagnostics::new();

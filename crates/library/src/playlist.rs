@@ -532,6 +532,7 @@ mod tests {
 
     // Reading M3U
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn m3u_entry_with_extinf_has_its_title_and_duration() {
         let playlist = parse_m3u(
@@ -549,6 +550,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn m3u_entry_without_extinf_is_a_track_with_nothing_known_about_it() {
         let playlist = parse_m3u("/music/a.flac\n/music/b.flac\n", music());
@@ -562,6 +564,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC3
     #[test]
     fn m3u_relative_path_is_taken_from_the_playlists_folder() {
         let playlist = parse_m3u("Kind of Blue/01.flac\n../other/x.flac\n", music());
@@ -572,6 +575,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn m3u_length_of_minus_one_is_read_as_not_known() {
         let playlist = parse_m3u("#EXTINF:-1,Live stream\n/music/a.flac\n", music());
@@ -582,6 +586,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC4
     #[test]
     fn m3u_subsong_line_sets_the_subsong_of_the_entry_after_it() {
         let playlist = parse_m3u(
@@ -598,6 +603,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC5
     #[test]
     fn m3u_url_entry_is_kept_as_a_url() {
         let playlist = parse_m3u("https://example.com/stream.mp3\n", music());
@@ -612,6 +618,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26
     #[test]
     fn m3u_file_url_is_read_as_the_file_it_names() {
         let playlist = parse_m3u("file:///music/My%20Song.flac\n", music());
@@ -622,6 +629,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC6
     #[test]
     fn m3u_comment_the_player_does_not_know_is_kept_where_it_stood() {
         let playlist = parse_m3u(
@@ -640,6 +648,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC2
     #[cfg(not(windows))]
     #[test]
     fn m3u_path_with_backslashes_is_read_with_them_as_folder_separators() {
@@ -653,16 +662,19 @@ mod tests {
 
     // Encodings
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn text_that_is_utf8_is_read_as_utf8() {
         assert_eq!(decode_text("Ærø – blå".as_bytes()), "Ærø – blå");
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn utf8_byte_order_mark_is_not_part_of_the_text() {
         assert_eq!(decode_text(b"\xef\xbb\xbf#EXTM3U"), "#EXTM3U");
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn text_that_is_not_utf8_is_read_as_western_european() {
         // "Björk – Jóga" in Windows-1252.
@@ -673,6 +685,7 @@ mod tests {
 
     // Reading PLS
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn pls_entries_are_read_in_the_order_of_their_numbers() {
         let playlist = parse_pls(
@@ -690,6 +703,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn pls_title_without_a_file_of_its_number_gives_no_entry() {
         let playlist = parse_pls("[playlist]\nTitle3=Orphan\nFile1=/music/a.flac\n", music());
@@ -699,6 +713,7 @@ mod tests {
 
     // Writing M3U8
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn m3u8_carries_extinf_with_whole_seconds_and_the_title() {
         let playlist = Playlist {
@@ -711,6 +726,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn m3u8_entry_with_nothing_known_about_it_is_its_path_alone() {
         let playlist = Playlist {
@@ -720,6 +736,7 @@ mod tests {
         assert_eq!(to_m3u8(&playlist, None), "#EXTM3U\n/music/a.flac\n");
     }
 
+    // nornheim: SOFT-26/AC4
     #[test]
     fn m3u8_writes_the_subsong_in_a_comment_line_before_the_entry() {
         let playlist = Playlist::of_tracks([TrackRef {
@@ -733,6 +750,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC3
     #[test]
     fn m3u8_for_a_playlist_elsewhere_writes_tracks_under_its_folder_relative_to_it() {
         let playlist = Playlist::of_tracks([track("/music/album/01.flac"), track("/other/x.flac")]);
@@ -743,6 +761,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC5, SOFT-26/AC6
     #[test]
     fn m3u8_keeps_urls_and_unknown_comments_as_they_were_read() {
         let text =
@@ -751,6 +770,7 @@ mod tests {
         assert_eq!(to_m3u8(&parse_m3u(text, music()), None), text);
     }
 
+    // nornheim: SOFT-26
     #[cfg(unix)]
     #[test]
     fn m3u8_writes_a_path_that_is_not_text_as_a_percent_encoded_file_url() {
@@ -766,6 +786,7 @@ mod tests {
         assert_eq!(text, "#EXTM3U\nfile:///music/caf%E9.flac\n");
     }
 
+    // nornheim: SOFT-26
     #[cfg(unix)]
     #[test]
     fn path_that_is_not_text_reads_back_from_m3u8_as_the_same_path() {
@@ -780,6 +801,7 @@ mod tests {
 
     // Files
 
+    // nornheim: SOFT-26/AC5
     #[test]
     fn entry_whose_file_is_there_is_present() {
         let directory = TempDir::new().unwrap();
@@ -792,6 +814,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC5
     #[test]
     fn entry_whose_file_is_gone_is_missing() {
         let directory = TempDir::new().unwrap();
@@ -801,6 +824,7 @@ mod tests {
         assert_eq!(entry.status(), EntryStatus::Missing);
     }
 
+    // nornheim: SOFT-26/AC5
     #[test]
     fn entry_that_is_a_url_is_unsupported() {
         let playlist = parse_m3u("https://example.com/a.mp3\n", music());
@@ -811,6 +835,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC5
     #[test]
     fn loaded_playlist_keeps_an_entry_whose_file_is_missing() {
         let directory = TempDir::new().unwrap();
@@ -828,6 +853,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC3
     #[test]
     fn playlist_saved_elsewhere_loads_as_the_same_tracks_after_its_folder_is_moved() {
         let directory = TempDir::new().unwrap();
@@ -846,6 +872,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-26/AC7
     #[test]
     fn saved_playlist_is_the_only_file_left_in_its_folder() {
         let directory = TempDir::new().unwrap();
@@ -864,6 +891,7 @@ mod tests {
         assert_eq!(names, ["mix.m3u8"]);
     }
 
+    // nornheim: SOFT-26/AC2
     #[test]
     fn pls_file_is_loaded_by_its_extension() {
         let directory = TempDir::new().unwrap();
@@ -896,6 +924,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn store_without_a_folder_yet_lists_no_playlists() {
         let (_directory, store) = store();
@@ -903,6 +932,7 @@ mod tests {
         assert_eq!(store.list().unwrap(), Vec::<String>::new());
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn saved_playlist_loads_as_it_was_saved() {
         let (_directory, store) = store();
@@ -911,6 +941,7 @@ mod tests {
         assert_eq!(store.load("Mix").unwrap(), mix());
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn saved_playlists_are_listed_by_name_in_natural_order() {
         let (_directory, store) = store();
@@ -921,6 +952,7 @@ mod tests {
         assert_eq!(store.list().unwrap(), ["Ambient", "Mix 2", "Mix 10"]);
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn renamed_playlist_is_listed_under_its_new_name() {
         let (_directory, store) = store();
@@ -931,6 +963,7 @@ mod tests {
         assert_eq!(store.list().unwrap(), ["Evening"]);
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn rename_to_a_name_that_is_taken_is_refused_naming_it() {
         let (_directory, store) = store();
@@ -942,6 +975,7 @@ mod tests {
         assert!(matches!(renamed, Err(StoreError::NameTaken(name)) if name == "Evening"));
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn deleted_playlist_is_no_longer_listed() {
         let (_directory, store) = store();
@@ -953,6 +987,7 @@ mod tests {
         assert_eq!(store.list().unwrap(), ["Evening"]);
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn name_with_a_folder_separator_is_refused_naming_it() {
         let (_directory, store) = store();
@@ -962,6 +997,7 @@ mod tests {
         assert!(matches!(saved, Err(StoreError::InvalidName(name)) if name == "../escape"));
     }
 
+    // nornheim: SOFT-26/AC1
     #[test]
     fn loading_a_playlist_that_is_not_there_is_refused_naming_it() {
         let (_directory, store) = store();

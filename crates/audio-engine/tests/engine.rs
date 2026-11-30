@@ -393,6 +393,7 @@ fn first_difference(actual: &[f32], expected: &[f32]) -> Option<String> {
         .map(|index| format!("sample {index}: {} and {}", actual[index], expected[index]))
 }
 
+// nornheim: SOFT-13/AC16
 #[test]
 fn file_in_the_device_format_reaches_the_device_bit_for_bit() {
     let mut rig = rig();
@@ -405,6 +406,7 @@ fn file_in_the_device_format_reaches_the_device_bit_for_bit() {
     assert_eq!(first_difference(&played, &as_f32(&samples)), None);
 }
 
+// nornheim: SOFT-16/AC13
 #[test]
 fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
     let mut rig = rig();
@@ -425,6 +427,7 @@ fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
     );
 }
 
+// nornheim: SOFT-16/AC7
 #[test]
 fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_one() {
     let mut rig = rig();
@@ -440,6 +443,7 @@ fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_on
     assert_eq!(first_difference(&played, &expected), None);
 }
 
+// nornheim: SOFT-16/AC13
 #[test]
 fn track_set_to_follow_itself_is_reported_as_a_boundary_from_it_to_itself() {
     let mut rig = rig();
@@ -462,6 +466,7 @@ fn track_set_to_follow_itself_is_reported_as_a_boundary_from_it_to_itself() {
     );
 }
 
+// nornheim: SOFT-16/AC13
 #[test]
 fn gapless_transition_is_reported_as_a_boundary_between_the_two_tracks() {
     let mut rig = rig();
@@ -485,6 +490,7 @@ fn gapless_transition_is_reported_as_a_boundary_between_the_two_tracks() {
     );
 }
 
+// nornheim: SOFT-16/AC7
 #[test]
 fn tone_split_across_two_files_of_different_rates_continues_smoothly_across_the_join() {
     let mut rig = rig();
@@ -521,6 +527,7 @@ fn tone_split_across_two_files_of_different_rates_continues_smoothly_across_the_
     );
 }
 
+// nornheim: SOFT-16/AC8
 #[test]
 fn next_track_replaced_before_the_boundary_is_the_one_that_follows() {
     let mut rig = rig();
@@ -549,6 +556,7 @@ fn next_track_replaced_before_the_boundary_is_the_one_that_follows() {
     );
 }
 
+// nornheim: SOFT-16/AC12
 #[test]
 fn position_is_the_number_of_frames_of_the_track_the_device_has_taken() {
     let mut rig = rig();
@@ -560,6 +568,7 @@ fn position_is_the_number_of_frames_of_the_track_the_device_has_taken() {
     assert_eq!(rig.engine.position(), Some((1, rig.engine.frames_played())));
 }
 
+// nornheim: SOFT-16/AC12
 #[test]
 fn position_lags_the_frames_taken_by_the_latency_of_the_chain() {
     let mut rig = rig();
@@ -583,6 +592,7 @@ fn position_lags_the_frames_taken_by_the_latency_of_the_chain() {
     );
 }
 
+// nornheim: SOFT-16/AC9
 #[test]
 fn paused_device_takes_nothing_beyond_its_fade() {
     let mut rig = rig();
@@ -600,6 +610,7 @@ fn paused_device_takes_nothing_beyond_its_fade() {
     assert_eq!(rig.engine.frames_played(), after_fade);
 }
 
+// nornheim: SOFT-16/AC9
 #[test]
 fn audio_after_resuming_is_what_followed_the_pause_point() {
     let mut rig = rig();
@@ -622,6 +633,7 @@ fn audio_after_resuming_is_what_followed_the_pause_point() {
     );
 }
 
+// nornheim: SOFT-16/AC10
 #[test]
 fn audio_after_a_seek_is_the_file_from_the_position_sought() {
     let mut rig = rig();
@@ -644,6 +656,7 @@ fn audio_after_a_seek_is_the_file_from_the_position_sought() {
     );
 }
 
+// nornheim: SOFT-16
 #[test]
 fn seek_is_reported_as_the_track_starting_at_the_position_sought() {
     let mut rig = rig();
@@ -663,6 +676,7 @@ fn seek_is_reported_as_the_track_starting_at_the_position_sought() {
     );
 }
 
+// nornheim: SOFT-16/AC10
 #[test]
 fn first_audio_after_a_seek_is_faded_in_from_the_position_sought() {
     let mut rig = rig();
@@ -686,6 +700,7 @@ fn first_audio_after_a_seek_is_faded_in_from_the_position_sought() {
     );
 }
 
+// nornheim: SOFT-16/AC11
 #[test]
 fn sound_resumes_within_a_quarter_of_a_second_of_a_seek() {
     let mut rig = rig();
@@ -703,6 +718,7 @@ fn sound_resumes_within_a_quarter_of_a_second_of_a_seek() {
     assert!(elapsed < Duration::from_millis(250), "it took {elapsed:?}");
 }
 
+// nornheim: SOFT-16/AC12
 #[test]
 fn position_after_a_seek_counts_on_from_the_position_sought() {
     let mut rig = rig();
@@ -722,6 +738,7 @@ fn position_after_a_seek_counts_on_from_the_position_sought() {
     );
 }
 
+// nornheim: SOFT-16
 #[test]
 fn track_set_as_next_before_a_seek_still_follows_after_it() {
     let mut rig = rig();
@@ -747,6 +764,7 @@ fn track_set_as_next_before_a_seek_still_follows_after_it() {
     );
 }
 
+// nornheim: SOFT-16
 #[test]
 fn playing_another_track_replaces_the_one_being_heard() {
     let mut rig = rig();
@@ -775,6 +793,7 @@ fn playing_another_track_replaces_the_one_being_heard() {
     );
 }
 
+// nornheim: SOFT-16
 #[test]
 fn stopping_ends_the_audio_and_leaves_no_position() {
     let mut rig = rig();
@@ -794,6 +813,7 @@ fn stopping_ends_the_audio_and_leaves_no_position() {
     assert_eq!(rig.engine.position(), None);
 }
 
+// nornheim: SOFT-16
 #[test]
 fn track_that_cannot_be_opened_is_reported_as_failed_with_the_reason() {
     let mut rig = rig();
@@ -813,6 +833,7 @@ fn track_that_cannot_be_opened_is_reported_as_failed_with_the_reason() {
     }));
 }
 
+// nornheim: SOFT-15/AC14
 #[test]
 fn underrun_while_a_slow_decoder_is_behind_is_put_down_to_that_decoder() {
     let mut rig = rig_with(
@@ -856,6 +877,7 @@ fn underrun_while_a_slow_decoder_is_behind_is_put_down_to_that_decoder() {
     );
 }
 
+// nornheim: SOFT-17/AC5
 #[test]
 fn device_that_has_changed_is_opened_again() {
     let mut rig = rig();
@@ -865,6 +887,7 @@ fn device_that_has_changed_is_opened_again() {
     assert_eq!(rig.host.opens.get(), 2);
 }
 
+// nornheim: SOFT-17/AC6
 #[test]
 fn reopening_a_device_with_the_same_format_is_reported_as_unchanged() {
     let mut rig = rig();
@@ -883,6 +906,7 @@ fn reopening_a_device_with_the_same_format_is_reported_as_unchanged() {
     );
 }
 
+// nornheim: SOFT-17/AC6
 #[test]
 fn reopening_a_device_at_another_rate_is_reported_as_changed_with_the_new_format() {
     let mut rig = rig();
@@ -905,6 +929,7 @@ fn reopening_a_device_at_another_rate_is_reported_as_changed_with_the_new_format
     );
 }
 
+// nornheim: SOFT-17/AC6
 #[test]
 fn playback_is_on_hold_after_a_reopen_until_told_to_carry_on() {
     let mut rig = rig();
@@ -921,6 +946,7 @@ fn playback_is_on_hold_after_a_reopen_until_told_to_carry_on() {
     assert_eq!(rig.engine.frames_played(), 0);
 }
 
+// nornheim: SOFT-17/AC5
 #[test]
 fn playback_carries_on_from_the_position_it_had_reached() {
     let mut rig = rig();
@@ -942,6 +968,7 @@ fn playback_carries_on_from_the_position_it_had_reached() {
     );
 }
 
+// nornheim: SOFT-17/AC5
 #[test]
 fn audio_after_carrying_on_is_the_file_from_the_position_reached() {
     let mut rig = rig();
@@ -961,6 +988,7 @@ fn audio_after_carrying_on_is_the_file_from_the_position_reached() {
     );
 }
 
+// nornheim: SOFT-17
 #[test]
 fn track_set_as_next_still_follows_after_a_reopen() {
     let mut rig = rig();
@@ -983,6 +1011,7 @@ fn track_set_as_next_still_follows_after_a_reopen() {
     );
 }
 
+// nornheim: SOFT-17/AC6
 #[test]
 fn slots_of_the_chain_are_handed_back_when_the_device_is_reopened() {
     let mut rig = rig();
@@ -1013,6 +1042,7 @@ fn slots_of_the_chain_are_handed_back_when_the_device_is_reopened() {
     assert_eq!(slots, [7]);
 }
 
+// nornheim: SOFT-17
 #[test]
 fn volume_set_before_a_reopen_applies_after_it() {
     let mut rig = rig();
@@ -1028,6 +1058,7 @@ fn volume_set_before_a_reopen_applies_after_it() {
     assert_eq!(first_difference(&played, &expected), None);
 }
 
+// nornheim: SOFT-17/AC7
 #[test]
 fn device_that_cannot_be_opened_again_is_reported_with_the_reason() {
     let mut rig = rig();
@@ -1043,6 +1074,7 @@ fn device_that_cannot_be_opened_again_is_reported_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-17
 #[test]
 fn engine_without_a_device_has_no_position_and_no_format() {
     let mut rig = rig();
@@ -1056,6 +1088,7 @@ fn engine_without_a_device_has_no_position_and_no_format() {
     assert_eq!((rig.engine.position(), rig.engine.format()), (None, None));
 }
 
+// nornheim: SOFT-17/AC7
 #[test]
 fn retrying_opens_the_device_once_it_is_back() {
     let mut rig = rig();
@@ -1072,6 +1105,7 @@ fn retrying_opens_the_device_once_it_is_back() {
     ));
 }
 
+// nornheim: SOFT-17/AC5, SOFT-17/AC7
 #[test]
 fn playback_carries_on_after_the_device_was_away_from_the_position_it_had_reached() {
     let mut rig = rig();
@@ -1096,6 +1130,7 @@ fn playback_carries_on_after_the_device_was_away_from_the_position_it_had_reache
     );
 }
 
+// nornheim: SOFT-17/AC1
 #[test]
 fn device_chosen_is_the_one_asked_for_when_it_is_opened() {
     let mut rig = rig();
@@ -1109,6 +1144,7 @@ fn device_chosen_is_the_one_asked_for_when_it_is_opened() {
     );
 }
 
+// nornheim: SOFT-17/AC7
 #[test]
 fn engine_does_not_start_when_no_device_can_be_opened() {
     let directory = TempDir::new().unwrap();
@@ -1126,6 +1162,7 @@ fn engine_does_not_start_when_no_device_can_be_opened() {
     assert_eq!(result.err(), Some(DeviceError::NoDevice));
 }
 
+// nornheim: SOFT-18/AC1
 #[test]
 fn tap_holds_the_audio_the_device_was_last_given() {
     let mut rig = rig();

@@ -142,6 +142,7 @@ mod tests {
         writer.finish().unwrap()
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn preset_gives_the_value_of_the_parameter_it_names() {
         let values = parse(&gain(), "gain = 2.0");
@@ -152,6 +153,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn preset_value_outside_the_range_is_brought_into_it() {
         let values = parse(&gain(), "gain = 100.0");
@@ -162,6 +164,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn preset_entry_for_a_parameter_the_plugin_lacks_is_passed_over() {
         let values = parse(&gain(), "gain = 2.0\nwidth = 3");
@@ -172,6 +175,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn preset_value_of_the_wrong_type_is_rejected_naming_the_parameter() {
         let values = parse(&gain(), "gain = true");
@@ -179,6 +183,7 @@ mod tests {
         assert_eq!(values, Err(PresetError::WrongType("gain".into())));
     }
 
+    // nornheim: SOFT-21/AC7
     #[test]
     fn shipped_presets_are_read_by_name_in_name_order() {
         let package = package(&[("loud.toml", "gain = 2.0"), ("half.toml", "gain = 0.5")]);
@@ -200,6 +205,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-21/AC7
     #[test]
     fn shipped_preset_that_cannot_be_used_is_left_out_of_the_list() {
         let package = package(&[("broken.toml", "gain = ["), ("loud.toml", "gain = 2.0")]);

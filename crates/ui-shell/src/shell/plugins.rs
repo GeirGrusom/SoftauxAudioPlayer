@@ -473,31 +473,37 @@ fn licence_text(text: &str) -> String {
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-34/AC4
     #[test]
     fn time_below_ten_milliseconds_is_given_to_the_microsecond() {
         assert_eq!(time_text(Duration::from_micros(125)), "0.125 ms");
     }
 
+    // nornheim: SOFT-34/AC4
     #[test]
     fn time_of_tens_of_milliseconds_is_given_to_a_tenth() {
         assert_eq!(time_text(Duration::from_micros(16_660)), "16.7 ms");
     }
 
+    // nornheim: SOFT-34/AC4
     #[test]
     fn time_of_a_second_or_more_is_given_in_seconds() {
         assert_eq!(time_text(Duration::from_millis(2500)), "2.50 s");
     }
 
+    // nornheim: SOFT-34/AC4
     #[test]
     fn memory_of_a_mebibyte_or_more_is_given_in_mebibytes() {
         assert_eq!(memory_text(3 * 1024 * 1024 / 2), "1.5 MiB");
     }
 
+    // nornheim: SOFT-34/AC4
     #[test]
     fn memory_below_a_mebibyte_is_given_in_kibibytes() {
         assert_eq!(memory_text(65_536), "64 KiB");
     }
 
+    // nornheim: SOFT-34
     #[test]
     fn licence_text_keeps_its_lines_and_drops_control_characters() {
         assert_eq!(

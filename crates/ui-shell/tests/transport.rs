@@ -26,6 +26,7 @@ fn transport(rig: &common::Rig) -> ui::Transport<'_> {
 
 // What is shown
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn current_track_is_shown_by_its_file_name_before_its_tags_have_been_read() {
     let rig = showing(playing());
@@ -33,6 +34,7 @@ fn current_track_is_shown_by_its_file_name_before_its_tags_have_been_read() {
     assert_eq!(transport(&rig).get_title(), "02 Track.flac");
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn current_track_is_shown_by_its_title_once_its_tags_arrive() {
     let rig = showing(playing());
@@ -56,6 +58,7 @@ fn current_track_is_shown_by_its_title_once_its_tags_arrive() {
     );
 }
 
+// nornheim: SOFT-30
 #[test]
 fn tags_of_the_current_track_are_asked_for_ahead_of_everything_else() {
     let rig = showing(playing());
@@ -72,6 +75,7 @@ fn tags_of_the_current_track_are_asked_for_ahead_of_everything_else() {
     assert_eq!(asked, [(track(2), Priority::Playing)]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn duration_is_shown_as_minutes_and_seconds() {
     let rig = showing(playing());
@@ -79,6 +83,7 @@ fn duration_is_shown_as_minutes_and_seconds() {
     assert_eq!(transport(&rig).get_duration_text(), "3:00");
 }
 
+// nornheim: SOFT-30/AC8
 #[test]
 fn play_state_shown_is_the_last_one_published() {
     let rig = showing(playing());
@@ -92,6 +97,7 @@ fn play_state_shown_is_the_last_one_published() {
     assert_eq!(transport(&rig).get_state(), ui::PlayState::Paused);
 }
 
+// nornheim: SOFT-30/AC8
 #[test]
 fn volume_shown_is_the_one_published() {
     let rig = showing(playing());
@@ -107,6 +113,7 @@ fn volume_shown_is_the_one_published() {
     );
 }
 
+// nornheim: SOFT-30/AC4
 #[test]
 fn position_shown_moves_on_between_reports_while_a_track_plays() {
     let rig = showing(playing());
@@ -119,6 +126,7 @@ fn position_shown_moves_on_between_reports_while_a_track_plays() {
     assert!((12_000..12_100).contains(&shown), "{shown} ms were shown");
 }
 
+// nornheim: SOFT-30/AC4
 #[test]
 fn position_shown_stays_put_while_paused() {
     let mut state = playing();
@@ -132,6 +140,7 @@ fn position_shown_stays_put_while_paused() {
 
 // The seek control
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn track_with_a_length_has_a_seek_control() {
     let rig = showing(playing());
@@ -139,6 +148,7 @@ fn track_with_a_length_has_a_seek_control() {
     assert_eq!(rig.controls("Position").len(), 1);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn track_without_a_length_has_its_seek_control_hidden() {
     let mut state = playing();
@@ -148,6 +158,7 @@ fn track_without_a_length_has_its_seek_control_hidden() {
     assert_eq!(rig.controls("Position").len(), 0);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn stepping_the_seek_control_forward_seeks_five_seconds_on() {
     let rig = showing(playing());
@@ -159,6 +170,7 @@ fn stepping_the_seek_control_forward_seeks_five_seconds_on() {
 
 // The buttons
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn play_button_is_named_pause_while_a_track_plays() {
     let rig = showing(playing());
@@ -169,6 +181,7 @@ fn play_button_is_named_pause_while_a_track_plays() {
     );
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn play_button_sends_the_toggle_command() {
     let rig = showing(playing());
@@ -178,6 +191,7 @@ fn play_button_sends_the_toggle_command() {
     assert_eq!(rig.commands(), [Command::TogglePlay]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn stop_button_sends_the_stop_command() {
     let rig = showing(playing());
@@ -187,6 +201,7 @@ fn stop_button_sends_the_stop_command() {
     assert_eq!(rig.commands(), [Command::Stop]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn next_button_sends_the_next_command() {
     let rig = showing(playing());
@@ -196,6 +211,7 @@ fn next_button_sends_the_next_command() {
     assert_eq!(rig.commands(), [Command::Next]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn previous_button_sends_the_previous_command() {
     let rig = showing(playing());
@@ -205,6 +221,7 @@ fn previous_button_sends_the_previous_command() {
     assert_eq!(rig.commands(), [Command::Previous]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn shuffle_button_turns_shuffle_on() {
     let rig = showing(playing());
@@ -214,6 +231,7 @@ fn shuffle_button_turns_shuffle_on() {
     assert_eq!(rig.commands(), [Command::SetShuffle(true)]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn repeat_button_goes_from_off_to_all() {
     let rig = showing(playing());
@@ -223,6 +241,7 @@ fn repeat_button_goes_from_off_to_all() {
     assert_eq!(rig.commands(), [Command::SetRepeat(Repeat::All)]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn mute_button_mutes() {
     let rig = showing(playing());
@@ -232,6 +251,7 @@ fn mute_button_mutes() {
     assert_eq!(rig.commands(), [Command::SetMuted(true)]);
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn stepping_the_volume_control_down_lowers_the_volume_by_a_step() {
     let rig = showing(playing());
@@ -268,6 +288,7 @@ fn picture(ticket: u64) -> LibraryEvent {
     }
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn picture_that_arrives_for_the_current_track_is_shown() {
     let rig = showing(playing());
@@ -277,6 +298,7 @@ fn picture_that_arrives_for_the_current_track_is_shown() {
     assert!(transport(&rig).get_has_cover());
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn picture_shown_is_taken_away_when_another_track_becomes_current() {
     let rig = showing(playing());
@@ -290,6 +312,7 @@ fn picture_shown_is_taken_away_when_another_track_becomes_current() {
     assert!(!transport(&rig).get_has_cover());
 }
 
+// nornheim: SOFT-30/AC9
 #[test]
 fn picture_that_arrives_for_a_track_no_longer_current_is_left_unshown() {
     let rig = showing(playing());
@@ -306,6 +329,7 @@ fn picture_that_arrives_for_a_track_no_longer_current_is_left_unshown() {
 
 // The queue, as far as the first window shows it
 
+// nornheim: SOFT-30
 #[test]
 fn queue_is_shown_with_one_row_for_each_entry() {
     let rig = showing(playing());
@@ -315,6 +339,7 @@ fn queue_is_shown_with_one_row_for_each_entry() {
     assert_eq!(rows.row_count(), 3);
 }
 
+// nornheim: SOFT-30
 #[test]
 fn queue_row_of_the_current_entry_is_marked_current() {
     let rig = showing(playing());
@@ -325,6 +350,7 @@ fn queue_row_of_the_current_entry_is_marked_current() {
     assert_eq!(current, [false, true, false]);
 }
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn activating_a_queue_row_plays_its_entry() {
     let rig = showing(playing());
@@ -343,6 +369,7 @@ fn unplayable() -> Notice {
     }
 }
 
+// nornheim: SOFT-30/AC5
 #[test]
 fn notice_is_worded_from_its_kind_subject_and_reason() {
     let rig = showing(playing());
@@ -355,6 +382,7 @@ fn notice_is_worded_from_its_kind_subject_and_reason() {
     );
 }
 
+// nornheim: SOFT-30/AC5
 #[test]
 fn following_a_notice_about_a_track_opens_the_queue() {
     let rig = showing(playing());
@@ -369,6 +397,7 @@ fn following_a_notice_about_a_track_opens_the_queue() {
     assert_eq!(rig.shell.window().global::<ui::Shell>().get_pane(), "queue");
 }
 
+// nornheim: SOFT-30
 #[test]
 fn dismissed_notice_is_taken_off_the_window() {
     let rig = showing(playing());
@@ -379,6 +408,7 @@ fn dismissed_notice_is_taken_off_the_window() {
     assert_eq!(rig.controls("Notice").len(), 0);
 }
 
+// nornheim: SOFT-30
 #[test]
 fn oldest_notice_makes_way_when_more_arrive_than_are_shown() {
     let rig = showing(playing());
@@ -392,6 +422,7 @@ fn oldest_notice_makes_way_when_more_arrive_than_are_shown() {
 
 // Panes and the window
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn opening_a_pane_has_playback_core_keep_which_one() {
     let rig = showing(playing());
@@ -407,6 +438,7 @@ fn opening_a_pane_has_playback_core_keep_which_one() {
     );
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn window_opens_on_the_pane_it_was_closed_with() {
     let rig = empty();
@@ -424,6 +456,7 @@ fn window_opens_on_the_pane_it_was_closed_with() {
     );
 }
 
+// nornheim: SOFT-30/AC10
 #[test]
 fn closing_the_window_has_playback_core_keep_its_size() {
     let rig = showing(playing());
@@ -452,6 +485,7 @@ fn closing_the_window_has_playback_core_keep_its_size() {
     );
 }
 
+// nornheim: SOFT-30/AC1
 #[test]
 fn window_shows_the_saved_queue_from_the_first_state_before_any_plugin_or_tag() {
     let rig = empty();

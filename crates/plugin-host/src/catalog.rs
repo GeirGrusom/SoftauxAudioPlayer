@@ -185,6 +185,7 @@ mod tests {
             .collect()
     }
 
+    // nornheim: SOFT-6/AC1
     #[test]
     fn package_in_the_user_directory_is_listed_as_installed() {
         let installed = TempDir::new().unwrap();
@@ -198,6 +199,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC1
     #[test]
     fn package_in_the_bundled_directory_is_listed_as_bundled_before_installed_ones() {
         let bundled = TempDir::new().unwrap();
@@ -216,6 +218,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn validated_entry_carries_the_kind_from_the_manifest() {
         let installed = TempDir::new().unwrap();
@@ -229,6 +232,7 @@ mod tests {
         assert_eq!(plugin.manifest.kind, PluginKind::Decoder);
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn file_without_the_package_extension_is_not_listed() {
         let installed = TempDir::new().unwrap();
@@ -240,6 +244,7 @@ mod tests {
         assert_eq!(catalog.entries(), []);
     }
 
+    // nornheim: SOFT-6/AC1
     #[test]
     fn package_dropped_in_after_a_scan_is_listed_by_the_next_scan() {
         let installed = TempDir::new().unwrap();
@@ -254,6 +259,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn package_removed_after_a_scan_is_gone_after_the_next_scan() {
         let installed = TempDir::new().unwrap();
@@ -266,6 +272,7 @@ mod tests {
         assert_eq!(catalog.entries(), []);
     }
 
+    // nornheim: SOFT-6/AC9
     #[test]
     fn package_that_imports_outside_its_world_is_listed_as_failed_with_the_reason() {
         let installed = TempDir::new().unwrap();
@@ -287,6 +294,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC9
     #[test]
     fn file_that_is_not_an_archive_is_listed_as_failed() {
         let installed = TempDir::new().unwrap();
@@ -304,6 +312,7 @@ mod tests {
         ));
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn directory_that_does_not_exist_holds_no_packages() {
         let installed = TempDir::new().unwrap();
@@ -318,6 +327,7 @@ mod tests {
         assert_eq!(catalog.entries(), []);
     }
 
+    // nornheim: SOFT-6/AC3
     #[test]
     fn rejection_message_names_the_offending_import() {
         let rejection = Rejection::Component(ComponentError::ForeignImports {

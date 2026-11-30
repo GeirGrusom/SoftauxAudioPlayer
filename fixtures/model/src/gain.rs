@@ -115,6 +115,7 @@ mod tests {
         input
     }
 
+    // nornheim: SOFT-5/AC3
     #[test]
     fn impulse_emerges_after_the_latency_scaled_by_the_gain() {
         let output = reference(&impulse(400), 1, 0.5);
@@ -122,6 +123,7 @@ mod tests {
         assert_eq!(output[LATENCY_FRAMES], 0.5);
     }
 
+    // nornheim: SOFT-5/AC3
     #[test]
     fn output_before_the_latency_has_elapsed_is_silence() {
         let output = reference(&impulse(400), 1, 0.5);
@@ -129,6 +131,7 @@ mod tests {
         assert_eq!(output[..LATENCY_FRAMES], [0.0; LATENCY_FRAMES]);
     }
 
+    // nornheim: SOFT-5/AC3
     #[test]
     fn echo_of_an_impulse_emerges_a_tail_length_after_the_direct_signal() {
         let output = reference(&impulse(400), 1, 0.5);
@@ -136,6 +139,7 @@ mod tests {
         assert_eq!(output[LATENCY_FRAMES + TAIL_FRAMES], 0.5 * ECHO_LEVEL);
     }
 
+    // nornheim: SOFT-5/AC3
     #[test]
     fn output_after_the_tail_has_passed_is_silence() {
         let output = reference(&impulse(400), 1, 0.5);
@@ -143,6 +147,7 @@ mod tests {
         assert_eq!(output[LATENCY_FRAMES + TAIL_FRAMES + 1..], [0.0; 207]);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn second_channel_is_processed_independently_of_the_first() {
         let mut input = impulse(400);
@@ -153,6 +158,7 @@ mod tests {
         assert_eq!(output[400..], [0.0; 400]);
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn channel_restored_from_its_bytes_continues_with_the_same_output() {
         let mut original = Channel::new();
@@ -165,6 +171,7 @@ mod tests {
         assert_eq!(restored.step(0.0, 1.0), original.step(0.0, 1.0));
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn channel_after_reset_equals_a_new_channel() {
         let mut channel = Channel::new();
@@ -175,6 +182,7 @@ mod tests {
         assert_eq!(channel, Channel::new());
     }
 
+    // nornheim: SOFT-5
     #[test]
     fn bytes_of_the_wrong_length_are_not_a_channel_state() {
         assert_eq!(Channel::from_bytes(&[0; 10]), None);

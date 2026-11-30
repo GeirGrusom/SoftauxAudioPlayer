@@ -341,6 +341,7 @@ mod tests {
         (value - expected).abs() < 0.001 * expected.abs().max(1.0)
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn float_parameter_gets_a_slider_at_its_values_place_in_the_range() {
         let rows = controls(&[gain()], &vec![("gain".into(), ParamValue::Number(6.0))]);
@@ -356,6 +357,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn slider_of_a_float_parameter_moves_by_the_manifests_step() {
         let rows = controls(&[gain()], &Vec::new());
@@ -363,6 +365,7 @@ mod tests {
         assert!(close(rows[0].position_step, 0.5 / 24.0));
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn logarithmic_parameter_stands_halfway_at_the_geometric_middle_of_its_range() {
         // The geometric middle of 20 and 20 000 is about 632.
@@ -378,6 +381,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn slider_halfway_on_a_logarithmic_scale_gives_the_geometric_middle() {
         let value = value_from_slider(&frequency(), 0.5);
@@ -388,6 +392,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn slider_value_is_brought_to_a_whole_step() {
         // 0.76 of the way from -12 to 12 is 6.24, between the steps 6.0 and
@@ -398,6 +403,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn integer_parameter_gets_whole_values_at_its_step_from_the_slider() {
         // Steps of two from one: 1, 3, 5, 7, 9. 0.6 of the way is 5.8.
@@ -407,6 +413,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn bool_parameter_gets_a_switch() {
         let rows = controls(&[on()], &vec![("on".into(), ParamValue::Toggle(false))]);
@@ -417,6 +424,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn enum_parameter_gets_its_choices_and_the_one_chosen() {
         let rows = controls(&[shape()], &vec![("shape".into(), ParamValue::Choice(1))]);
@@ -427,6 +435,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32
     #[test]
     fn parameter_without_a_stored_value_is_shown_at_its_default() {
         let rows = controls(&[gain()], &Vec::new());
@@ -434,6 +443,7 @@ mod tests {
         assert_eq!((rows[0].position, rows[0].is_default), (0.5, true));
     }
 
+    // nornheim: SOFT-32
     #[test]
     fn parameter_away_from_its_default_is_marked_as_changed() {
         let rows = controls(&[gain()], &vec![("gain".into(), ParamValue::Number(3.0))]);
@@ -441,6 +451,7 @@ mod tests {
         assert!(!rows[0].is_default);
     }
 
+    // nornheim: SOFT-32/AC3
     #[test]
     fn parameters_sharing_a_dotted_prefix_come_under_one_heading() {
         let named = |id: &str| Param {
@@ -474,6 +485,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn typed_number_with_its_unit_is_read_as_the_number() {
         assert_eq!(
@@ -482,6 +494,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn typed_number_for_an_integer_parameter_is_rounded() {
         assert_eq!(
@@ -490,11 +503,13 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC2
     #[test]
     fn typed_text_that_is_not_a_number_gives_no_value() {
         assert_eq!(value_from_text(&gain(), "loud"), None);
     }
 
+    // nornheim: SOFT-32/AC7
     #[test]
     fn plugin_text_is_shown_without_control_characters_and_cut_to_the_limit() {
         let name = format!("Gain\u{1b}[31m\n{}", "x".repeat(200));
@@ -508,6 +523,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-32/AC7
     #[test]
     fn unit_longer_than_fits_is_cut() {
         let param = Param {

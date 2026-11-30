@@ -869,6 +869,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-22/AC1
     #[test]
     fn settings_read_back_as_they_were_written() {
         let settings = SavedSettings {
@@ -888,6 +889,7 @@ mod tests {
         assert_eq!(read, Ok(settings));
     }
 
+    // nornheim: SOFT-22/AC1, SOFT-34/AC5
     #[test]
     fn audio_settings_read_back_as_they_were_written() {
         let settings = SavedSettings {
@@ -905,6 +907,7 @@ mod tests {
         assert_eq!(read, Ok(settings));
     }
 
+    // nornheim: SOFT-22
     #[test]
     fn settings_written_before_the_output_could_be_set_up_read_with_the_defaults() {
         let read = settings_from_text("schema = 1\n[output]\nvolume = 0.5\nmuted = false\n");
@@ -915,6 +918,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-34/AC5
     #[test]
     fn saved_buffer_length_out_of_range_is_read_as_the_longest() {
         let read = settings_from_text(
@@ -924,6 +928,7 @@ mod tests {
         assert_eq!(read.map(|settings| settings.audio.buffer_ms), Ok(500));
     }
 
+    // nornheim: SOFT-22/AC1
     #[test]
     fn plugin_configuration_reads_back_as_it_was_written() {
         let read = plugins_from_text(&plugins_to_text(&plugins()));
@@ -931,6 +936,7 @@ mod tests {
         assert_eq!(read, Ok(plugins()));
     }
 
+    // nornheim: SOFT-22/AC1
     #[test]
     fn queue_reads_back_as_it_was_written() {
         let read = queue_from_text(&queue_to_text(&queue()));
@@ -938,6 +944,7 @@ mod tests {
         assert_eq!(read, Ok(queue()));
     }
 
+    // nornheim: SOFT-22/AC1
     #[cfg(unix)]
     #[test]
     fn queue_entry_whose_path_is_not_text_reads_back_as_the_same_path() {
@@ -953,6 +960,7 @@ mod tests {
         assert_eq!(read, Ok(queue));
     }
 
+    // nornheim: SOFT-22/AC1
     #[test]
     fn session_reads_back_as_it_was_written() {
         let session = SavedSession {
@@ -965,6 +973,7 @@ mod tests {
         assert_eq!(read, Ok(session));
     }
 
+    // nornheim: SOFT-22/AC2
     #[test]
     fn every_file_says_which_schema_version_it_is_written_in() {
         let texts = [
@@ -981,6 +990,7 @@ mod tests {
         assert_eq!(versions, [Some(1); 4]);
     }
 
+    // nornheim: SOFT-22/AC2
     #[test]
     fn float_is_written_as_the_short_decimal_it_was_set_to() {
         let text = settings_to_text(&SavedSettings {
@@ -995,6 +1005,7 @@ mod tests {
         assert!(text.contains("volume = 0.1\n"), "the file was:\n{text}");
     }
 
+    // nornheim: SOFT-22/AC10
     #[test]
     fn file_in_an_older_schema_passes_through_every_migration_from_its_version_on() {
         fn first(mut table: toml::Table) -> toml::Table {
@@ -1017,6 +1028,7 @@ mod tests {
         assert_eq!(table, expected);
     }
 
+    // nornheim: SOFT-22
     #[test]
     fn file_in_a_newer_schema_is_refused_naming_both_versions() {
         let read = settings_from_text("schema = 9\n[output]\nvolume = 1.0\nmuted = false");
@@ -1030,6 +1042,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-22
     #[test]
     fn file_without_a_schema_version_is_refused_saying_so() {
         let read = session_from_text("position_ms = 5");
@@ -1067,6 +1080,7 @@ mod tests {
         directory
     }
 
+    // nornheim: SOFT-22/AC1
     #[test]
     fn saved_directory_loads_every_part_as_it_was_saved() {
         let directory = saved_directory();
@@ -1087,6 +1101,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-22
     #[test]
     fn empty_directory_loads_as_nothing_saved() {
         let directory = TempDir::new().unwrap();
@@ -1096,6 +1111,7 @@ mod tests {
         assert_eq!(loaded, (Saved::default(), Vec::new()));
     }
 
+    // nornheim: SOFT-22/AC9
     #[test]
     fn unreadable_file_leaves_its_part_unset_while_the_other_parts_load() {
         let directory = saved_directory();
@@ -1106,6 +1122,7 @@ mod tests {
         assert_eq!((saved.queue, saved.plugins), (None, Some(plugins())));
     }
 
+    // nornheim: SOFT-22/AC9
     #[test]
     fn unreadable_file_is_moved_aside_with_its_contents() {
         let directory = saved_directory();
@@ -1119,6 +1136,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-22/AC9
     #[test]
     fn unreadable_file_is_reported_with_where_it_went() {
         let directory = saved_directory();
@@ -1136,6 +1154,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-22/AC2
     #[test]
     fn written_file_is_the_only_file_left_in_the_directory() {
         let directory = TempDir::new().unwrap();
@@ -1149,6 +1168,7 @@ mod tests {
         assert_eq!(names, ["settings.toml"]);
     }
 
+    // nornheim: SOFT-22
     #[test]
     fn file_store_has_written_what_it_was_given_when_flush_returns() {
         let directory = TempDir::new().unwrap();

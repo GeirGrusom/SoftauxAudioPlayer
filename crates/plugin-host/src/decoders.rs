@@ -232,6 +232,7 @@ mod tests {
         PluginRuntime::new(engine::new().unwrap()).unwrap()
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn file_is_opened_by_the_decoder_that_lists_its_extension() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -242,6 +243,7 @@ mod tests {
         assert_eq!(opened.decoder, Fixture::PcmDecoder.id());
     }
 
+    // nornheim: SOFT-9/AC14
     #[test]
     fn opened_file_decodes_to_its_samples() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -251,6 +253,7 @@ mod tests {
         assert_eq!(opened.instance.decode(1024), Ok(vec![0.25, 0.5, -0.25]));
     }
 
+    // nornheim: SOFT-9/AC10
     #[test]
     fn file_with_an_extension_no_decoder_lists_is_opened_by_the_decoder_whose_probe_accepts_it() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -261,6 +264,7 @@ mod tests {
         assert_eq!(opened.decoder, Fixture::ToneDecoder.id());
     }
 
+    // nornheim: SOFT-9/AC10
     #[test]
     fn file_without_an_extension_is_opened_by_the_decoder_whose_probe_accepts_it() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -271,6 +275,7 @@ mod tests {
         assert_eq!(opened.decoder, Fixture::PcmDecoder.id());
     }
 
+    // nornheim: SOFT-9/AC2
     #[test]
     fn file_with_a_misleading_extension_is_opened_by_the_decoder_for_its_contents() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -281,6 +286,7 @@ mod tests {
         assert_eq!(opened.decoder, Fixture::ToneDecoder.id());
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn file_no_decoder_accepts_fails_as_no_decoder() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -291,6 +297,7 @@ mod tests {
         assert!(matches!(result, Err(OpenError::NoDecoder)));
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn file_of_a_disabled_decoder_fails_as_no_decoder() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -304,6 +311,7 @@ mod tests {
         assert!(matches!(result, Err(OpenError::NoDecoder)));
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn open_that_the_chosen_decoder_refuses_fails_naming_the_decoder_and_its_error() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());
@@ -330,6 +338,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-9/AC5
     #[test]
     fn extensions_supported_are_those_of_the_decoder_plugins() {
         let (runtime, directory) = (runtime(), TempDir::new().unwrap());

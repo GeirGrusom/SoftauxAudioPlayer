@@ -276,6 +276,7 @@ mod tests {
         archive(&entries)
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn fixture_package_reads_with_the_id_in_its_manifest() {
         let package = read(Fixture::Gain.package()).unwrap();
@@ -283,6 +284,7 @@ mod tests {
         assert_eq!(package.manifest.id, Fixture::Gain.id());
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn component_of_a_package_is_returned_as_stored() {
         let package = read(Fixture::Gain.package()).unwrap();
@@ -290,6 +292,7 @@ mod tests {
         assert_eq!(package.component, Fixture::Gain.component());
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn archive_without_a_component_is_rejected_naming_the_entry() {
         let bytes = archive(&[("manifest.toml", Fixture::Gain.manifest().as_bytes())]);
@@ -297,6 +300,7 @@ mod tests {
         assert_eq!(read(&bytes), Err(PackageError::MissingEntry("plugin.wasm")));
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn archive_without_a_manifest_is_rejected_naming_the_entry() {
         let bytes = archive(&[("plugin.wasm", Fixture::Gain.component())]);
@@ -307,6 +311,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn entry_that_does_not_belong_is_rejected_naming_it() {
         let bytes = gain_with(&[("install.sh", b"#!/bin/sh")]);
@@ -317,6 +322,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn entry_name_that_climbs_out_of_the_package_is_rejected_naming_it() {
         let bytes = gain_with(&[("assets/../../evil", b"x")]);
@@ -327,6 +333,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn assets_are_listed_by_name_and_size() {
         let bytes = gain_with(&[("assets/impulse.bin", &[0; 10])]);
@@ -340,6 +347,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn presets_are_listed_by_name() {
         let bytes = gain_with(&[("presets/loud.toml", b"gain = 2.0")]);
@@ -347,6 +355,7 @@ mod tests {
         assert_eq!(read(&bytes).unwrap().presets, ["loud.toml"]);
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn license_text_is_returned() {
         let bytes = gain_with(&[("LICENSE", b"Do as you like.")]);
@@ -357,6 +366,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC8
     #[test]
     fn manifest_over_its_limit_is_rejected_naming_size_and_limit() {
         let limits = PackageLimits {
@@ -376,6 +386,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC8
     #[test]
     fn component_over_its_limit_is_rejected_naming_size_and_limit() {
         let limits = PackageLimits {
@@ -395,6 +406,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC8
     #[test]
     fn assets_over_their_total_limit_are_rejected_naming_the_total() {
         let limits = PackageLimits {
@@ -413,6 +425,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6/AC8
     #[test]
     fn package_file_over_its_limit_is_rejected_naming_size_and_limit() {
         let limits = PackageLimits {
@@ -432,6 +445,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn archive_with_more_entries_than_the_limit_is_rejected_naming_both() {
         let limits = PackageLimits {
@@ -446,6 +460,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-6
     #[test]
     fn bytes_that_are_not_a_zip_archive_are_rejected_as_not_an_archive() {
         let result = read(b"this is not a zip archive at all, just text");
@@ -453,6 +468,7 @@ mod tests {
         assert!(matches!(result, Err(PackageError::NotAnArchive(_))));
     }
 
+    // nornheim: SOFT-6/AC2
     #[test]
     fn invalid_manifest_is_rejected_with_the_manifest_error() {
         let bytes = archive(&[

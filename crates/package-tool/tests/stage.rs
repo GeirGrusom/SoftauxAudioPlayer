@@ -79,6 +79,7 @@ fn machine(stored: &Path) -> u16 {
 const EM_X86_64: u16 = 62;
 const EM_AARCH64: u16 = 183;
 
+// nornheim: SOFT-36
 #[test]
 fn tree_has_the_executable_in_bin_ready_to_run() {
     let workshop = Workshop::new();
@@ -91,6 +92,7 @@ fn tree_has_the_executable_in_bin_ready_to_run() {
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn tree_has_each_plugin_package_with_its_native_code_beside_it() {
     let workshop = Workshop::new();
@@ -119,6 +121,7 @@ fn tree_has_each_plugin_package_with_its_native_code_beside_it() {
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn bundled_plugins_and_their_directory_are_read_only() {
     let workshop = Workshop::new();
@@ -136,6 +139,7 @@ fn bundled_plugins_and_their_directory_are_read_only() {
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn native_code_staged_for_this_machine_is_loaded_by_the_players_engine_as_precompiled() {
     let workshop = Workshop::new();
@@ -175,6 +179,7 @@ fn native_code_staged_for_this_machine_is_loaded_by_the_players_engine_as_precom
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn native_code_staged_for_arm64_is_arm64_code() {
     let workshop = Workshop::new();
@@ -186,6 +191,7 @@ fn native_code_staged_for_arm64_is_arm64_code() {
     assert_eq!(machine(&staged.plugins[0].precompiled), EM_AARCH64);
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn native_code_staged_for_x86_64_is_x86_64_code() {
     let workshop = Workshop::new();
@@ -197,6 +203,7 @@ fn native_code_staged_for_x86_64_is_x86_64_code() {
     assert_eq!(machine(&staged.plugins[0].precompiled), EM_X86_64);
 }
 
+// nornheim: SOFT-36/AC4
 #[test]
 fn desktop_entry_names_the_executable_the_icon_and_the_bundled_decoders_media_types() {
     let workshop = Workshop::new();
@@ -213,6 +220,7 @@ fn desktop_entry_names_the_executable_the_icon_and_the_bundled_decoders_media_ty
     assert_eq!(found, wanted);
 }
 
+// nornheim: SOFT-36/AC4
 #[test]
 fn desktop_entry_and_icon_are_where_a_desktop_looks_for_them() {
     let workshop = Workshop::new();
@@ -232,6 +240,7 @@ fn desktop_entry_and_icon_are_where_a_desktop_looks_for_them() {
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn file_that_is_not_a_plugin_is_refused_naming_the_file() {
     let workshop = Workshop::new();
@@ -249,6 +258,7 @@ fn file_that_is_not_a_plugin_is_refused_naming_the_file() {
     );
 }
 
+// nornheim: SOFT-36/AC2
 #[test]
 fn same_plugin_given_twice_is_refused_naming_its_id() {
     let workshop = Workshop::new();
@@ -267,6 +277,7 @@ fn same_plugin_given_twice_is_refused_naming_its_id() {
     );
 }
 
+// nornheim: SOFT-36
 #[test]
 fn tree_staged_a_second_time_over_the_first_is_the_same_tree() {
     let workshop = Workshop::new();

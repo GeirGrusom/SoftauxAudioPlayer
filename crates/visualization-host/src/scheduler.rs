@@ -414,11 +414,13 @@ impl Scheduler {
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-29/AC15
     #[test]
     fn display_slower_than_the_cap_sets_the_pace() {
         assert_eq!(frame_interval(50.0, 60.0), Duration::from_millis(20));
     }
 
+    // nornheim: SOFT-29/AC15
     #[test]
     fn display_faster_than_the_cap_is_paced_at_the_cap() {
         assert_eq!(
@@ -427,6 +429,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC15
     #[test]
     fn display_of_unknown_rate_is_paced_at_the_cap() {
         assert_eq!(

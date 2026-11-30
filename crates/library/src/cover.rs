@@ -124,6 +124,7 @@ pub(crate) mod tests {
         }
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn front_cover_is_chosen_over_a_picture_stored_before_it() {
         let pictures = [picture(false, 1), picture(true, 2), picture(false, 3)];
@@ -131,6 +132,7 @@ pub(crate) mod tests {
         assert_eq!(choose(&pictures), Some(&pictures[1]));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn first_picture_is_chosen_when_none_is_a_front_cover() {
         let pictures = [picture(false, 1), picture(false, 2)];
@@ -138,6 +140,7 @@ pub(crate) mod tests {
         assert_eq!(choose(&pictures), Some(&pictures[0]));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn folder_image_named_cover_is_found_before_one_named_front() {
         let directory = TempDir::new().unwrap();
@@ -151,6 +154,7 @@ pub(crate) mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn folder_without_an_image_by_one_of_the_names_has_no_folder_image() {
         let directory = TempDir::new().unwrap();
@@ -159,6 +163,7 @@ pub(crate) mod tests {
         assert_eq!(folder_image(directory.path()), None);
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn picture_is_scaled_to_fit_the_size_asked_for_keeping_its_shape() {
         let image = decode(&png(400, 200, [10, 20, 30, 255]), 100).unwrap();
@@ -166,6 +171,7 @@ pub(crate) mod tests {
         assert_eq!((image.width, image.height), (100, 50));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn picture_smaller_than_the_size_asked_for_keeps_its_size() {
         let image = decode(&png(40, 20, [10, 20, 30, 255]), 100).unwrap();
@@ -173,6 +179,7 @@ pub(crate) mod tests {
         assert_eq!((image.width, image.height), (40, 20));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn decoded_picture_holds_the_pictures_pixels() {
         let image = decode(&png(2, 1, [10, 20, 30, 255]), 100).unwrap();
@@ -180,6 +187,7 @@ pub(crate) mod tests {
         assert_eq!(image.rgba, [10, 20, 30, 255, 10, 20, 30, 255]);
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn picture_wider_than_the_limit_is_not_decoded() {
         let wide = png(MAX_DIMENSION + 1, 1, [0, 0, 0, 255]);
@@ -187,6 +195,7 @@ pub(crate) mod tests {
         assert_eq!(decode(&wide, 100), None);
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn bytes_that_are_not_a_picture_are_not_decoded() {
         assert_eq!(decode(b"this is not an image", 100), None);

@@ -136,6 +136,7 @@ fn near(value: u8, expected: u8) -> bool {
 
 // Which audio
 
+// nornheim: SOFT-29/AC1
 #[test]
 fn frame_is_drawn_from_the_audio_heard_at_the_moment_of_the_frame() {
     let mut rig = rig(Mode::Good);
@@ -162,6 +163,7 @@ fn frame_is_drawn_from_the_audio_heard_at_the_moment_of_the_frame() {
     );
 }
 
+// nornheim: SOFT-29/AC1
 #[test]
 fn frame_drawn_while_nothing_plays_shows_silence() {
     let mut rig = rig(Mode::Good);
@@ -174,6 +176,7 @@ fn frame_drawn_while_nothing_plays_shows_silence() {
 
 // When
 
+// nornheim: SOFT-29/AC15
 #[test]
 fn tick_before_the_next_frame_is_due_draws_nothing() {
     let mut rig = rig(Mode::Good);
@@ -184,6 +187,7 @@ fn tick_before_the_next_frame_is_due_draws_nothing() {
     assert_eq!(rig.scheduler.tick(early), Tick::NotDue);
 }
 
+// nornheim: SOFT-29/AC8
 #[test]
 fn hidden_area_has_no_frames_drawn_for_it() {
     let mut rig = rig(Mode::Good);
@@ -195,6 +199,7 @@ fn hidden_area_has_no_frames_drawn_for_it() {
     assert_eq!((ticks, rig.frames.try_iter().count()), ([Tick::Idle; 3], 0));
 }
 
+// nornheim: SOFT-29/AC8
 #[test]
 fn area_shown_again_has_frames_drawn_for_it_again() {
     let mut rig = rig(Mode::Good);
@@ -206,6 +211,7 @@ fn area_shown_again_has_frames_drawn_for_it_again() {
     assert_eq!(rig.tick(), Tick::Drawn);
 }
 
+// nornheim: SOFT-29
 #[test]
 fn scheduler_without_an_area_draws_nothing() {
     let mut rig = rig(Mode::Good);
@@ -214,6 +220,7 @@ fn scheduler_without_an_area_draws_nothing() {
     assert_eq!(rig.tick(), Tick::Idle);
 }
 
+// nornheim: SOFT-29/AC15
 #[test]
 fn pace_follows_the_displays_rate_up_to_the_cap() {
     let mut rig = rig(Mode::Good);
@@ -228,6 +235,7 @@ fn pace_follows_the_displays_rate_up_to_the_cap() {
 
 // Target textures
 
+// nornheim: SOFT-29/AC11
 #[test]
 fn frame_has_the_size_of_the_area() {
     let mut rig = rig(Mode::Good);
@@ -240,6 +248,7 @@ fn frame_has_the_size_of_the_area() {
     );
 }
 
+// nornheim: SOFT-29/AC12
 #[test]
 fn frame_is_skipped_when_the_user_interface_holds_every_target_texture() {
     let mut rig = rig(Mode::Good);
@@ -248,6 +257,7 @@ fn frame_is_skipped_when_the_user_interface_holds_every_target_texture() {
     assert_eq!(rig.tick(), Tick::Skipped);
 }
 
+// nornheim: SOFT-29/AC11
 #[test]
 fn texture_handed_back_is_drawn_into_again() {
     let mut rig = rig(Mode::Good);
@@ -259,6 +269,7 @@ fn texture_handed_back_is_drawn_into_again() {
     assert_eq!(rig.tick(), Tick::Drawn);
 }
 
+// nornheim: SOFT-29/AC11
 #[test]
 fn frames_go_round_three_textures_however_many_are_drawn() {
     let mut rig = rig(Mode::Good);
@@ -280,6 +291,7 @@ fn frames_go_round_three_textures_however_many_are_drawn() {
     );
 }
 
+// nornheim: SOFT-29/AC13
 #[test]
 fn frame_after_the_area_changes_size_has_the_new_size() {
     let mut rig = rig(Mode::Good);
@@ -295,6 +307,7 @@ fn frame_after_the_area_changes_size_has_the_new_size() {
     assert_eq!((frame.texture.width(), frame.texture.height()), (100, 30));
 }
 
+// nornheim: SOFT-29/AC13
 #[test]
 fn texture_of_the_old_size_handed_back_after_a_resize_is_not_drawn_into_again() {
     let mut rig = rig(Mode::Good);
@@ -315,6 +328,7 @@ fn texture_of_the_old_size_handed_back_after_a_resize_is_not_drawn_into_again() 
 
 // The visualizer's calls
 
+// nornheim: SOFT-29/AC3
 #[test]
 fn parameter_change_shows_in_the_next_frame() {
     let mut rig = rig(Mode::Good);
@@ -327,6 +341,7 @@ fn parameter_change_shows_in_the_next_frame() {
     assert!(near(rig.red_and_alpha(&frame).0, 255));
 }
 
+// nornheim: SOFT-29/AC3
 #[test]
 fn track_change_reaches_the_visualizer_before_the_next_frame() {
     let mut rig = rig(Mode::Good);
@@ -343,6 +358,7 @@ fn track_change_reaches_the_visualizer_before_the_next_frame() {
     assert!(near(rig.red_and_alpha(&frame).1, expected));
 }
 
+// nornheim: SOFT-29/AC10
 #[test]
 fn selecting_another_visualizer_has_the_new_one_draw_the_next_frame() {
     let mut rig = rig(Mode::Good);
@@ -356,6 +372,7 @@ fn selecting_another_visualizer_has_the_new_one_draw_the_next_frame() {
     assert!(near(rig.red_and_alpha(&frame).0, 64));
 }
 
+// nornheim: SOFT-29/AC3
 #[test]
 fn visualizer_selected_before_there_is_an_area_starts_when_there_is_one() {
     let mut rig = rig(Mode::Good);
@@ -369,6 +386,7 @@ fn visualizer_selected_before_there_is_an_area_starts_when_there_is_one() {
     assert_eq!(rig.events.try_recv(), Ok(Event::Started));
 }
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn visualizer_that_traps_is_reported_as_stopped_with_the_reason() {
     let mut rig = rig(Mode::Trap);
@@ -385,6 +403,7 @@ fn visualizer_that_traps_is_reported_as_stopped_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-28/AC9
 #[test]
 fn scheduler_whose_visualizer_was_stopped_draws_nothing_more() {
     let mut rig = rig(Mode::Trap);
@@ -395,6 +414,7 @@ fn scheduler_whose_visualizer_was_stopped_draws_nothing_more() {
 
 // The thread
 
+// nornheim: SOFT-29/AC3
 #[test]
 fn visualizer_is_called_on_the_visualization_thread() {
     let (device, queue) = device();
@@ -418,6 +438,7 @@ fn visualizer_is_called_on_the_visualization_thread() {
     assert_eq!(audio.asked_on.lock().unwrap().as_deref(), Some(THREAD_NAME));
 }
 
+// nornheim: SOFT-29/AC15
 #[test]
 fn thread_hands_over_frames_at_the_pace_it_is_given() {
     let (device, queue) = device();

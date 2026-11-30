@@ -248,6 +248,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn header_written_by_write_file_parses_to_the_same_header() {
         let file = write_file(&stereo_16_bit(), &[1, -1, 2, -2, 3, -3]);
@@ -257,6 +258,7 @@ mod tests {
         assert_eq!(header, stereo_16_bit());
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn parsed_data_offset_points_at_the_first_sample() {
         let file = write_file(&stereo_16_bit(), &[0x1234, 0, 0, 0, 0, 0]);
@@ -266,6 +268,7 @@ mod tests {
         assert_eq!(file[offset as usize..][..2], [0x34, 0x12]);
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn header_cut_short_is_reported_as_truncated() {
         let file = write_file(&stereo_16_bit(), &[0; 6]);
@@ -273,11 +276,13 @@ mod tests {
         assert_eq!(parse_header(&file[..20]), Err(ParseError::Truncated));
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn bytes_with_another_magic_are_reported_as_not_sxpcm() {
         assert_eq!(parse_header(b"RIFF....WAVEfmt "), Err(ParseError::NotSxpcm));
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn eight_bit_header_is_rejected_naming_the_bit_depth() {
         let mut header = stereo_16_bit();
@@ -290,16 +295,19 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn full_scale_negative_16_bit_sample_converts_to_minus_one() {
         assert_eq!(sample_to_f32(-32_768, 16), -1.0);
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn negative_24_bit_sample_is_read_sign_extended() {
         assert_eq!(read_sample(&[0xFF, 0xFF, 0xFF], 24), -1);
     }
 
+    // nornheim: SOFT-5/AC1
     #[test]
     fn interleaved_stereo_is_deinterleaved_channel_after_channel() {
         let mut bytes = Vec::new();

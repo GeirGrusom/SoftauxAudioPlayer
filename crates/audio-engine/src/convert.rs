@@ -285,6 +285,7 @@ mod tests {
             .collect()
     }
 
+    // nornheim: SOFT-13/AC16
     #[test]
     fn block_in_the_output_format_comes_out_with_the_same_bits_frame_by_frame() {
         // Left then right, as a decoder returns them.
@@ -295,6 +296,7 @@ mod tests {
         assert_eq!(out, [0.1, -0.1, 0.2, -0.2, 0.3, -0.3]);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn mono_source_is_put_in_both_channels_of_a_stereo_output() {
         let out = converted(Converter::new(48_000, 1, 48_000, 2), &[&[0.5, -0.25]]);
@@ -302,6 +304,7 @@ mod tests {
         assert_eq!(out, [0.5, 0.5, -0.25, -0.25]);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn stereo_source_is_averaged_for_a_mono_output() {
         let out = converted(
@@ -312,6 +315,7 @@ mod tests {
         assert_eq!(out, [0.375, 0.5]);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn surround_source_is_mixed_down_to_stereo_without_the_lfe() {
         // One frame of 5.1: L R C LFE Ls Rs.
@@ -328,6 +332,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn stereo_source_fills_the_front_pair_of_a_wider_output_and_leaves_the_rest_silent() {
         let out = converted(Converter::new(48_000, 2, 48_000, 4), &[&[0.5, 0.25]]);
@@ -335,6 +340,7 @@ mod tests {
         assert_eq!(out, [0.5, 0.25, 0.0, 0.0]);
     }
 
+    // nornheim: SOFT-13/AC18
     #[test]
     fn resampled_track_has_its_source_length_times_the_rate_ratio_rounded_up() {
         let source = sine(1000.0, 44_100, 10_000);
@@ -345,6 +351,7 @@ mod tests {
         assert_eq!(out.len(), 10_885);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn resampled_tone_keeps_its_level() {
         let source = sine(1000.0, 44_100, 20_000);
@@ -366,6 +373,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn resampled_tone_keeps_its_frequency() {
         let source = sine(1000.0, 44_100, 20_000);
@@ -380,6 +388,7 @@ mod tests {
         assert_eq!(rising_crossings, 400);
     }
 
+    // nornheim: SOFT-13/AC18
     #[test]
     fn resampled_click_lands_within_a_frame_of_its_place_in_the_source() {
         let mut source = vec![0.0; 10_000];
@@ -401,6 +410,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn resampling_in_small_blocks_gives_the_same_samples_as_in_one_block() {
         let source = sine(440.0, 44_100, 9_000);
@@ -414,6 +424,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-13/AC18
     #[test]
     fn resampling_down_gives_the_shorter_length() {
         let source = sine(1000.0, 96_000, 9_600);
@@ -423,6 +434,7 @@ mod tests {
         assert_eq!(out.len(), 4_800);
     }
 
+    // nornheim: SOFT-13/AC8
     #[test]
     fn resampled_stereo_keeps_each_channel_in_its_place() {
         let mut source = sine(1000.0, 44_100, 8_000);

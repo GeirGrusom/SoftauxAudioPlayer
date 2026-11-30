@@ -173,6 +173,7 @@ fn set_param(param: &str, value: ParamValue) -> PluginCommand {
 
 // The chain
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn slots_are_shown_in_order_by_their_plugins_names() {
     let rig = showing(with_chain());
@@ -185,6 +186,7 @@ fn slots_are_shown_in_order_by_their_plugins_names() {
     assert_eq!(names, ["Equalizer", "Reverb", "org.example.gone"]);
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn slots_are_shown_with_what_each_is_doing() {
     let rig = showing(with_chain());
@@ -204,6 +206,7 @@ fn slots_are_shown_with_what_each_is_doing() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn switched_off_slot_is_shown_with_the_reason() {
     let rig = showing(with_chain());
@@ -214,6 +217,7 @@ fn switched_off_slot_is_shown_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn slot_taking_the_most_time_is_shown_with_its_share() {
     let rig = showing(with_chain());
@@ -237,6 +241,7 @@ fn slot_taking_the_most_time_is_shown_with_its_share() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn installed_effects_are_offered_for_adding() {
     let rig = showing(with_chain());
@@ -249,6 +254,7 @@ fn installed_effects_are_offered_for_adding() {
     assert_eq!(offered, ["Equalizer", "Reverb"]);
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn adding_an_offered_effect_adds_a_slot_for_its_plugin() {
     let rig = showing(with_chain());
@@ -264,6 +270,7 @@ fn adding_an_offered_effect_adds_a_slot_for_its_plugin() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn remove_button_removes_the_slot_picked() {
     let rig = with_panel();
@@ -276,6 +283,7 @@ fn remove_button_removes_the_slot_picked() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn later_button_moves_the_slot_picked_one_place_on() {
     let rig = with_panel();
@@ -291,6 +299,7 @@ fn later_button_moves_the_slot_picked_one_place_on() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn bypass_button_bypasses_its_slot() {
     let rig = with_panel();
@@ -306,6 +315,7 @@ fn bypass_button_bypasses_its_slot() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn try_again_button_enables_a_switched_off_slot() {
     let rig = with_panel();
@@ -324,6 +334,7 @@ fn controls(rig: &Rig) -> Vec<ui::ControlRow> {
     panel(rig).get_controls().iter().collect()
 }
 
+// nornheim: SOFT-32/AC1
 #[test]
 fn panel_of_the_slot_picked_has_a_control_for_each_parameter_in_the_manifest() {
     let rig = with_panel();
@@ -343,6 +354,7 @@ fn panel_of_the_slot_picked_has_a_control_for_each_parameter_in_the_manifest() {
     );
 }
 
+// nornheim: SOFT-32/AC1
 #[test]
 fn panel_is_titled_with_the_plugins_name() {
     let rig = with_panel();
@@ -350,6 +362,7 @@ fn panel_is_titled_with_the_plugins_name() {
     assert_eq!(panel(&rig).get_title(), "Equalizer");
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn control_shows_the_value_reported_for_its_parameter_with_its_unit() {
     let rig = with_panel();
@@ -361,6 +374,7 @@ fn control_shows_the_value_reported_for_its_parameter_with_its_unit() {
     );
 }
 
+// nornheim: SOFT-32/AC5
 #[test]
 fn dragging_a_slider_sends_the_value_at_the_place_it_is_dragged_to() {
     let rig = with_panel();
@@ -374,6 +388,7 @@ fn dragging_a_slider_sends_the_value_at_the_place_it_is_dragged_to() {
     );
 }
 
+// nornheim: SOFT-32/AC5
 #[test]
 fn every_move_of_a_dragged_slider_sends_a_value() {
     let rig = with_panel();
@@ -385,6 +400,7 @@ fn every_move_of_a_dragged_slider_sends_a_value() {
     assert_eq!(plugin_commands(&rig).len(), 4);
 }
 
+// nornheim: SOFT-32/AC5
 #[test]
 fn slider_shows_the_value_that_comes_back_brought_into_range() {
     let rig = with_panel();
@@ -401,6 +417,7 @@ fn slider_shows_the_value_that_comes_back_brought_into_range() {
     );
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn stepping_a_slider_by_keyboard_sends_the_next_step_of_the_manifest() {
     let rig = with_panel();
@@ -413,6 +430,7 @@ fn stepping_a_slider_by_keyboard_sends_the_next_step_of_the_manifest() {
     );
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn slider_on_a_logarithmic_scale_sends_the_geometric_middle_from_halfway() {
     let rig = with_panel();
@@ -430,6 +448,7 @@ fn slider_on_a_logarithmic_scale_sends_the_geometric_middle_from_halfway() {
     );
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn typed_value_is_sent_as_a_number() {
     let rig = with_panel();
@@ -442,6 +461,7 @@ fn typed_value_is_sent_as_a_number() {
     );
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn switch_sends_the_state_it_is_flipped_to() {
     let rig = with_panel();
@@ -454,6 +474,7 @@ fn switch_sends_the_state_it_is_flipped_to() {
     );
 }
 
+// nornheim: SOFT-32/AC2
 #[test]
 fn choice_sends_the_place_of_the_choice_chosen() {
     let rig = with_panel();
@@ -466,6 +487,7 @@ fn choice_sends_the_place_of_the_choice_chosen() {
     );
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn reset_of_one_control_sends_its_parameters_default() {
     let rig = with_panel();
@@ -478,6 +500,7 @@ fn reset_of_one_control_sends_its_parameters_default() {
     );
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn reset_all_sends_the_default_of_every_parameter() {
     let rig = with_panel();
@@ -495,6 +518,7 @@ fn reset_all_sends_the_default_of_every_parameter() {
     );
 }
 
+// nornheim: SOFT-32
 #[test]
 fn slot_whose_plugin_is_not_installed_has_no_panel() {
     let rig = with_panel();
@@ -521,6 +545,7 @@ fn with_presets() -> Rig {
     rig
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn panel_lists_the_listeners_presets_and_the_ones_that_came_with_the_plugin() {
     let rig = with_presets();
@@ -536,6 +561,7 @@ fn panel_lists_the_listeners_presets_and_the_ones_that_came_with_the_plugin() {
     );
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn applying_a_preset_asks_for_it_by_name() {
     let rig = with_presets();
@@ -551,6 +577,7 @@ fn applying_a_preset_asks_for_it_by_name() {
     );
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn saving_a_preset_keeps_the_panels_values_under_the_name_typed() {
     let rig = with_presets();
@@ -566,6 +593,7 @@ fn saving_a_preset_keeps_the_panels_values_under_the_name_typed() {
     );
 }
 
+// nornheim: SOFT-32/AC4
 #[test]
 fn deleting_one_of_the_listeners_presets_asks_for_it_by_plugin_and_name() {
     let rig = with_presets();
@@ -583,6 +611,7 @@ fn deleting_one_of_the_listeners_presets_asks_for_it_by_plugin_and_name() {
 
 // Text from plugins
 
+// nornheim: SOFT-32/AC7
 #[test]
 fn plugin_name_with_control_characters_and_great_length_is_shown_plain_and_cut() {
     let mut state = with_chain();

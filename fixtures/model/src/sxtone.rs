@@ -126,6 +126,7 @@ mod tests {
         amplitude: 0.5,
     };
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn file_written_by_write_file_parses_to_the_same_subsongs() {
         let other = Subsong {
@@ -136,11 +137,13 @@ mod tests {
         assert_eq!(parse(&write_file(&[TONE, other])), Ok(vec![TONE, other]));
     }
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn bytes_with_another_magic_are_reported_as_not_sxtone() {
         assert_eq!(parse(b"SXPCM1\n\0...."), Err(ParseError::NotSxtone));
     }
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn file_listing_more_subsongs_than_it_holds_is_reported_as_truncated() {
         let mut file = write_file(&[TONE]);
@@ -149,6 +152,7 @@ mod tests {
         assert_eq!(parse(&file), Err(ParseError::Truncated));
     }
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn one_cycle_at_the_reference_rate_is_a_triangle_between_the_amplitudes() {
         let cycle: Vec<f32> = (0..8).map(|frame| sample(TONE, 48_000, frame)).collect();
@@ -156,11 +160,13 @@ mod tests {
         assert_eq!(cycle, [-0.5, -0.25, 0.0, 0.25, 0.5, 0.25, 0.0, -0.25]);
     }
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn cycle_at_twice_the_reference_rate_is_twice_as_many_frames() {
         assert_eq!(sample(TONE, 96_000, 16), sample(TONE, 96_000, 0));
     }
 
+    // nornheim: SOFT-5/AC2
     #[test]
     fn render_of_two_channels_repeats_the_channel() {
         assert_eq!(

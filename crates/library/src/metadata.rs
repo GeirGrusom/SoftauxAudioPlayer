@@ -226,6 +226,7 @@ mod tests {
         TrackMetadata::from_decoder(&tags(pairs), &facts())
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn standard_text_keys_fill_their_fields() {
         let metadata = from(&[
@@ -261,6 +262,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn track_number_with_a_total_fills_both_numbers() {
         let metadata = from(&[("track-number", "03/12")]);
@@ -271,6 +273,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn disc_number_without_a_total_fills_the_number_only() {
         let metadata = from(&[("disc-number", " 2 ")]);
@@ -278,11 +281,13 @@ mod tests {
         assert_eq!((metadata.disc_number, metadata.disc_total), (Some(2), None));
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn track_number_that_is_not_a_number_is_left_unset() {
         assert_eq!(from(&[("track-number", "A1")]).track_number, None);
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn replay_gain_values_are_read_with_or_without_the_unit() {
         let metadata = from(&[
@@ -302,6 +307,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn key_outside_the_standard_set_is_kept_as_text_under_its_own_key() {
         let metadata = from(&[("title", "So What"), ("composer", "Miles Davis")]);
@@ -312,6 +318,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn first_value_of_a_key_given_twice_is_the_one_kept() {
         assert_eq!(
@@ -322,6 +329,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn control_characters_are_taken_out_of_a_value() {
         assert_eq!(
@@ -332,6 +340,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn value_longer_than_the_limit_is_cut_to_the_limit() {
         let long = "é".repeat(VALUE_CHARS + 500);
@@ -341,16 +350,19 @@ mod tests {
         assert_eq!(title.chars().count(), VALUE_CHARS);
     }
 
+    // nornheim: SOFT-25/AC4
     #[test]
     fn value_of_nothing_but_space_leaves_the_field_unset() {
         assert_eq!(from(&[("title", "  \t ")]).title, None);
     }
 
+    // nornheim: SOFT-25
     #[test]
     fn duration_is_the_frames_at_the_sample_rate() {
         assert_eq!(from(&[]).duration, Some(Duration::from_secs(10)));
     }
 
+    // nornheim: SOFT-25
     #[test]
     fn source_without_a_length_has_no_duration() {
         let facts = SourceFacts {
@@ -361,6 +373,7 @@ mod tests {
         assert_eq!(TrackMetadata::from_decoder(&[], &facts).duration, None);
     }
 
+    // nornheim: SOFT-25
     #[test]
     fn format_facts_are_carried_over_from_the_decoder() {
         let metadata = from(&[]);

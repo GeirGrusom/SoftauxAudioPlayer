@@ -71,6 +71,7 @@ fn asked_for_tags(rig: &Rig, priority: Priority) -> Vec<TrackRef> {
         .collect()
 }
 
+// nornheim: SOFT-31/AC2
 #[test]
 fn tags_are_asked_for_the_rows_in_view() {
     let rig = showing(State {
@@ -86,6 +87,7 @@ fn tags_are_asked_for_the_rows_in_view() {
     );
 }
 
+// nornheim: SOFT-31/AC2
 #[test]
 fn tags_asked_for_rows_that_scroll_out_of_view_are_withdrawn() {
     let rig = showing(State {
@@ -117,6 +119,7 @@ fn tags_asked_for_rows_that_scroll_out_of_view_are_withdrawn() {
     assert_eq!(withdrawn.len(), 2);
 }
 
+// nornheim: SOFT-31/AC2
 #[test]
 fn row_in_view_whose_tags_are_known_is_not_asked_for_again() {
     let rig = showing(State {
@@ -130,6 +133,7 @@ fn row_in_view_whose_tags_are_known_is_not_asked_for_again() {
     assert_eq!(asked_for_tags(&rig, Priority::Visible), []);
 }
 
+// nornheim: SOFT-31/AC2
 #[test]
 fn row_shows_title_and_length_once_its_tags_arrive() {
     let rig = showing(State {
@@ -150,6 +154,7 @@ fn row_shows_title_and_length_once_its_tags_arrive() {
     );
 }
 
+// nornheim: SOFT-31/AC1
 #[test]
 fn rows_of_a_queue_of_fifty_thousand_are_made_well_within_a_frame() {
     let rig = showing(State {
@@ -175,6 +180,7 @@ fn rows_of_a_queue_of_fifty_thousand_are_made_well_within_a_frame() {
     );
 }
 
+// nornheim: SOFT-31/AC1
 #[test]
 fn queue_of_fifty_thousand_has_a_row_for_each_entry() {
     let rig = showing(State {
@@ -187,6 +193,7 @@ fn queue_of_fifty_thousand_has_a_row_for_each_entry() {
 
 // The queue: editing
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn unplayable_entry_is_shown_with_the_reason() {
     let mut state = playing();
@@ -200,6 +207,7 @@ fn unplayable_entry_is_shown_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn remove_button_removes_the_entry_of_the_row_picked() {
     let rig = showing(playing());
@@ -210,6 +218,7 @@ fn remove_button_removes_the_entry_of_the_row_picked() {
     assert_eq!(rig.commands(), [Command::Remove(vec![EntryId(3)])]);
 }
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn clear_button_clears_the_queue() {
     let rig = showing(playing());
@@ -219,6 +228,7 @@ fn clear_button_clears_the_queue() {
     assert_eq!(rig.commands(), [Command::Clear]);
 }
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn move_down_button_moves_the_entry_one_place_on() {
     let rig = showing(playing());
@@ -235,6 +245,7 @@ fn move_down_button_moves_the_entry_one_place_on() {
     );
 }
 
+// nornheim: SOFT-31/AC3
 #[test]
 fn dragging_a_row_to_another_place_moves_its_entry_there() {
     let rig = showing(playing());
@@ -261,6 +272,7 @@ fn details(rig: &Rig) -> Vec<(String, String)> {
         .collect()
 }
 
+// nornheim: SOFT-31/AC8
 #[test]
 fn details_show_every_tag_and_the_format_of_the_row_picked() {
     let rig = showing(playing());
@@ -284,6 +296,7 @@ fn details_show_every_tag_and_the_format_of_the_row_picked() {
     );
 }
 
+// nornheim: SOFT-31/AC8
 #[test]
 fn details_of_a_track_without_tags_show_its_file() {
     let rig = showing(playing());
@@ -297,6 +310,7 @@ fn details_of_a_track_without_tags_show_its_file() {
     );
 }
 
+// nornheim: SOFT-31/AC8
 #[test]
 fn details_of_a_file_with_several_pieces_show_how_many() {
     let rig = showing(playing());
@@ -308,6 +322,7 @@ fn details_of_a_file_with_several_pieces_show_how_many() {
     assert_eq!(queue_view(&rig).get_subsongs(), 4);
 }
 
+// nornheim: SOFT-31/AC8
 #[test]
 fn expanding_a_file_with_several_pieces_asks_for_an_entry_for_each() {
     let rig = showing(playing());
@@ -363,6 +378,7 @@ fn browsing() -> Rig {
     rig
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn files_view_starts_in_the_music_folder() {
     let rig = showing(playing());
@@ -370,6 +386,7 @@ fn files_view_starts_in_the_music_folder() {
     assert_eq!(listed(&rig), [PathBuf::from(MUSIC)]);
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn folder_is_shown_with_its_folders_before_its_files() {
     let rig = browsing();
@@ -389,6 +406,7 @@ fn folder_is_shown_with_its_folders_before_its_files() {
     );
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn activating_a_folder_row_lists_that_folder() {
     let rig = browsing();
@@ -401,6 +419,7 @@ fn activating_a_folder_row_lists_that_folder() {
     );
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn up_button_lists_the_parent_folder() {
     let rig = browsing();
@@ -410,6 +429,7 @@ fn up_button_lists_the_parent_folder() {
     assert_eq!(listed(&rig).last(), Some(&PathBuf::from("/home/listener")));
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn refresh_button_lists_the_folder_again() {
     let rig = browsing();
@@ -419,6 +439,7 @@ fn refresh_button_lists_the_folder_again() {
     assert_eq!(listed(&rig), [PathBuf::from(MUSIC), PathBuf::from(MUSIC)]);
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn listing_that_arrives_for_a_folder_no_longer_shown_is_left_unshown() {
     let rig = browsing();
@@ -434,6 +455,7 @@ fn listing_that_arrives_for_a_folder_no_longer_shown_is_left_unshown() {
     assert_eq!(files_view(&rig).get_rows().row_count(), 3);
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn folder_that_cannot_be_read_is_shown_with_the_reason() {
     let rig = showing(playing());
@@ -447,6 +469,7 @@ fn folder_that_cannot_be_read_is_shown_with_the_reason() {
     assert_eq!(files_view(&rig).get_problem(), "Permission denied");
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn add_to_queue_adds_the_row_picked_at_the_end() {
     let rig = browsing();
@@ -464,6 +487,7 @@ fn add_to_queue_adds_the_row_picked_at_the_end() {
     );
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn play_now_adds_the_row_picked_after_the_current_entry_and_plays_it() {
     let rig = browsing();
@@ -481,6 +505,7 @@ fn play_now_adds_the_row_picked_after_the_current_entry_and_plays_it() {
     );
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn play_next_adds_the_row_picked_after_the_current_entry() {
     let rig = browsing();
@@ -518,6 +543,7 @@ fn decoder(id: &str, extensions: &[&str]) -> PluginInfo {
     }
 }
 
+// nornheim: SOFT-31/AC7
 #[test]
 fn open_files_asks_for_the_platforms_dialog_with_the_enabled_decoders_extensions() {
     let mut state = playing();
@@ -543,6 +569,7 @@ fn open_files_asks_for_the_platforms_dialog_with_the_enabled_decoders_extensions
     );
 }
 
+// nornheim: SOFT-31
 #[test]
 fn files_chosen_in_the_dialog_are_added_and_played() {
     let rig = showing(playing());
@@ -560,6 +587,7 @@ fn files_chosen_in_the_dialog_are_added_and_played() {
     );
 }
 
+// nornheim: SOFT-31/AC4
 #[test]
 fn folder_chosen_in_the_dialog_is_listed() {
     let rig = showing(playing());
@@ -630,6 +658,7 @@ fn with_playlists() -> Rig {
     rig
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn playlists_are_asked_for_when_the_window_opens() {
     let rig = showing(playing());
@@ -637,6 +666,7 @@ fn playlists_are_asked_for_when_the_window_opens() {
     assert_eq!(playlist_requests(&rig), [PlaylistRequest::List]);
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn playlists_are_listed_by_name() {
     let rig = with_playlists();
@@ -649,6 +679,7 @@ fn playlists_are_listed_by_name() {
     assert_eq!(names, ["Mix", "Evening"]);
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn picking_a_playlist_shows_its_entries_by_title_or_file_name() {
     let rig = with_playlists();
@@ -668,6 +699,7 @@ fn picking_a_playlist_shows_its_entries_by_title_or_file_name() {
     );
 }
 
+// nornheim: SOFT-31
 #[test]
 fn entry_whose_file_is_missing_is_flagged_missing() {
     let rig = with_playlists();
@@ -680,6 +712,7 @@ fn entry_whose_file_is_missing_is_flagged_missing() {
     assert_eq!(flags, [(false, false), (true, false), (false, true)]);
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn play_button_puts_the_playlist_in_the_queues_place() {
     let rig = with_playlists();
@@ -694,6 +727,7 @@ fn play_button_puts_the_playlist_in_the_queues_place() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn add_button_adds_the_playlist_to_the_queue() {
     let rig = with_playlists();
@@ -710,6 +744,7 @@ fn add_button_adds_the_playlist_to_the_queue() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn saving_the_queue_as_a_playlist_saves_its_tracks_under_the_name() {
     let rig = with_playlists();
@@ -725,6 +760,7 @@ fn saving_the_queue_as_a_playlist_saves_its_tracks_under_the_name() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn queue_saved_as_a_playlist_carries_the_titles_and_lengths_that_are_known() {
     let rig = with_playlists();
@@ -745,6 +781,7 @@ fn queue_saved_as_a_playlist_carries_the_titles_and_lengths_that_are_known() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn renaming_a_playlist_asks_the_library_to_rename_it() {
     let rig = with_playlists();
@@ -760,6 +797,7 @@ fn renaming_a_playlist_asks_the_library_to_rename_it() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn delete_button_asks_the_library_to_delete_the_playlist_picked() {
     let rig = with_playlists();
@@ -772,6 +810,7 @@ fn delete_button_asks_the_library_to_delete_the_playlist_picked() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn removing_an_entry_saves_the_playlist_without_it_and_keeps_its_comments() {
     let rig = with_playlists();
@@ -789,6 +828,7 @@ fn removing_an_entry_saves_the_playlist_without_it_and_keeps_its_comments() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn moving_an_entry_saves_the_playlist_in_the_new_order() {
     let rig = with_playlists();
@@ -805,6 +845,7 @@ fn moving_an_entry_saves_the_playlist_in_the_new_order() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn playlists_are_listed_again_after_one_was_changed() {
     let rig = with_playlists();
@@ -817,6 +858,7 @@ fn playlists_are_listed_again_after_one_was_changed() {
     assert_eq!(playlist_requests(&rig), [PlaylistRequest::List]);
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn change_that_could_not_be_made_is_shown_with_the_reason() {
     let rig = with_playlists();
@@ -834,6 +876,7 @@ fn change_that_could_not_be_made_is_shown_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn playlist_file_chosen_in_the_dialog_is_played_in_the_queues_place() {
     let rig = showing(playing());
@@ -847,6 +890,7 @@ fn playlist_file_chosen_in_the_dialog_is_played_in_the_queues_place() {
     );
 }
 
+// nornheim: SOFT-31/AC5
 #[test]
 fn playlist_saved_to_a_file_chosen_in_the_dialog_is_written_there() {
     let rig = with_playlists();
@@ -864,6 +908,7 @@ fn playlist_saved_to_a_file_chosen_in_the_dialog_is_written_there() {
     );
 }
 
+// nornheim: SOFT-30/AC8
 #[test]
 fn queue_change_published_after_an_edit_is_what_the_queue_shows() {
     let rig = showing(playing());

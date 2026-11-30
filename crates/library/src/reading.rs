@@ -535,6 +535,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-25/AC9
     #[test]
     fn request_is_answered_with_the_tracks_metadata_and_its_ticket() {
         let rig = rig();
@@ -553,6 +554,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC11
     #[test]
     fn second_request_for_an_unchanged_file_is_answered_without_reading_it_again() {
         let rig = rig();
@@ -563,6 +565,7 @@ mod tests {
         assert_eq!(rig.tags.reads_of(&rig.track("a")), 1);
     }
 
+    // nornheim: SOFT-25/AC11
     #[test]
     fn file_that_has_changed_is_read_again() {
         let rig = rig();
@@ -574,6 +577,7 @@ mod tests {
         assert_eq!(rig.tags.reads_of(&rig.track("a")), 2);
     }
 
+    // nornheim: SOFT-25/AC11
     #[test]
     fn entry_used_least_recently_is_the_one_dropped_at_the_bound() {
         let rig = rig_with(Vec::new(), 2);
@@ -594,6 +598,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC10
     #[test]
     fn requests_are_served_in_the_order_of_their_priority() {
         let rig = rig();
@@ -615,6 +620,7 @@ mod tests {
         assert_eq!(titles, ["first", "playing", "row", "rest"]);
     }
 
+    // nornheim: SOFT-25/AC10
     #[test]
     fn request_cancelled_before_it_is_started_is_answered_as_cancelled() {
         let rig = rig();
@@ -640,6 +646,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC12
     #[test]
     fn file_whose_tags_cannot_be_read_is_answered_as_unavailable_with_the_reason() {
         let rig = rig();
@@ -668,6 +675,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn cover_art_is_the_front_cover_stored_in_the_file_scaled_to_the_size_asked_for() {
         let rig = rig_with(
@@ -690,6 +698,7 @@ mod tests {
         assert_eq!(cover_size(&rig.next()), Some((100, 50)));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn cover_art_is_the_image_in_the_folder_when_the_file_stores_none() {
         let rig = rig();
@@ -705,6 +714,7 @@ mod tests {
         assert_eq!(cover_size(&rig.next()), Some((30, 20)));
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn track_with_no_picture_anywhere_is_answered_with_none() {
         let rig = rig();
@@ -724,6 +734,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-25/AC6
     #[test]
     fn stored_picture_that_cannot_be_decoded_gives_way_to_the_image_in_the_folder() {
         let rig = rig_with(

@@ -66,6 +66,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
+// nornheim: SOFT-10/AC8
 #[test]
 fn a_run_of_process_calls_makes_no_allocation_on_the_calling_thread() {
     let runtime = PluginRuntime::new(engine::new().unwrap()).unwrap();

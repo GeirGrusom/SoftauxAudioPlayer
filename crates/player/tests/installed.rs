@@ -111,6 +111,7 @@ fn with_decoders() -> Install {
     Install::new(&[("pcm", Fixture::PcmDecoder), ("tone", Fixture::ToneDecoder)])
 }
 
+// nornheim: SOFT-36/AC6
 #[test]
 fn fresh_install_finds_its_bundled_plugins_from_where_it_is_installed() {
     let install = with_decoders();
@@ -123,6 +124,7 @@ fn fresh_install_finds_its_bundled_plugins_from_where_it_is_installed() {
     );
 }
 
+// nornheim: SOFT-36/AC6
 #[test]
 fn fresh_install_loads_every_bundled_plugin_from_its_precompiled_code() {
     let install = with_decoders();
@@ -135,6 +137,7 @@ fn fresh_install_loads_every_bundled_plugin_from_its_precompiled_code() {
     );
 }
 
+// nornheim: SOFT-36/AC6
 #[test]
 fn fresh_install_plays_a_file_with_a_bundled_decoder() {
     let install = with_decoders();
@@ -147,6 +150,7 @@ fn fresh_install_plays_a_file_with_a_bundled_decoder() {
     );
 }
 
+// nornheim: SOFT-36/AC7
 #[test]
 fn fresh_install_without_decoders_says_that_no_formats_are_available() {
     let install = Install::new(&[]);

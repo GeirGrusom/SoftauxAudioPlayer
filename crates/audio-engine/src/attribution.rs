@@ -101,6 +101,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn underrun_just_after_a_slot_was_switched_off_for_slowness_is_put_down_to_that_slot() {
         let cause = attribute(&UnderrunEvidence {
@@ -111,6 +112,7 @@ mod tests {
         assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.3 });
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn chain_slower_than_real_time_puts_the_underrun_down_to_its_slowest_slot() {
         let cause = attribute(&evidence(1.4, Some((7, 1.2))));
@@ -118,6 +120,7 @@ mod tests {
         assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.2 });
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn chain_taking_nearly_all_of_real_time_with_audio_to_render_puts_the_underrun_down_to_its_slowest_slot()
      {
@@ -126,6 +129,7 @@ mod tests {
         assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 0.9 });
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn chain_taking_nearly_all_of_real_time_while_waiting_for_a_slow_decoder_puts_the_underrun_down_to_the_decoder()
      {
@@ -143,6 +147,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn slow_decoder_while_the_render_thread_waits_puts_the_underrun_down_to_the_decoder() {
         let cause = attribute(&UnderrunEvidence {
@@ -159,6 +164,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn slow_chain_is_blamed_before_a_slow_decoder() {
         let cause = attribute(&UnderrunEvidence {
@@ -170,6 +176,7 @@ mod tests {
         assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.5 });
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn waiting_for_a_decoder_that_is_not_slow_puts_the_underrun_down_to_the_system() {
         let cause = attribute(&UnderrunEvidence {
@@ -187,6 +194,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn plugins_within_their_time_and_audio_at_hand_put_the_underrun_down_to_the_system() {
         let cause = attribute(&evidence(0.3, Some((7, 0.25))));
@@ -201,6 +209,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-15/AC14
     #[test]
     fn slow_decoder_while_audio_is_at_hand_is_not_blamed() {
         let cause = attribute(&UnderrunEvidence {

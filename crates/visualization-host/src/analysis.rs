@@ -194,6 +194,7 @@ mod tests {
         (value - expected).abs() <= 0.01 * expected.abs().max(0.01)
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn sine_at_the_centre_of_a_bin_has_its_amplitude_as_that_bins_magnitude() {
         let frame = analyze(&sine(64, 0.5), 1);
@@ -205,6 +206,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn sine_at_the_centre_of_a_bin_leaves_bins_away_from_it_empty() {
         let frame = analyze(&sine(64, 0.5), 1);
@@ -222,6 +224,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn spectrum_matches_a_transform_worked_out_term_by_term() {
         // A signal with several components and no symmetry.
@@ -254,6 +257,7 @@ mod tests {
         assert!(worst < 1e-4, "the largest difference was {worst}");
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn band_holding_a_sines_frequency_has_the_sines_amplitude() {
         // 64 cycles in a window at 48 kHz is 1500 Hz.
@@ -267,6 +271,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn bands_two_away_from_a_sines_frequency_are_empty() {
         let frame = analyze(&sine(64, 0.5), 1);
@@ -282,6 +287,7 @@ mod tests {
         assert!(elsewhere < 0.001, "the largest other band was {elsewhere}");
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn bands_run_from_twenty_hertz_to_twenty_kilohertz_in_equal_steps_of_pitch() {
         let edges = [0, BANDS / 2, BANDS].map(|band| band_edge(band, RATE));
@@ -293,11 +299,13 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn bands_end_at_half_the_sample_rate_when_that_is_below_twenty_kilohertz() {
         assert!(close(band_edge(BANDS, 22_050), 11_025.0));
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn peak_of_a_sine_is_its_amplitude() {
         // A quarter of the way through a cycle the sine is at its top.
@@ -306,6 +314,7 @@ mod tests {
         assert!(close(frame.peak[0], 0.5), "the peak was {}", frame.peak[0]);
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn rms_of_a_sine_is_its_amplitude_over_the_root_of_two() {
         let frame = analyze(&sine(64, 0.5), 1);
@@ -317,6 +326,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn levels_are_worked_out_for_each_channel_by_itself() {
         // The left channel carries a sine, the right one a constant.
@@ -335,6 +345,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn waveform_holds_the_channels_one_after_the_other() {
         let samples: Vec<f32> = (0..WINDOW)
@@ -354,6 +365,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn frames_fewer_than_a_window_are_put_at_its_end_after_silence() {
         let frame = analyze(&[0.5, 0.25], 1);
@@ -361,6 +373,7 @@ mod tests {
         assert_eq!(frame.waveform[WINDOW - 3..], [0.0, 0.5, 0.25]);
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn frames_more_than_a_window_give_the_latest_window() {
         let samples: Vec<f32> = (0..WINDOW + 10).map(|frame| frame as f32).collect();
@@ -370,6 +383,7 @@ mod tests {
         assert_eq!(frame.waveform[0], 10.0);
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn silence_gives_a_frame_of_zeroes() {
         let frame = analyze(&vec![0.0; WINDOW * 2], 2);
@@ -385,6 +399,7 @@ mod tests {
         assert_eq!(largest, 0.0);
     }
 
+    // nornheim: SOFT-29/AC7
     #[test]
     fn frame_has_the_sizes_the_contract_gives() {
         let frame = analyze(&vec![0.0; WINDOW * 2], 2);

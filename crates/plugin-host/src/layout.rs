@@ -26,6 +26,7 @@ pub fn bundled_plugins_for(executable: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-36
     #[test]
     fn bundled_plugins_of_an_executable_in_bin_are_under_share_of_the_same_prefix() {
         assert_eq!(

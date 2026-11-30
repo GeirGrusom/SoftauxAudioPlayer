@@ -61,6 +61,7 @@ fn mid_track() -> Rig {
 
 // Transport
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_p_toggles_play() {
     let rig = mid_track();
@@ -70,6 +71,7 @@ fn control_p_toggles_play() {
     assert_eq!(rig.commands(), [Command::TogglePlay]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_shift_p_stops() {
     let rig = mid_track();
@@ -79,6 +81,7 @@ fn control_shift_p_stops() {
     assert_eq!(rig.commands(), [Command::Stop]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_right_goes_to_the_next_track() {
     let rig = mid_track();
@@ -88,6 +91,7 @@ fn control_right_goes_to_the_next_track() {
     assert_eq!(rig.commands(), [Command::Next]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_left_goes_to_the_previous_track() {
     let rig = mid_track();
@@ -97,6 +101,7 @@ fn control_left_goes_to_the_previous_track() {
     assert_eq!(rig.commands(), [Command::Previous]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn alt_right_seeks_ten_seconds_forward() {
     let rig = mid_track();
@@ -106,6 +111,7 @@ fn alt_right_seeks_ten_seconds_forward() {
     assert_eq!(rig.commands(), [Command::Seek(Duration::from_secs(70))]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn alt_left_seeks_ten_seconds_back() {
     let rig = mid_track();
@@ -115,6 +121,7 @@ fn alt_left_seeks_ten_seconds_back() {
     assert_eq!(rig.commands(), [Command::Seek(Duration::from_secs(50))]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_up_turns_the_volume_up_a_step() {
     let rig = mid_track();
@@ -124,6 +131,7 @@ fn control_up_turns_the_volume_up_a_step() {
     assert_eq!(rig.commands(), [Command::SetVolume(0.55)]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_down_turns_the_volume_down_a_step() {
     let rig = mid_track();
@@ -133,6 +141,7 @@ fn control_down_turns_the_volume_down_a_step() {
     assert_eq!(rig.commands(), [Command::SetVolume(0.45)]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_m_mutes() {
     let rig = mid_track();
@@ -142,6 +151,7 @@ fn control_m_mutes() {
     assert_eq!(rig.commands(), [Command::SetMuted(true)]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_h_turns_shuffle_on() {
     let rig = mid_track();
@@ -151,6 +161,7 @@ fn control_h_turns_shuffle_on() {
     assert_eq!(rig.commands(), [Command::SetShuffle(true)]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_r_moves_repeat_on_to_repeating_the_queue() {
     let rig = mid_track();
@@ -167,6 +178,7 @@ fn control_r_moves_repeat_on_to_repeating_the_queue() {
 
 // The queue
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_return_plays_the_entry_picked() {
     let rig = mid_track();
@@ -176,6 +188,7 @@ fn control_return_plays_the_entry_picked() {
     assert_eq!(rig.commands(), [Command::PlayEntry(EntryId(2))]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_delete_removes_the_entry_picked() {
     let rig = mid_track();
@@ -185,6 +198,7 @@ fn control_delete_removes_the_entry_picked() {
     assert_eq!(rig.commands(), [Command::Remove(vec![EntryId(2)])]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn alt_up_moves_the_entry_picked_one_place_up() {
     let rig = mid_track();
@@ -200,6 +214,7 @@ fn alt_up_moves_the_entry_picked_one_place_up() {
     );
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_shift_delete_clears_the_queue() {
     let rig = mid_track();
@@ -211,6 +226,7 @@ fn control_shift_delete_clears_the_queue() {
 
 // Files, plugins and views
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_o_asks_for_files_to_play() {
     let rig = mid_track();
@@ -224,6 +240,7 @@ fn control_o_asks_for_files_to_play() {
     );
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_i_asks_for_a_plugin_package_to_install() {
     let rig = mid_track();
@@ -233,6 +250,7 @@ fn control_i_asks_for_a_plugin_package_to_install() {
     assert_eq!(*rig.dialogs.borrow(), [Dialog::OpenPlugin]);
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_and_a_digit_opens_the_view_with_that_number() {
     let rig = mid_track();
@@ -242,6 +260,7 @@ fn control_and_a_digit_opens_the_view_with_that_number() {
     assert_eq!(rig.shell.window().global::<ui::Shell>().get_pane(), "chain");
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_comma_opens_the_settings() {
     let rig = mid_track();
@@ -254,6 +273,7 @@ fn control_comma_opens_the_settings() {
     );
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn control_shift_v_moves_the_visualization_into_its_own_window() {
     let rig = mid_track();
@@ -265,6 +285,7 @@ fn control_shift_v_moves_the_visualization_into_its_own_window() {
 
 // Without a pointer
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn tab_reaches_the_first_button_of_the_window_and_return_presses_it() {
     let rig = mid_track();
@@ -279,6 +300,7 @@ fn tab_reaches_the_first_button_of_the_window_and_return_presses_it() {
     assert_eq!(rig.shell.window().global::<ui::Shell>().get_pane(), "queue");
 }
 
+// nornheim: SOFT-35/AC1
 #[test]
 fn second_tab_reaches_the_button_after_it() {
     let rig = mid_track();

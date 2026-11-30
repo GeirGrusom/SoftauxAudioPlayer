@@ -69,6 +69,7 @@ pub fn in_order(params: &[Param], stored: &[(String, ParamValue)]) -> Vec<ParamV
 mod tests {
     use super::*;
 
+    // nornheim: SOFT-13
     #[test]
     fn defaults_hold_one_value_per_parameter_in_manifest_order_and_type() {
         let manifest = Manifest::parse(
@@ -160,6 +161,7 @@ default = "bell"
         .unwrap()
     }
 
+    // nornheim: SOFT-21/AC3
     #[test]
     fn float_above_the_range_fits_as_the_maximum() {
         let manifest = eq();
@@ -169,6 +171,7 @@ default = "bell"
         assert_eq!(fitted, Some(ParamValue::Number(12.0)));
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn float_that_is_not_a_number_fits_as_the_default() {
         let manifest = eq();
@@ -178,6 +181,7 @@ default = "bell"
         assert_eq!(fitted, Some(ParamValue::Number(0.0)));
     }
 
+    // nornheim: SOFT-21/AC3
     #[test]
     fn integer_below_the_range_fits_as_the_minimum() {
         let manifest = eq();
@@ -187,6 +191,7 @@ default = "bell"
         assert_eq!(fitted, Some(ParamValue::Integer(1)));
     }
 
+    // nornheim: SOFT-21/AC3
     #[test]
     fn choice_beyond_the_choices_fits_as_the_last_choice() {
         let manifest = eq();
@@ -196,6 +201,7 @@ default = "bell"
         assert_eq!(fitted, Some(ParamValue::Choice(1)));
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn value_of_another_type_than_the_parameter_fits_as_none() {
         let manifest = eq();
@@ -205,6 +211,7 @@ default = "bell"
         assert_eq!(fitted, None);
     }
 
+    // nornheim: SOFT-21
     #[test]
     fn values_in_order_take_stored_values_by_id_and_defaults_for_the_rest() {
         let manifest = eq();

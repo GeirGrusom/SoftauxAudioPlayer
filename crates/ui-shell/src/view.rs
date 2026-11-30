@@ -229,16 +229,19 @@ mod tests {
         TrackRef::file("/music/Kind of Blue/01 So What.flac")
     }
 
+    // nornheim: SOFT-30/AC9
     #[test]
     fn time_under_an_hour_is_minutes_and_two_digit_seconds() {
         assert_eq!(format_time(Duration::from_secs(187)), "3:07");
     }
 
+    // nornheim: SOFT-30/AC9
     #[test]
     fn time_from_an_hour_on_has_hours_and_two_digit_minutes() {
         assert_eq!(format_time(Duration::from_secs(3723)), "1:02:03");
     }
 
+    // nornheim: SOFT-30/AC9, SOFT-31/AC2
     #[test]
     fn track_without_metadata_is_shown_by_its_file_and_folder() {
         assert_eq!(
@@ -247,6 +250,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-30/AC9
     #[test]
     fn track_with_tags_is_shown_by_its_title_and_its_artist_and_album() {
         let metadata = TrackMetadata {
@@ -265,6 +269,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-30/AC9
     #[test]
     fn track_whose_tags_have_no_title_keeps_its_file_name_as_title() {
         let metadata = TrackMetadata {
@@ -278,6 +283,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-30/AC4
     #[test]
     fn position_moves_on_with_the_clock_while_playing() {
         let shown = displayed_position(10 * SECOND, SECOND / 4, true, Some(60 * SECOND));
@@ -285,6 +291,7 @@ mod tests {
         assert_eq!(shown, Duration::from_millis(10_250));
     }
 
+    // nornheim: SOFT-30/AC4
     #[test]
     fn position_stays_where_it_was_reported_while_not_playing() {
         let shown = displayed_position(10 * SECOND, 5 * SECOND, false, Some(60 * SECOND));
@@ -292,6 +299,7 @@ mod tests {
         assert_eq!(shown, 10 * SECOND);
     }
 
+    // nornheim: SOFT-30/AC4
     #[test]
     fn position_does_not_pass_the_end_of_the_track() {
         let shown = displayed_position(59 * SECOND, 5 * SECOND, true, Some(60 * SECOND));
@@ -299,6 +307,7 @@ mod tests {
         assert_eq!(shown, 60 * SECOND);
     }
 
+    // nornheim: SOFT-30/AC4
     #[test]
     fn position_of_a_track_without_a_length_moves_on_without_end() {
         let shown = displayed_position(59 * SECOND, 5 * SECOND, true, None);
@@ -306,6 +315,7 @@ mod tests {
         assert_eq!(shown, 64 * SECOND);
     }
 
+    // nornheim: SOFT-30/AC5
     #[test]
     fn notice_of_an_unplayable_track_names_its_file_and_links_to_its_entry() {
         let state = State {
@@ -335,6 +345,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-30/AC5
     #[test]
     fn notice_of_a_plugin_switched_off_links_to_its_slot() {
         let notice = Notice::PluginSwitchedOff {
@@ -354,6 +365,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-30/AC5
     #[test]
     fn notice_of_a_dropout_put_down_to_a_decoder_names_the_decoder() {
         let notice = Notice::Dropout(DropoutCause::Decoder("org.example.slow".into()));

@@ -179,6 +179,7 @@ fn gain_value(rig: &Rig) -> ParamValue {
 
 // Chain edits
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn added_slot_asks_for_an_instance_with_the_plugins_default_values() {
     let mut rig = rig_with_plugins();
@@ -196,6 +197,7 @@ fn added_slot_asks_for_an_instance_with_the_plugins_default_values() {
     );
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn added_slot_is_in_the_chain_as_being_made_ready() {
     let mut rig = rig_with_plugins();
@@ -205,6 +207,7 @@ fn added_slot_is_in_the_chain_as_being_made_ready() {
     assert_eq!(statuses(&rig), [SlotStatus::Preparing]);
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn slot_whose_instance_is_ready_becomes_active() {
     let mut rig = rig_with_plugins();
@@ -215,6 +218,7 @@ fn slot_whose_instance_is_ready_becomes_active() {
     assert_eq!(statuses(&rig), [SlotStatus::Active]);
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn slot_whose_instance_is_ready_is_given_to_the_engine_as_the_whole_chain() {
     let mut rig = rig_with_plugins();
@@ -230,6 +234,7 @@ fn slot_whose_instance_is_ready_is_given_to_the_engine_as_the_whole_chain() {
     );
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn slot_added_at_an_index_takes_that_place_in_the_chain() {
     let mut rig = rig_with_chain();
@@ -245,6 +250,7 @@ fn slot_added_at_an_index_takes_that_place_in_the_chain() {
     assert_eq!(slot_ids(&rig), [3, 1, 2]);
 }
 
+// nornheim: SOFT-21
 #[test]
 fn adding_a_plugin_that_is_not_a_dsp_plugin_leaves_the_state_as_it_was() {
     let mut rig = rig_with_plugins();
@@ -255,6 +261,7 @@ fn adding_a_plugin_that_is_not_a_dsp_plugin_leaves_the_state_as_it_was() {
     assert_eq!(rig.core.state(), &before);
 }
 
+// nornheim: SOFT-19/AC2
 #[test]
 fn chain_change_is_published_as_the_chain() {
     let mut rig = rig_with_plugins();
@@ -267,6 +274,7 @@ fn chain_change_is_published_as_the_chain() {
     );
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn removed_slot_is_left_out_of_the_chain_given_to_the_engine() {
     let mut rig = rig_with_chain();
@@ -276,6 +284,7 @@ fn removed_slot_is_left_out_of_the_chain_given_to_the_engine() {
     assert_eq!(rig.calls(), [Call::SetChain(vec![(2, false)])]);
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn removing_a_slot_that_is_being_made_ready_discards_its_instance() {
     let mut rig = rig_with_plugins();
@@ -286,6 +295,7 @@ fn removing_a_slot_that_is_being_made_ready_discards_its_instance() {
     assert!(rig.calls().contains(&Call::Discard(1)));
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn instance_that_becomes_ready_for_a_slot_since_removed_is_discarded() {
     let mut rig = rig_with_plugins();
@@ -298,6 +308,7 @@ fn instance_that_becomes_ready_for_a_slot_since_removed_is_discarded() {
     assert_eq!(rig.calls_since(mark), [Call::Discard(1)]);
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn moved_slot_changes_the_order_of_the_chain_given_to_the_engine() {
     let mut rig = rig_with_chain();
@@ -313,6 +324,7 @@ fn moved_slot_changes_the_order_of_the_chain_given_to_the_engine() {
     assert_eq!(rig.calls(), [Call::SetChain(vec![(2, false), (1, false)])]);
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn bypassed_slot_is_given_to_the_engine_as_bypassed() {
     let mut rig = rig_with_chain();
@@ -328,6 +340,7 @@ fn bypassed_slot_is_given_to_the_engine_as_bypassed() {
     assert_eq!(rig.calls(), [Call::SetChain(vec![(1, true), (2, false)])]);
 }
 
+// nornheim: SOFT-21
 #[test]
 fn bypassed_slot_has_the_status_bypassed() {
     let mut rig = rig_with_chain();
@@ -345,6 +358,7 @@ fn bypassed_slot_has_the_status_bypassed() {
 
 // Slots that cannot be made ready, and faults
 
+// nornheim: SOFT-21/AC2
 #[test]
 fn slot_that_cannot_be_made_ready_stays_in_the_chain_switched_off_with_the_reason() {
     let mut rig = rig_with_plugins();
@@ -360,6 +374,7 @@ fn slot_that_cannot_be_made_ready_stays_in_the_chain_switched_off_with_the_reaso
     );
 }
 
+// nornheim: SOFT-21/AC2
 #[test]
 fn slot_that_cannot_be_made_ready_is_left_out_of_the_chain_given_to_the_engine() {
     let mut rig = rig_with_chain();
@@ -373,6 +388,7 @@ fn slot_that_cannot_be_made_ready_is_left_out_of_the_chain_given_to_the_engine()
     );
 }
 
+// nornheim: SOFT-21/AC1
 #[test]
 fn enabling_a_switched_off_slot_asks_for_an_instance_again() {
     let mut rig = rig_with_plugins();
@@ -393,6 +409,7 @@ fn enabling_a_switched_off_slot_asks_for_an_instance_again() {
     );
 }
 
+// nornheim: SOFT-21/AC4
 #[test]
 fn slot_the_engine_took_out_of_service_is_switched_off_with_the_reason() {
     let mut rig = rig_with_chain();
@@ -414,6 +431,7 @@ fn slot_the_engine_took_out_of_service_is_switched_off_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-21/AC4
 #[test]
 fn slot_the_engine_took_out_of_service_is_left_out_of_the_chain_from_then_on() {
     let mut rig = rig_with_chain();
@@ -429,6 +447,7 @@ fn slot_the_engine_took_out_of_service_is_left_out_of_the_chain_from_then_on() {
     assert_eq!(rig.calls(), [Call::SetChain(vec![(2, false)])]);
 }
 
+// nornheim: SOFT-30/AC5
 #[test]
 fn slot_taken_out_of_service_is_announced_naming_the_plugin() {
     let mut rig = rig_with_chain();
@@ -451,6 +470,7 @@ fn slot_taken_out_of_service_is_announced_naming_the_plugin() {
     );
 }
 
+// nornheim: SOFT-21/AC4
 #[test]
 fn switched_off_slot_stays_switched_off_when_plugins_are_scanned_again() {
     let mut rig = rig_with_chain();
@@ -470,6 +490,7 @@ fn switched_off_slot_stays_switched_off_when_plugins_are_scanned_again() {
 
 // Parameters
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn slot_parameter_above_its_range_is_stored_as_the_maximum() {
     let mut rig = rig_with_chain();
@@ -479,6 +500,7 @@ fn slot_parameter_above_its_range_is_stored_as_the_maximum() {
     assert_eq!(gain_value(&rig), ParamValue::Number(4.0));
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn slot_parameter_is_forwarded_to_the_engine_by_the_parameters_index() {
     let mut rig = rig_with_chain();
@@ -498,6 +520,7 @@ fn slot_parameter_is_forwarded_to_the_engine_by_the_parameters_index() {
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn slot_parameter_change_is_published_with_the_chain() {
     let mut rig = rig_with_chain();
@@ -510,6 +533,7 @@ fn slot_parameter_change_is_published_with_the_chain() {
     );
 }
 
+// nornheim: SOFT-21
 #[test]
 fn parameter_value_of_the_wrong_type_leaves_the_state_as_it_was() {
     let mut rig = rig_with_chain();
@@ -520,6 +544,7 @@ fn parameter_value_of_the_wrong_type_leaves_the_state_as_it_was() {
     assert_eq!(rig.core.state(), &before);
 }
 
+// nornheim: SOFT-21
 #[test]
 fn parameter_the_plugin_does_not_have_leaves_the_state_as_it_was() {
     let mut rig = rig_with_chain();
@@ -537,6 +562,7 @@ fn parameter_the_plugin_does_not_have_leaves_the_state_as_it_was() {
     assert_eq!(rig.core.state(), &before);
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn parameter_set_while_the_slot_is_made_ready_is_in_the_values_of_its_next_instance() {
     let mut rig = rig_with_plugins();
@@ -557,6 +583,7 @@ fn parameter_set_while_the_slot_is_made_ready_is_in_the_values_of_its_next_insta
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn instance_made_ready_with_values_since_changed_is_made_again_with_the_current_values() {
     let mut rig = rig_with_plugins();
@@ -576,6 +603,7 @@ fn instance_made_ready_with_values_since_changed_is_made_again_with_the_current_
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn parameter_of_the_selected_visualizer_is_forwarded_to_it() {
     let mut rig = rig_with_plugins();
@@ -600,6 +628,7 @@ fn parameter_of_the_selected_visualizer_is_forwarded_to_it() {
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn parameter_of_a_visualizer_that_is_not_selected_is_given_to_it_when_it_is_selected() {
     let mut rig = rig_with_plugins();
@@ -626,6 +655,7 @@ fn parameter_of_a_visualizer_that_is_not_selected_is_given_to_it_when_it_is_sele
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn decoder_parameter_is_forwarded_with_all_of_the_decoders_values() {
     let mut rig = rig_with_plugins();
@@ -648,6 +678,7 @@ fn decoder_parameter_is_forwarded_with_all_of_the_decoders_values() {
     );
 }
 
+// nornheim: SOFT-21/AC3
 #[test]
 fn decoder_parameter_change_is_published_with_the_decoders() {
     let mut rig = rig_with_plugins();
@@ -669,6 +700,7 @@ fn decoder_parameter_change_is_published_with_the_decoders() {
 
 // The output format
 
+// nornheim: SOFT-21/AC5
 #[test]
 fn output_reopened_in_a_new_format_asks_for_an_instance_of_every_slot_again() {
     let mut rig = rig_with_chain();
@@ -691,6 +723,7 @@ fn output_reopened_in_a_new_format_asks_for_an_instance_of_every_slot_again() {
     assert_eq!(slots, [1, 2]);
 }
 
+// nornheim: SOFT-21/AC5
 #[test]
 fn playback_carries_on_with_the_whole_chain_once_the_last_slot_is_ready_for_the_new_format() {
     let mut rig = rig_with_chain();
@@ -720,6 +753,7 @@ fn playback_carries_on_with_the_whole_chain_once_the_last_slot_is_ready_for_the_
     );
 }
 
+// nornheim: SOFT-21
 #[test]
 fn output_reopened_in_the_same_format_gives_the_engine_the_chain_and_carries_on() {
     let mut rig = rig_with_chain();
@@ -737,6 +771,7 @@ fn output_reopened_in_the_same_format_gives_the_engine_the_chain_and_carries_on(
     );
 }
 
+// nornheim: SOFT-21/AC5
 #[test]
 fn output_reopened_with_an_empty_chain_carries_on_at_once() {
     let mut rig = rig_with_plugins();
@@ -751,6 +786,7 @@ fn output_reopened_with_an_empty_chain_carries_on_at_once() {
     assert_eq!(rig.calls(), [Call::SetChain(Vec::new()), Call::CarryOn]);
 }
 
+// nornheim: SOFT-21
 #[test]
 fn state_a_slots_plugin_saved_is_given_to_the_slots_next_instance() {
     let mut rig = rig_with_chain();
@@ -780,6 +816,7 @@ fn state_a_slots_plugin_saved_is_given_to_the_slots_next_instance() {
     );
 }
 
+// nornheim: SOFT-32/AC6
 #[test]
 fn chain_load_is_published_to_the_nearest_hundredth() {
     let mut rig = rig_with_chain();
@@ -803,6 +840,7 @@ fn chain_load_is_published_to_the_nearest_hundredth() {
 
 // Plugins that are not installed
 
+// nornheim: SOFT-21/AC6
 #[test]
 fn slot_whose_plugin_is_no_longer_installed_is_kept_as_missing() {
     let mut rig = rig_with_chain();
@@ -815,6 +853,7 @@ fn slot_whose_plugin_is_no_longer_installed_is_kept_as_missing() {
     assert_eq!(statuses(&rig), [SlotStatus::Missing, SlotStatus::Active]);
 }
 
+// nornheim: SOFT-21/AC6
 #[test]
 fn switched_off_slot_whose_plugin_is_no_longer_installed_becomes_missing() {
     let mut rig = rig_with_plugins();
@@ -829,6 +868,7 @@ fn switched_off_slot_whose_plugin_is_no_longer_installed_becomes_missing() {
     assert_eq!(statuses(&rig), [SlotStatus::Missing]);
 }
 
+// nornheim: SOFT-21/AC6
 #[test]
 fn slot_whose_plugin_is_no_longer_installed_is_left_out_of_the_chain_given_to_the_engine() {
     let mut rig = rig_with_chain();
@@ -841,6 +881,7 @@ fn slot_whose_plugin_is_no_longer_installed_is_left_out_of_the_chain_given_to_th
     assert!(rig.calls().contains(&Call::SetChain(vec![(2, false)])));
 }
 
+// nornheim: SOFT-21/AC6
 #[test]
 fn missing_slot_whose_plugin_returns_asks_for_an_instance_with_the_values_it_kept() {
     let mut rig = rig_with_chain();
@@ -861,6 +902,7 @@ fn missing_slot_whose_plugin_returns_asks_for_an_instance_with_the_values_it_kep
     }));
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn scanned_plugins_are_published_with_the_presets_they_ship_with() {
     let mut rig = rig(0);
@@ -893,6 +935,7 @@ fn apply(rig: &mut Rig, name: &str) {
     );
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn saved_preset_holds_the_slots_current_values_under_the_plugins_id() {
     let mut rig = rig_with_chain();
@@ -916,6 +959,7 @@ fn saved_preset_holds_the_slots_current_values_under_the_plugins_id() {
     );
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn preset_saved_under_an_existing_name_replaces_the_one_with_that_name() {
     let mut rig = rig_with_chain();
@@ -931,6 +975,7 @@ fn preset_saved_under_an_existing_name_replaces_the_one_with_that_name() {
     );
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn applied_preset_of_the_listeners_sets_the_slots_parameters_to_its_values() {
     let mut rig = rig_with_chain();
@@ -943,6 +988,7 @@ fn applied_preset_of_the_listeners_sets_the_slots_parameters_to_its_values() {
     assert_eq!(gain_value(&rig), ParamValue::Number(2.0));
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn applied_preset_that_ships_with_the_plugin_is_forwarded_to_the_engine() {
     let mut rig = rig_with_chain();
@@ -955,6 +1001,7 @@ fn applied_preset_that_ships_with_the_plugin_is_forwarded_to_the_engine() {
     );
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn listeners_preset_is_applied_in_place_of_a_shipped_one_with_the_same_name() {
     let mut rig = rig_with_chain();
@@ -967,6 +1014,7 @@ fn listeners_preset_is_applied_in_place_of_a_shipped_one_with_the_same_name() {
     assert_eq!(gain_value(&rig), ParamValue::Number(0.25));
 }
 
+// nornheim: SOFT-21/AC7
 #[test]
 fn deleted_preset_is_taken_out_of_the_listeners_presets() {
     let mut rig = rig_with_chain();
@@ -989,6 +1037,7 @@ fn deleted_preset_is_taken_out_of_the_listeners_presets() {
     assert_eq!(names, ["other"]);
 }
 
+// nornheim: SOFT-19/AC2
 #[test]
 fn preset_change_is_published_as_the_presets() {
     let mut rig = rig_with_chain();
@@ -1003,6 +1052,7 @@ fn preset_change_is_published_as_the_presets() {
 
 // Visualizer
 
+// nornheim: SOFT-21
 #[test]
 fn selected_visualizer_is_given_to_the_visualization_host_with_its_values() {
     let mut rig = rig_with_plugins();
@@ -1021,6 +1071,7 @@ fn selected_visualizer_is_given_to_the_visualization_host_with_its_values() {
     );
 }
 
+// nornheim: SOFT-21
 #[test]
 fn selecting_no_visualizer_tells_the_visualization_host_that_none_draws() {
     let mut rig = rig_with_plugins();
@@ -1038,6 +1089,7 @@ fn selecting_no_visualizer_tells_the_visualization_host_that_none_draws() {
     );
 }
 
+// nornheim: SOFT-21
 #[test]
 fn selecting_a_plugin_that_is_not_a_visualizer_leaves_the_state_as_it_was() {
     let mut rig = rig_with_plugins();
@@ -1051,6 +1103,7 @@ fn selecting_a_plugin_that_is_not_a_visualizer_leaves_the_state_as_it_was() {
     assert_eq!(rig.core.state(), &before);
 }
 
+// nornheim: SOFT-21
 #[test]
 fn showing_the_visualization_is_published_with_the_visualizer() {
     let mut rig = rig_with_plugins();
@@ -1074,6 +1127,7 @@ fn decoders(rig: &Rig) -> Vec<(&str, bool)> {
         .collect()
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn decoders_found_by_a_scan_are_enabled_in_the_order_found() {
     let rig = rig_with_plugins();
@@ -1081,6 +1135,7 @@ fn decoders_found_by_a_scan_are_enabled_in_the_order_found() {
     assert_eq!(decoders(&rig), [("flac", true), ("mp3", true)]);
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn disabled_decoder_is_passed_on_to_the_plugin_host() {
     let mut rig = rig_with_plugins();
@@ -1096,6 +1151,7 @@ fn disabled_decoder_is_passed_on_to_the_plugin_host() {
     assert_eq!(rig.calls(), [Call::SetDecoderEnabled("flac".into(), false)]);
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn disabled_decoder_stays_disabled_when_plugins_are_scanned_again() {
     let mut rig = rig_with_plugins();
@@ -1112,6 +1168,7 @@ fn disabled_decoder_stays_disabled_when_plugins_are_scanned_again() {
     assert_eq!(decoders(&rig), [("flac", false), ("mp3", true)]);
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn preferred_decoder_is_put_first_in_the_order_of_preference() {
     let mut rig = rig_with_plugins();
@@ -1124,6 +1181,7 @@ fn preferred_decoder_is_put_first_in_the_order_of_preference() {
     assert_eq!(decoders(&rig), [("mp3", true), ("flac", true)]);
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn order_of_preference_is_passed_on_to_the_plugin_host() {
     let mut rig = rig_with_plugins();
@@ -1142,6 +1200,7 @@ fn order_of_preference_is_passed_on_to_the_plugin_host() {
     );
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn install_passes_the_package_file_on_to_the_plugin_host() {
     let mut rig = rig_with_plugins();
@@ -1159,6 +1218,7 @@ fn install_passes_the_package_file_on_to_the_plugin_host() {
     );
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn package_that_cannot_be_installed_is_announced_with_the_reason() {
     let mut rig = rig_with_plugins();
@@ -1198,6 +1258,7 @@ fn notices(changes: Vec<Change>) -> Vec<Notice> {
         .collect()
 }
 
+// nornheim: SOFT-36/AC7
 #[test]
 fn scan_that_finds_no_decoder_announces_that_no_formats_are_available() {
     let mut rig = rig(0);
@@ -1207,6 +1268,7 @@ fn scan_that_finds_no_decoder_announces_that_no_formats_are_available() {
     assert_eq!(notices(rig.published()), [Notice::NoFormats]);
 }
 
+// nornheim: SOFT-36/AC7
 #[test]
 fn second_scan_that_finds_no_decoder_leaves_the_one_announcement_standing() {
     let mut rig = rig(0);
@@ -1217,6 +1279,7 @@ fn second_scan_that_finds_no_decoder_leaves_the_one_announcement_standing() {
     assert_eq!(notices(rig.published()), [Notice::NoFormats]);
 }
 
+// nornheim: SOFT-36/AC7
 #[test]
 fn subscriber_that_joins_after_a_scan_without_decoders_is_told_no_formats_are_available() {
     let mut rig = rig(0);
@@ -1228,6 +1291,7 @@ fn subscriber_that_joins_after_a_scan_without_decoders_is_told_no_formats_are_av
     assert_eq!(notices(joined.try_iter().collect()), [Notice::NoFormats]);
 }
 
+// nornheim: SOFT-36
 #[test]
 fn subscriber_that_joins_once_a_decoder_was_installed_is_sent_the_state_alone() {
     let mut rig = rig(0);
@@ -1244,6 +1308,7 @@ fn subscriber_that_joins_once_a_decoder_was_installed_is_sent_the_state_alone() 
     );
 }
 
+// nornheim: SOFT-33
 #[test]
 fn visualizer_that_was_stopped_is_announced_by_its_id_with_the_reason() {
     let mut rig = rig_with_plugins();
@@ -1269,6 +1334,7 @@ fn visualizer_that_was_stopped_is_announced_by_its_id_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-21/AC8
 #[test]
 fn remove_passes_the_plugins_id_on_to_the_plugin_host() {
     let mut rig = rig_with_plugins();

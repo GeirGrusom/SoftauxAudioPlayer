@@ -336,6 +336,7 @@ mod tests {
         }
     }
 
+    // nornheim: SOFT-8/AC11
     #[test]
     fn lines_within_the_burst_are_all_kept() {
         let mut buffer = LogBuffer::new();
@@ -345,6 +346,7 @@ mod tests {
         assert_eq!(buffer.lines().len(), LogBuffer::BURST as usize);
     }
 
+    // nornheim: SOFT-8/AC11, SOFT-11/AC4
     #[test]
     fn lines_beyond_the_burst_at_one_instant_are_counted_as_dropped() {
         let mut buffer = LogBuffer::new();
@@ -354,6 +356,7 @@ mod tests {
         assert_eq!(buffer.dropped(), 30);
     }
 
+    // nornheim: SOFT-8/AC11
     #[test]
     fn one_second_after_the_burst_is_spent_a_second_worth_of_lines_is_kept_again() {
         let mut buffer = LogBuffer::new();
@@ -368,6 +371,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8/AC11
     #[test]
     fn line_longer_than_the_limit_is_cut_to_the_limit() {
         let mut buffer = LogBuffer::new();
@@ -380,6 +384,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-11/AC4
     #[test]
     fn suppressed_line_is_counted_as_dropped() {
         let mut buffer = LogBuffer::new();
@@ -389,6 +394,7 @@ mod tests {
         assert_eq!((buffer.lines().len(), buffer.dropped()), (0, 1));
     }
 
+    // nornheim: SOFT-11/AC1
     #[test]
     fn buffer_over_its_size_keeps_the_most_recent_lines() {
         let mut buffer = LogBuffer::new();
@@ -402,6 +408,7 @@ mod tests {
         assert_eq!(buffer.lines().next().unwrap().message, "line 5");
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn growth_below_the_ceiling_is_granted_and_becomes_the_current_size() {
         let mut guard = MemoryGuard::new(1000);
@@ -411,6 +418,7 @@ mod tests {
         assert_eq!((granted, guard.current()), (true, 600));
     }
 
+    // nornheim: SOFT-8/AC7
     #[test]
     fn growth_above_the_ceiling_is_refused_naming_request_and_ceiling() {
         let mut guard = MemoryGuard::new(1000);
@@ -426,6 +434,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-10/AC9
     #[test]
     fn growth_while_frozen_is_refused_as_frozen() {
         let mut guard = MemoryGuard::new(1000);
@@ -439,6 +448,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-8
     #[test]
     fn asset_of_no_package_is_none() {
         assert_eq!(Assets::none().read("data.bin"), None);

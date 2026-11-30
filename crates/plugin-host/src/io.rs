@@ -153,6 +153,7 @@ mod tests {
         InputStream::new(Box::new(Cursor::new(bytes.to_vec()))).unwrap()
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn read_returns_the_bytes_at_the_start_of_the_file() {
         let mut stream = stream(b"abcdef");
@@ -160,6 +161,7 @@ mod tests {
         assert_eq!(stream.read(4), Ok(b"abcd".to_vec()));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn second_read_continues_where_the_first_ended() {
         let mut stream = stream(b"abcdef");
@@ -168,6 +170,7 @@ mod tests {
         assert_eq!(stream.read(4), Ok(b"ef".to_vec()));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn read_at_the_end_of_the_file_returns_no_bytes() {
         let mut stream = stream(b"abc");
@@ -176,6 +179,7 @@ mod tests {
         assert_eq!(stream.read(3), Ok(Vec::new()));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn position_after_a_read_is_the_number_of_bytes_read() {
         let mut stream = stream(b"abcdef");
@@ -184,11 +188,13 @@ mod tests {
         assert_eq!(stream.position(), 4);
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn size_is_the_length_of_the_file() {
         assert_eq!(stream(b"abcdef").size(), 6);
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn read_after_a_seek_returns_the_bytes_at_that_position() {
         let mut stream = stream(b"abcdef");
@@ -197,6 +203,7 @@ mod tests {
         assert_eq!(stream.read(2), Ok(b"de".to_vec()));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn seek_to_the_end_of_the_file_is_accepted() {
         let mut stream = stream(b"abc");
@@ -204,6 +211,7 @@ mod tests {
         assert_eq!(stream.seek(3), Ok(()));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn seek_beyond_the_end_of_the_file_returns_out_of_range() {
         let mut stream = stream(b"abc");
@@ -211,6 +219,7 @@ mod tests {
         assert_eq!(stream.seek(4), Err(IoError::OutOfRange));
     }
 
+    // nornheim: SOFT-9/AC8
     #[test]
     fn position_after_a_refused_seek_is_where_it_was() {
         let mut stream = stream(b"abcdef");
@@ -220,6 +229,7 @@ mod tests {
         assert_eq!(stream.position(), 2);
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn read_larger_than_the_maximum_returns_the_maximum() {
         let mut stream = stream(&vec![0; MAX_READ as usize + 10]);
@@ -227,6 +237,7 @@ mod tests {
         assert_eq!(stream.read(u32::MAX).unwrap().len(), MAX_READ as usize);
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn limited_stream_returns_only_the_bytes_within_its_limit() {
         let mut stream =
@@ -235,6 +246,7 @@ mod tests {
         assert_eq!(stream.read(6), Ok(b"abcd".to_vec()));
     }
 
+    // nornheim: SOFT-9
     #[test]
     fn read_from_a_limited_stream_whose_limit_is_used_up_fails() {
         let mut stream =
