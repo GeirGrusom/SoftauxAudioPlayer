@@ -4947,6 +4947,10 @@ version = "0.0.0"
 [[package]]
 name = "softaux-library"
 version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "softaux-platform"
@@ -4964,6 +4968,7 @@ name = "softaux-playback-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "softaux-library",
  "softaux-platform",
  "softaux-plugin-host",
  "tempfile",
@@ -4976,6 +4981,7 @@ name = "softaux-player"
 version = "0.1.0"
 dependencies = [
  "softaux-audio-engine",
+ "softaux-library",
  "softaux-platform",
  "softaux-playback-core",
  "softaux-plugin-host",

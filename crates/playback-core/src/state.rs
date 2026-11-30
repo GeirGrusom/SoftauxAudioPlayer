@@ -3,27 +3,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use softaux_library::TrackRef;
 pub use softaux_plugin_host::catalog::Origin;
 pub use softaux_plugin_host::manifest::{Param, ParamKind, PluginKind, Scale};
 pub use softaux_plugin_host::params::ParamValue;
 pub use softaux_plugin_host::presets::Preset;
-
-/// Where a track is: a file and, for files that hold several pieces, which
-/// one. This is the identity of a track everywhere in the player.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TrackRef {
-    pub path: PathBuf,
-    pub subsong: u32,
-}
-
-impl TrackRef {
-    pub fn file(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            subsong: 0,
-        }
-    }
-}
 
 /// Identifies a queue entry for as long as the player runs. The same track
 /// queued twice is two entries.

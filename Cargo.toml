@@ -70,6 +70,7 @@ softaux-fixture-model = { path = "fixtures/model" }
 
 # Workspace crates.
 softaux-audio-engine = { path = "crates/audio-engine" }
+softaux-library = { path = "crates/library" }
 softaux-platform = { path = "crates/platform" }
 softaux-playback-core = { path = "crates/playback-core" }
 softaux-plugin-host = { path = "crates/plugin-host" }

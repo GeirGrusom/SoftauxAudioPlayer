@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 softaux-audio-engine.workspace = true
+softaux-library.workspace = true
 softaux-platform.workspace = true
 softaux-playback-core.workspace = true
 softaux-plugin-host.workspace = true

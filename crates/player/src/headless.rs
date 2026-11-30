@@ -19,6 +19,7 @@ use softaux_audio_engine::engine::{Engine, EngineConfig};
 use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
+use softaux_library::service::Library;
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
 use softaux_platform::single_instance::InstanceListener;
 use softaux_platform::{desktop_entry, media_integration};
@@ -35,7 +36,7 @@ use softaux_plugin_host::sandbox::PluginRuntime;
 use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup};
 use crate::desktop;
 use crate::plugins::{self, PluginPaths, Scan};
-use crate::resolver::FileResolver;
+use crate::resolver::{self, LibraryAdapter};
 
 pub struct Options {
     pub plugins: PluginPaths,
@@ -193,6 +194,7 @@ pub fn run(
     let (saved, unreadable) = persist::load(&config);
 
     let (started, start_result) = std::sync::mpsc::channel();
+    let library_decoders = Arc::clone(&decoders);
     let control = Control::spawn(move |answers| {
         let values = Arc::clone(&decoder_values);
         let engine = Engine::start(EngineConfig {
@@ -231,7 +233,10 @@ pub fn run(
                 };
                 Some(Parts {
                     engine: EngineAdapter::new(engine, setup),
-                    library: FileResolver::start(answers),
+                    library: LibraryAdapter::new(Arc::new(Library::start(
+                        resolver::extensions_of(library_decoders),
+                        resolver::to_control(answers),
+                    ))),
                     store: Box::new(FileStore::start(config)),
                     saved,
                     unreadable,
