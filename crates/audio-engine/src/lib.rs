@@ -8,6 +8,7 @@ pub mod attribution;
 pub mod chain;
 pub mod convert;
 pub mod decode;
+pub mod engine;
 pub mod output;
 pub mod output_device;
 pub mod render;

@@ -11,6 +11,7 @@
 //! thread through a queue. Everything it shares with other threads is a
 //! lock-free queue or an atomic.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
@@ -36,6 +37,10 @@ const IDLE_WAIT: Duration = Duration::from_millis(1);
 /// Chain updates that can wait while an earlier one is still being applied.
 const HELD_UPDATES: usize = 8;
 
+/// Markers the render thread keeps in hand while the audio they refer to is
+/// still ahead of it.
+const MARKERS_AHEAD: usize = 256;
+
 /// What the control thread tells the render thread.
 pub enum RenderCommand {
     /// Make the chain this. Applied in the order given.
@@ -59,6 +64,10 @@ pub enum RenderEvent {
     /// The stream has ended and the chain's tail has been rendered. Nothing
     /// follows `at_output_frame` until more audio is decoded.
     StreamEnded { at_output_frame: u64 },
+    /// Audio from before a skip, seek or stop has been thrown away. What is
+    /// rendered from `at_output_frame` on is from after it; markers reported
+    /// earlier for later frames no longer hold.
+    Flushed { at_output_frame: u64 },
 }
 
 /// Figures the render thread publishes.
@@ -174,8 +183,14 @@ struct Renderer {
         reason = "an update arrives boxed and is handed back boxed to be freed on the control thread; unboxing it here would free its box on the render thread"
     )]
     held: Vec<Box<ChainUpdate>>,
-    /// The marker read from the queue that lies ahead of the frames consumed.
-    next_marker: Option<StreamMarker>,
+    /// Markers read from the queue that lie ahead of the frames consumed, in
+    /// order.
+    ahead: VecDeque<StreamMarker>,
+    /// Decoded frames thrown away by flushes, in total.
+    frames_discarded: u64,
+    /// The device callback is to be told that audio is flowing, once the
+    /// first block after a track start has been written.
+    announce_audio: bool,
     /// Frames taken from the decoded-audio buffer.
     frames_consumed: u64,
     /// Frames of tail rendered so far, in total: by how much the rendered
@@ -214,7 +229,9 @@ impl Renderer {
             output: setup.output,
             block: vec![0.0; setup.block_frames * channels],
             held: Vec::with_capacity(HELD_UPDATES),
-            next_marker: None,
+            ahead: VecDeque::with_capacity(MARKERS_AHEAD),
+            frames_discarded: 0,
+            announce_audio: false,
             frames_consumed: 0,
             tail_frames_rendered: 0,
             ends_at: None,
@@ -278,35 +295,80 @@ impl Renderer {
     /// stream is heard.
     fn output_frame_of(&self, decoded_frame: u64) -> u64 {
         decoded_frame + self.tail_frames_rendered + self.chain.latency_frames() as u64
+            - self.frames_discarded
+    }
+
+    fn position_of(marker: StreamMarker) -> u64 {
+        match marker {
+            StreamMarker::Flush { at_frame }
+            | StreamMarker::TrackStart { at_frame, .. }
+            | StreamMarker::TrackEnd { at_frame, .. }
+            | StreamMarker::EndOfStream { at_frame } => at_frame,
+        }
+    }
+
+    /// Throws away the decoded audio from before the latest flush marker, if
+    /// there is one. Returns false while audio that has to go has not all
+    /// been taken from the buffer yet.
+    fn flush_if_marked(&mut self) -> bool {
+        while self.ahead.len() < MARKERS_AHEAD {
+            match self.markers.pop() {
+                Ok(marker) => self.ahead.push_back(marker),
+                Err(_) => break,
+            }
+        }
+        let Some(index) = self
+            .ahead
+            .iter()
+            .rposition(|marker| matches!(marker, StreamMarker::Flush { .. }))
+        else {
+            return true;
+        };
+        let flush_at = Self::position_of(self.ahead[index]);
+
+        // The decode thread wrote everything before the flush point before it
+        // placed the marker, so it is all in the buffer or already taken.
+        let to_discard = flush_at.saturating_sub(self.frames_consumed) as usize;
+        let available = self.decoded.slots() / self.channels;
+        let discard = to_discard.min(available);
+        if let Ok(chunk) = self.decoded.read_chunk(discard * self.channels) {
+            chunk.commit_all();
+            self.frames_consumed += discard as u64;
+            self.frames_discarded += discard as u64;
+        }
+        if discard < to_discard {
+            return false;
+        }
+
+        // Markers from before the flush refer to audio that is gone.
+        self.ahead.drain(..=index);
+        self.chain.reset();
+        self.ends_at = None;
+        self.tail_remaining = None;
+        self.was_filled = false;
+        let at_output_frame = self.status.frames_rendered();
+        self.output.flush_to(at_output_frame);
+        self.report(RenderEvent::Flushed { at_output_frame });
+        true
     }
 
     /// Reports the markers the frames consumed have reached.
     fn pass_markers(&mut self) {
-        loop {
-            if self.next_marker.is_none() {
-                self.next_marker = self.markers.pop().ok();
-            }
-            let Some(marker) = self.next_marker else {
-                return;
-            };
-            let at_frame = match marker {
-                StreamMarker::TrackStart { at_frame, .. }
-                | StreamMarker::TrackEnd { at_frame, .. }
-                | StreamMarker::EndOfStream { at_frame } => at_frame,
-            };
+        while let Some(marker) = self.ahead.front().copied() {
+            let at_frame = Self::position_of(marker);
             if at_frame > self.frames_consumed {
                 return;
             }
-            self.next_marker = None;
+            self.ahead.pop_front();
             match marker {
                 StreamMarker::EndOfStream { at_frame } => self.ends_at = Some(at_frame),
                 StreamMarker::TrackStart { .. } => {
                     // Audio follows, whatever was said before.
                     self.ends_at = None;
                     self.tail_remaining = None;
-                    self.output.set_expecting_audio(true);
+                    self.announce_audio = true;
                 }
-                StreamMarker::TrackEnd { .. } => {}
+                StreamMarker::TrackEnd { .. } | StreamMarker::Flush { .. } => {}
             }
             let at_output_frame = self.output_frame_of(at_frame);
             self.report(RenderEvent::Marker {
@@ -319,6 +381,9 @@ impl Renderer {
     /// Renders one block if there is audio for it and room for the result.
     /// Returns false when there was nothing to do.
     fn render_block(&mut self) -> bool {
+        if !self.flush_if_marked() {
+            return false;
+        }
         self.pass_markers();
         if self.rendered.slots() < self.block_frames * self.channels {
             return false;
@@ -369,6 +434,12 @@ impl Renderer {
         self.status
             .frames_rendered
             .fetch_add(frames as u64, Relaxed);
+        if self.announce_audio {
+            // Only now, with audio in the buffer, is an empty buffer a
+            // dropout and not the wait for the first block.
+            self.announce_audio = false;
+            self.output.set_expecting_audio(true);
+        }
         self.publish_latency();
         true
     }
@@ -680,6 +751,7 @@ mod tests {
         let marker = StreamMarker::TrackStart {
             at_frame: 100,
             track: 4,
+            position: 0,
         };
         rig.markers.push(marker).unwrap();
 
@@ -775,6 +847,91 @@ mod tests {
         // The last frames play at full level and are followed by silence:
         // the end of the stream is not treated as the buffer running dry.
         assert_eq!(device_buffer, [signal(500), vec![0.0; 100]].concat());
+    }
+
+    #[test]
+    fn audio_from_before_a_flush_marker_is_not_rendered() {
+        let mut rig = rig(MONO);
+        // The reader is slower than the writer here: all of this is in the
+        // decoded-audio buffer before the render thread sees the marker.
+        let old = vec![0.5; 3000];
+        let new = signal(1000);
+        rig.markers
+            .push(StreamMarker::Flush { at_frame: 3000 })
+            .unwrap();
+        rig.feed(&old);
+        rig.feed(&new);
+
+        let events = rig.events_until(|event| matches!(event, RenderEvent::Flushed { .. }));
+        let RenderEvent::Flushed { at_output_frame } = events[events.len() - 1] else {
+            unreachable!()
+        };
+
+        // Whatever was rendered before the flush is to be skipped by the
+        // device; what follows the flush point is the new audio.
+        let rendered = rig.read(at_output_frame as usize + 1000);
+        assert_eq!(rendered[at_output_frame as usize..], new);
+    }
+
+    #[test]
+    fn device_callback_is_told_to_skip_what_was_rendered_before_a_flush() {
+        let mut rig = rig(MONO);
+        rig.feed(&vec![0.5; 3000]);
+        rig.read(3000);
+        rig.markers
+            .push(StreamMarker::Flush { at_frame: 3000 })
+            .unwrap();
+        rig.feed(&signal(100));
+
+        rig.events_until(|event| matches!(event, RenderEvent::Flushed { .. }));
+        let mut callback = crate::output::DeviceCallback::new(
+            rtrb::RingBuffer::new(1).1,
+            rtrb::RingBuffer::new(8).0,
+            Arc::clone(&rig.output),
+            48_000,
+            1,
+        );
+        let mut device_buffer = vec![0.0f32; 16];
+        softaux_platform::audio_device::OutputCallback::render(
+            &mut callback,
+            softaux_platform::audio_device::OutputBuffer::F32(&mut device_buffer),
+            softaux_platform::audio_device::CallbackTiming::default(),
+        );
+
+        // A callback that has consumed nothing yet is behind the flush point
+        // of 3000 frames, so it plays nothing and waits to discard.
+        assert_eq!(device_buffer, [0.0; 16]);
+    }
+
+    #[test]
+    fn marker_after_a_flush_is_reported_at_its_place_in_the_rendered_stream() {
+        let mut rig = rig(MONO);
+        rig.feed(&vec![0.5; 2000]);
+        rig.read(2000);
+        rig.markers
+            .push(StreamMarker::Flush { at_frame: 5000 })
+            .unwrap();
+        let start = StreamMarker::TrackStart {
+            at_frame: 5000,
+            track: 9,
+            position: 123,
+        };
+        rig.markers.push(start).unwrap();
+        // 3000 frames that were decoded but never rendered, then the new track.
+        rig.feed(&vec![0.5; 3000]);
+        rig.feed(&signal(500));
+
+        let events = rig.events_until(|event| matches!(event, RenderEvent::Marker { .. }));
+
+        // 2000 frames had been rendered; the new track's first frame is the
+        // next one.
+        assert_eq!(
+            events.last(),
+            Some(&RenderEvent::Marker {
+                marker: start,
+                at_output_frame: 2000,
+            })
+        );
     }
 
     #[test]

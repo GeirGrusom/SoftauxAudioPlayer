@@ -605,6 +605,29 @@ impl Chain {
         }
     }
 
+    /// Clears all history, as after a seek: the delay lines of the dry
+    /// signals, and every plugin's own state.
+    pub fn reset(&mut self) {
+        for slot in &mut self.slots {
+            let prepared = &mut *slot.prepared;
+            prepared.delay.fill(0.0);
+            prepared.delay_position = 0;
+            prepared.last_output.fill(0.0);
+            if matches!(slot.state, State::Dry | State::Failed { .. }) {
+                continue;
+            }
+            if let Err(failure) = prepared.instance.reset() {
+                slot.state = State::Failed {
+                    done: self.fade_frames,
+                };
+                let _ = self.events.push(ChainEvent::SlotFailed {
+                    id: prepared.id,
+                    failure,
+                });
+            }
+        }
+    }
+
     /// Hands back every slot, as when the engine shuts down or the output
     /// format changes.
     pub fn clear(&mut self) {
@@ -1302,6 +1325,19 @@ mod tests {
         let rig = rig();
 
         assert_eq!(rig.chain.load(), ChainLoad::default());
+    }
+
+    #[test]
+    fn output_after_a_reset_is_that_of_a_chain_that_has_heard_nothing() {
+        let mut rig = rig();
+        let slot = rig.gain_slot(1, 0.5);
+        rig.apply(vec![entry(1, false, Some(slot))]);
+        rig.run(&signal(1024));
+
+        rig.chain.reset();
+        let output = rig.run(&signal(600));
+
+        assert_eq!(output, gain::reference(&signal(600), 1, 0.5));
     }
 
     #[test]

@@ -1,0 +1,758 @@
+//! The engine from the outside: files in, audio at the device and events out.
+//!
+//! The device here is a fake whose callback the test calls itself, so the
+//! test decides when the "device" takes audio and sees exactly what it got.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use softaux_audio_engine::attribution::UnderrunCause;
+use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, UpdateEntry};
+use softaux_audio_engine::decode::{TrackFailure, TrackRequest};
+use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
+use softaux_audio_engine::output::{DEFAULT_BUFFER, RAMP};
+use softaux_platform::audio_device::{
+    AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputBuffer,
+    OutputFormat, OutputStream, SampleFormat, StreamCallbacks,
+};
+use softaux_plugin_host::catalog::{Origin, load_package};
+use softaux_plugin_host::decoder::ParamValue;
+use softaux_plugin_host::decoders::{CompiledDecoder, Decoders};
+use softaux_plugin_host::dsp::{DspInstance, DspTimeLimits, StreamConfig};
+use softaux_plugin_host::engine as wasm_engine;
+use softaux_plugin_host::host_state::Assets;
+use softaux_plugin_host::manifest::PluginKind;
+use softaux_plugin_host::package::{PACKAGE_EXTENSION, PackageLimits};
+use softaux_plugin_host::sandbox::{InstanceConfig, PluginRuntime};
+use softaux_test_fixtures::Fixture;
+use softaux_test_fixtures::model::{faulty_decoder, gain, sxpcm, sxtone};
+use tempfile::TempDir;
+use wasmtime::component::Component;
+
+const RATE: u32 = 48_000;
+const WAIT: Duration = Duration::from_secs(30);
+/// Frames the fake device takes per callback.
+const DEVICE_BLOCK: usize = 512;
+/// Frames in one fade at the test rate.
+const RAMP_FRAMES: usize = (RATE as usize * RAMP.as_millis() as usize) / 1000;
+
+type SharedCallbacks = Rc<RefCell<Option<StreamCallbacks>>>;
+
+/// A host whose one device is a stereo float device at 48 kHz that does
+/// nothing by itself.
+struct FakeHost {
+    callbacks: SharedCallbacks,
+}
+
+struct FakeStream;
+
+const DEVICE_FORMAT: OutputFormat = OutputFormat {
+    sample_rate: RATE,
+    channels: 2,
+    sample_format: SampleFormat::F32,
+};
+
+impl OutputStream for FakeStream {
+    fn format(&self) -> OutputFormat {
+        DEVICE_FORMAT
+    }
+}
+
+impl AudioHost for FakeHost {
+    fn backend(&self) -> String {
+        "fake".into()
+    }
+
+    fn output_devices(&self) -> Result<Vec<DeviceInfo>, DeviceError> {
+        Ok(Vec::new())
+    }
+
+    fn open_output(
+        &self,
+        _choice: &DeviceChoice,
+        make_callback: MakeCallback,
+    ) -> Result<Box<dyn OutputStream>, DeviceError> {
+        *self.callbacks.borrow_mut() = Some(make_callback(DEVICE_FORMAT));
+        Ok(Box::new(FakeStream))
+    }
+}
+
+/// An engine over the fixture decoders, with the fake device's callback.
+struct Rig {
+    engine: Engine,
+    callbacks: SharedCallbacks,
+    runtime: Arc<PluginRuntime>,
+    directory: TempDir,
+    next_id: u64,
+    /// Everything the engine has reported.
+    events: Vec<EngineEvent>,
+}
+
+fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
+    let directory = TempDir::new().unwrap();
+    let runtime = Arc::new(PluginRuntime::new(wasm_engine::new().unwrap()).unwrap());
+    let compiled = [
+        Fixture::PcmDecoder,
+        Fixture::ToneDecoder,
+        Fixture::FaultyDecoder,
+    ]
+    .into_iter()
+    .map(|fixture| {
+        let package = directory
+            .path()
+            .join(format!("{}.{PACKAGE_EXTENSION}", fixture.id()));
+        std::fs::write(&package, fixture.package()).unwrap();
+        let (plugin, component) = load_package(&package, &PackageLimits::default()).unwrap();
+        CompiledDecoder {
+            plugin,
+            origin: Origin::Bundled,
+            package,
+            component: Component::new(runtime.engine(), component).unwrap(),
+        }
+    })
+    .collect();
+    let mut decoders = Decoders::new(compiled);
+    decoders.times.decode = decode_limit;
+
+    let callbacks: SharedCallbacks = Rc::new(RefCell::new(None));
+    let engine = Engine::start(EngineConfig {
+        host: Box::new(FakeHost {
+            callbacks: Rc::clone(&callbacks),
+        }),
+        device: DeviceChoice::Default,
+        runtime: Arc::clone(&runtime),
+        decoders: Arc::new(RwLock::new(decoders)),
+        decoder_params: Arc::new(move |id| {
+            if id == Fixture::FaultyDecoder.id() {
+                faulty_params.clone()
+            } else {
+                Vec::new()
+            }
+        }),
+        volume: 1.0,
+        rendered_buffer: DEFAULT_BUFFER,
+        block_frames: 512,
+    })
+    .unwrap();
+    Rig {
+        engine,
+        callbacks,
+        runtime,
+        directory,
+        next_id: 1,
+        events: Vec::new(),
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(Vec::new(), Duration::from_secs(30))
+}
+
+impl Rig {
+    fn track(&mut self, name: &str, contents: &[u8]) -> TrackRequest {
+        let path: PathBuf = self.directory.path().join(name);
+        std::fs::write(&path, contents).unwrap();
+        let id = self.next_id;
+        self.next_id += 1;
+        TrackRequest {
+            id,
+            path,
+            subsong: 0,
+            start_frame: 0,
+        }
+    }
+
+    fn poll(&mut self) {
+        let events = self.engine.poll();
+        self.events.extend(events);
+    }
+
+    /// Lets the device take one block, whatever is buffered, and returns the
+    /// frames it played (not the silence around them).
+    fn device_takes_a_block(&mut self) -> Vec<f32> {
+        let mut buffer = vec![0.0f32; DEVICE_BLOCK * 2];
+        let before = self.engine.frames_played();
+        self.callbacks
+            .borrow_mut()
+            .as_mut()
+            .expect("the device is open")
+            .render
+            .render(OutputBuffer::F32(&mut buffer), CallbackTiming::default());
+        let played = (self.engine.frames_played() - before) as usize;
+        buffer.truncate(played * 2);
+        self.poll();
+        buffer
+    }
+
+    /// Lets the device take a block once there is a block and a fade's worth
+    /// of audio for it, as a device taking audio at its own steady pace finds
+    /// there to be. When nothing more arrives for a while, it takes what
+    /// there is.
+    fn device_takes_audio(&mut self) -> Vec<f32> {
+        let enough = (DEVICE_BLOCK + 2 * RAMP_FRAMES) as u64;
+        let mut last_buffered = self.engine.buffered_frames();
+        let mut unchanged_since = Instant::now();
+        loop {
+            let buffered = self.engine.buffered_frames();
+            if buffered != last_buffered {
+                last_buffered = buffered;
+                unchanged_since = Instant::now();
+            }
+            if buffered >= enough || unchanged_since.elapsed() > Duration::from_millis(150) {
+                return self.device_takes_a_block();
+            }
+            self.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Lets the device take audio until `done` holds, and returns what it
+    /// played.
+    fn play_until(&mut self, done: impl Fn(&Rig) -> bool) -> Vec<f32> {
+        let mut played = Vec::new();
+        let deadline = Instant::now() + WAIT;
+        while !done(self) {
+            assert!(
+                Instant::now() < deadline,
+                "still waiting; events so far: {:?}",
+                self.events
+            );
+            played.extend(self.device_takes_audio());
+        }
+        played
+    }
+
+    fn play_to_the_end(&mut self) -> Vec<f32> {
+        self.play_until(|rig| rig.events.contains(&EngineEvent::EndOfAudio))
+    }
+
+    fn play_frames(&mut self, frames: u64) -> Vec<f32> {
+        let target = self.engine.frames_played() + frames;
+        self.play_until(|rig| rig.engine.frames_played() >= target)
+    }
+
+    /// The events about what the listener hears, in order.
+    fn heard(&self) -> Vec<EngineEvent> {
+        self.events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    EngineEvent::TrackStarted { .. }
+                        | EngineEvent::TrackBoundary { .. }
+                        | EngineEvent::EndOfAudio
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn gain_slot(&self, id: u64, gain: f32) -> Box<PreparedSlot> {
+        let component = Component::new(self.runtime.engine(), Fixture::Gain.component()).unwrap();
+        let instance = DspInstance::prepare(
+            &self.runtime,
+            &component,
+            InstanceConfig {
+                kind: PluginKind::Dsp,
+                memory_ceiling: 64 * 1024 * 1024,
+                assets: Assets::none(),
+            },
+            StreamConfig {
+                sample_rate: RATE,
+                channels: 2,
+                max_block_frames: 512,
+            },
+            &[ParamValue::Number(gain)],
+            DspTimeLimits::default(),
+        )
+        .unwrap();
+        Box::new(PreparedSlot::new(id, instance, 2, 512))
+    }
+}
+
+fn pcm(sample_rate: u32, samples: &[i32]) -> Vec<u8> {
+    let header = sxpcm::Header {
+        sample_rate,
+        channels: 2,
+        bits_per_sample: 16,
+        frames: (samples.len() / 2) as u64,
+        tags: Vec::new(),
+        picture: None,
+    };
+    sxpcm::write_file(&header, samples)
+}
+
+/// Stereo samples, frame by frame: the left channel is the frame number, so
+/// that a position in the file can be read off the audio.
+fn counting(frames: usize) -> Vec<i32> {
+    (0..frames as i32)
+        .flat_map(|frame| [frame % 30_000, -(frame % 30_000)])
+        .collect()
+}
+
+fn as_f32(samples: &[i32]) -> Vec<f32> {
+    samples
+        .iter()
+        .map(|sample| sxpcm::sample_to_f32(*sample, 16))
+        .collect()
+}
+
+/// Where two streams of audio first differ, or `None` when they are the same.
+fn first_difference(actual: &[f32], expected: &[f32]) -> Option<String> {
+    if actual.len() != expected.len() {
+        return Some(format!(
+            "{} samples, expected {}",
+            actual.len(),
+            expected.len()
+        ));
+    }
+    actual
+        .iter()
+        .zip(expected)
+        .position(|(actual, expected)| actual != expected)
+        .map(|index| format!("sample {index}: {} and {}", actual[index], expected[index]))
+}
+
+#[test]
+fn file_in_the_device_format_reaches_the_device_bit_for_bit() {
+    let mut rig = rig();
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+#[test]
+fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
+fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_one() {
+    let mut rig = rig();
+    let (first, second) = (counting(15_000), counting(9_000));
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &first));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &second));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    let played = rig.play_to_the_end();
+
+    let expected = [as_f32(&first), as_f32(&second)].concat();
+    assert_eq!(first_difference(&played, &expected), None);
+}
+
+#[test]
+fn gapless_transition_is_reported_as_a_boundary_between_the_two_tracks() {
+    let mut rig = rig();
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(15_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(9_000)));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
+fn tone_split_across_two_files_of_different_rates_continues_smoothly_across_the_join() {
+    let mut rig = rig();
+    // A 440 Hz tone: the first half second at 44.1 kHz, the rest at 48 kHz,
+    // continuing at the phase the first file ends with.
+    let sine = |rate: u32, from_seconds: f64, frames: usize| -> Vec<i32> {
+        (0..frames)
+            .flat_map(|frame| {
+                let time = from_seconds + frame as f64 / f64::from(rate);
+                let sample =
+                    ((time * 440.0 * std::f64::consts::TAU).sin() * 20_000.0).round() as i32;
+                [sample, sample]
+            })
+            .collect()
+    };
+    let first_track = rig.track("a.sxpcm", &pcm(44_100, &sine(44_100, 0.0, 22_050)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &sine(RATE, 0.5, 24_000)));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    let played = rig.play_to_the_end();
+
+    // The first file is 24 000 frames at the device rate, so the join is at
+    // frame 24 000. A 440 Hz tone at this level moves by at most 0.036 per
+    // frame; a gap or a repeated frame at the join would show as a larger step.
+    let left: Vec<f32> = played.iter().step_by(2).copied().collect();
+    let largest_step = left[23_900..24_100]
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        largest_step < 0.04,
+        "the largest step near the join was {largest_step}"
+    );
+}
+
+#[test]
+fn next_track_replaced_before_the_boundary_is_the_one_that_follows() {
+    let mut rig = rig();
+    let first = counting(60_000);
+    let replacement = counting(5_000);
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &first));
+    let unwanted = rig.track("b.sxpcm", &pcm(RATE, &vec![1000; 10_000]));
+    let wanted = rig.track("c.sxpcm", &pcm(RATE, &replacement));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(unwanted));
+    rig.play_frames(2_000);
+    rig.engine.set_next(Some(wanted));
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 3 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
+fn position_is_the_number_of_frames_of_the_track_the_device_has_taken() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(rig.engine.position(), Some((1, rig.engine.frames_played())));
+}
+
+#[test]
+fn position_lags_the_frames_taken_by_the_latency_of_the_chain() {
+    let mut rig = rig();
+    let slot = rig.gain_slot(1, 1.0);
+    let update = Box::new(ChainUpdate {
+        entries: vec![UpdateEntry {
+            id: 1,
+            bypassed: false,
+            slot: Some(slot),
+        }],
+    });
+    assert!(rig.engine.set_chain(update).is_ok());
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, rig.engine.frames_played() - gain::LATENCY_FRAMES as u64))
+    );
+}
+
+#[test]
+fn paused_device_takes_nothing_beyond_its_fade() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.pause();
+    rig.device_takes_a_block();
+    let after_fade = rig.engine.frames_played();
+
+    for _ in 0..20 {
+        rig.device_takes_a_block();
+    }
+
+    assert_eq!(rig.engine.frames_played(), after_fade);
+}
+
+#[test]
+fn audio_after_resuming_is_what_followed_the_pause_point() {
+    let mut rig = rig();
+    let samples = counting(40_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.pause();
+    rig.device_takes_a_block();
+    let resumed_at = rig.engine.frames_played() as usize;
+    rig.engine.resume();
+
+    let rest = rig.play_to_the_end();
+
+    // Past the fade-in, the rest of the file, with nothing lost or repeated.
+    let expected = as_f32(&samples[resumed_at * 2..]);
+    assert_eq!(
+        first_difference(&rest[RAMP_FRAMES * 2..], &expected[RAMP_FRAMES * 2..]),
+        None
+    );
+}
+
+#[test]
+fn audio_after_a_seek_is_the_file_from_the_position_sought() {
+    let mut rig = rig();
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+
+    rig.engine.seek(40_000);
+    rig.play_until(|rig| rig.heard().len() == 2);
+    let heard_before_the_rest = rig.engine.position().unwrap().1 as usize;
+    let rest = rig.play_to_the_end();
+
+    // What follows, to the end, is the file from where the position stood.
+    // The first frames are still inside the fade-in and are left out.
+    let expected = as_f32(&samples[heard_before_the_rest * 2..]);
+    assert_eq!(
+        first_difference(&rest[RAMP_FRAMES * 2..], &expected[RAMP_FRAMES * 2..]),
+        None
+    );
+}
+
+#[test]
+fn seek_is_reported_as_the_track_starting_at_the_position_sought() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+
+    rig.engine.seek(40_000);
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    assert_eq!(
+        rig.heard()[1],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: 40_000
+        }
+    );
+}
+
+#[test]
+fn first_audio_after_a_seek_is_faded_in_from_the_position_sought() {
+    let mut rig = rig();
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.seek(40_000);
+    rig.play_until(|rig| rig.engine.buffered_frames() == 0 || rig.heard().len() == 2);
+
+    let after =
+        rig.play_until(|rig| rig.heard().len() == 2 && rig.engine.position().unwrap().1 > 41_000);
+
+    // The audio heard since the seek ends where the position now stands, and
+    // by then the fade-in is long over.
+    let position = rig.engine.position().unwrap().1 as usize;
+    let tail = &after[after.len() - 400..];
+    assert_eq!(
+        first_difference(tail, &as_f32(&samples[(position - 200) * 2..position * 2])),
+        None
+    );
+}
+
+#[test]
+fn sound_resumes_within_a_quarter_of_a_second_of_a_seek() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(200_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+
+    let sought = Instant::now();
+    rig.engine.seek(150_000);
+    rig.play_until(|rig| rig.heard().len() == 2);
+    let elapsed = sought.elapsed();
+
+    // The two buffers hold more than two seconds of audio between them. The
+    // listener does not wait for them to refill.
+    assert!(elapsed < Duration::from_millis(250), "it took {elapsed:?}");
+}
+
+#[test]
+fn position_after_a_seek_counts_on_from_the_position_sought() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(200_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.seek(100_000);
+    rig.play_until(|rig| rig.heard().len() == 2);
+    let played_at_start = rig.engine.frames_played();
+    let position_at_start = rig.engine.position().unwrap().1;
+
+    rig.play_frames(3_000);
+
+    assert_eq!(
+        rig.engine.position().unwrap().1 - position_at_start,
+        rig.engine.frames_played() - played_at_start
+    );
+}
+
+#[test]
+fn track_set_as_next_before_a_seek_still_follows_after_it() {
+    let mut rig = rig();
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(4_000)));
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_frames(5_000);
+
+    rig.engine.seek(50_000);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard()[1..],
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 50_000
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
+fn playing_another_track_replaces_the_one_being_heard() {
+    let mut rig = rig();
+    let first_track = rig.track(
+        "a.sxtone",
+        &sxtone::write_file(&[sxtone::Subsong {
+            period_at_48k: 96,
+            amplitude: 0.5,
+        }]),
+    );
+    let second = counting(8_000);
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &second));
+    rig.engine.play(first_track);
+    rig.play_frames(5_000);
+
+    rig.engine.play(second_track);
+    rig.play_until(|rig| rig.heard().len() == 2);
+    let heard_so_far = rig.engine.position().unwrap().1 as usize;
+    let rest = rig.play_to_the_end();
+
+    // The first frames are still inside the fade-in and are left out.
+    let expected = as_f32(&second[heard_so_far * 2..]);
+    assert_eq!(
+        first_difference(&rest[RAMP_FRAMES * 2..], &expected[RAMP_FRAMES * 2..]),
+        None
+    );
+}
+
+#[test]
+fn stopping_ends_the_audio_and_leaves_no_position() {
+    let mut rig = rig();
+    let track = rig.track(
+        "a.sxtone",
+        &sxtone::write_file(&[sxtone::Subsong {
+            period_at_48k: 96,
+            amplitude: 0.5,
+        }]),
+    );
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+
+    rig.engine.stop();
+    rig.play_to_the_end();
+
+    assert_eq!(rig.engine.position(), None);
+}
+
+#[test]
+fn track_that_cannot_be_opened_is_reported_as_failed_with_the_reason() {
+    let mut rig = rig();
+    let track = rig.track("notes.txt", b"just text");
+
+    rig.engine.play(track);
+    rig.play_until(|rig| {
+        rig.events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::TrackFailed { .. }))
+    });
+
+    assert!(rig.events.contains(&EngineEvent::TrackFailed {
+        track: 1,
+        decoder: None,
+        failure: TrackFailure::NoDecoder,
+    }));
+}
+
+#[test]
+fn underrun_while_a_slow_decoder_is_behind_is_put_down_to_that_decoder() {
+    let mut rig = rig_with(
+        vec![
+            ParamValue::Choice(faulty_decoder::Mode::Slow.choice()),
+            ParamValue::Integer(40_000),
+            ParamValue::Integer(0),
+        ],
+        Duration::from_secs(120),
+    );
+    let track = rig.track("a.sxfault", b"");
+    rig.engine.play(track);
+
+    // The device takes audio as fast as it is given any, which a decoder
+    // slower than real time cannot keep up with.
+    let deadline = Instant::now() + WAIT;
+    let cause = loop {
+        assert!(
+            Instant::now() < deadline,
+            "no underrun; events: {:?}",
+            rig.events
+        );
+        rig.device_takes_a_block();
+        let blamed_on_a_decoder = rig.events.iter().rev().find_map(|event| match event {
+            EngineEvent::Underrun { cause } if matches!(cause, UnderrunCause::Decoder { .. }) => {
+                Some(cause.clone())
+            }
+            _ => None,
+        });
+        if let Some(cause) = blamed_on_a_decoder {
+            break cause;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+
+    assert_eq!(
+        cause,
+        UnderrunCause::Decoder {
+            decoder: Fixture::FaultyDecoder.id().to_owned()
+        }
+    );
+}

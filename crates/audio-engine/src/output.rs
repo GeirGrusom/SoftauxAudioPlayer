@@ -11,6 +11,13 @@
 //! When the rendered-audio buffer runs dry the callback fades to silence
 //! instead of cutting off, reports an underrun, and fades back in once enough
 //! audio has arrived.
+//!
+//! Pausing and seeking are done here too, because only here do they take
+//! effect at once. Paused, the callback fades out and stops taking audio, so
+//! that both buffers stay as they are and playback resumes where it stopped.
+//! On a seek it is told the frame of the rendered stream at which the new
+//! audio starts; it fades out, throws away everything before that frame, and
+//! fades in with the first audio after it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -49,7 +56,11 @@ pub struct OutputControls {
     track_gain: AtomicU32,
     muted: AtomicBool,
     expecting_audio: AtomicBool,
+    paused: AtomicBool,
+    /// Frames of the rendered stream before this one are not to be played.
+    flush_to: AtomicU64,
     frames_played: AtomicU64,
+    frames_consumed: AtomicU64,
 }
 
 impl OutputControls {
@@ -59,7 +70,10 @@ impl OutputControls {
             track_gain: AtomicU32::new(1.0f32.to_bits()),
             muted: AtomicBool::new(false),
             expecting_audio: AtomicBool::new(true),
+            paused: AtomicBool::new(false),
+            flush_to: AtomicU64::new(0),
             frames_played: AtomicU64::new(0),
+            frames_consumed: AtomicU64::new(0),
         }
     }
 
@@ -86,9 +100,30 @@ impl OutputControls {
         self.expecting_audio.store(expecting, Relaxed);
     }
 
-    /// Frames of audio the device has taken since the stream was opened.
+    /// Pauses or resumes. Paused, the output fades out and no audio is taken
+    /// from the rendered-audio buffer.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Relaxed);
+    }
+
+    /// Says that the frames of the rendered stream before `frame` are not to
+    /// be played: they are from before a seek. The output fades out, throws
+    /// them away, and fades in with the audio from `frame` on.
+    pub fn flush_to(&self, frame: u64) {
+        self.flush_to.fetch_max(frame, Relaxed);
+    }
+
+    /// Frames of audio the listener has been given since the stream was
+    /// opened.
     pub fn frames_played(&self) -> u64 {
         self.frames_played.load(Relaxed)
+    }
+
+    /// How far into the rendered stream the callback has got: the frames it
+    /// has taken from the rendered-audio buffer, played or thrown away. This
+    /// is the clock that positions in the stream are measured against.
+    pub fn frames_consumed(&self) -> u64 {
+        self.frames_consumed.load(Relaxed)
     }
 
     fn target_gain(&self) -> f32 {
@@ -188,8 +223,13 @@ pub struct DeviceCallback {
     refill_frames: usize,
     /// The gain the previous buffer ended at.
     gain: f32,
-    /// Outputting silence after an underrun, waiting for audio.
+    /// The output has been faded to silence (by a pause, a seek or an
+    /// underrun) and fades in when it resumes.
+    silent: bool,
+    /// Silent because of an underrun, waiting for the buffer to refill.
     starved: bool,
+    /// Frames taken from the rendered-audio buffer so far.
+    consumed: u64,
     dither: Dither,
 }
 
@@ -210,7 +250,9 @@ impl DeviceCallback {
             ramp_frames: frames_in(sample_rate, RAMP),
             refill_frames: frames_in(sample_rate, REFILL),
             gain,
+            silent: false,
             starved: false,
+            consumed: 0,
             dither: Dither::new(),
         }
     }
@@ -221,25 +263,100 @@ impl DeviceCallback {
         let _ = self.events.push(event);
     }
 
+    /// Takes `frames` frames from the rendered-audio buffer without playing
+    /// them.
+    fn discard(&mut self, frames: usize) {
+        if let Ok(chunk) = self.rendered.read_chunk(frames * self.channels) {
+            chunk.commit_all();
+            self.took(frames, false);
+        }
+    }
+
+    fn took(&mut self, frames: usize, played: bool) {
+        self.consumed += frames as u64;
+        self.controls.frames_consumed.store(self.consumed, Relaxed);
+        if played {
+            self.controls
+                .frames_played
+                .fetch_add(frames as u64, Relaxed);
+        }
+    }
+
+    /// Fades the output to silence over the start of `out`, using the audio
+    /// at hand, and fills the rest with silence. Without audio at hand there
+    /// is nothing to fade and the buffer is silence.
+    fn fade_out<T: DeviceSample>(&mut self, out: &mut [T]) {
+        let frames = out.len() / self.channels;
+        let available = self.rendered.slots() / self.channels;
+        let take = frames.min(available).min(self.ramp_frames);
+        if let Ok(chunk) = self.rendered.read_chunk(take * self.channels) {
+            let (first, second) = chunk.as_slices();
+            for (index, (slot, sample)) in
+                out.iter_mut().zip(first.iter().chain(second)).enumerate()
+            {
+                let frame = index / self.channels;
+                let envelope = (take - 1 - frame) as f32 / take as f32;
+                *slot = T::from_f32(*sample * self.gain * envelope, &mut self.dither);
+            }
+            chunk.commit_all();
+            self.took(take, true);
+        }
+        out[take * self.channels..].fill(T::SILENCE);
+        self.silent = true;
+    }
+
     fn fill<T: DeviceSample>(&mut self, out: &mut [T]) {
         let frames = out.len() / self.channels;
+        let ramp = self.ramp_frames;
+
+        // A seek: what lies before the flush point is thrown away.
+        let flush_to = self.controls.flush_to.load(Relaxed);
+        if self.consumed < flush_to {
+            if self.silent {
+                out.fill(T::SILENCE);
+            } else {
+                self.fade_out(out);
+            }
+            let available = (self.rendered.slots() / self.channels) as u64;
+            self.discard(available.min(flush_to - self.consumed) as usize);
+            self.starved = false;
+            return;
+        }
+
+        if self.controls.paused.load(Relaxed) {
+            if self.silent {
+                out.fill(T::SILENCE);
+            } else {
+                self.fade_out(out);
+            }
+            return;
+        }
+
         let available = self.rendered.slots() / self.channels;
         let expecting = self.controls.expecting_audio.load(Relaxed);
         let target = self.controls.target_gain();
-        let ramp = self.ramp_frames;
 
         let mut fade_in = false;
-        if self.starved {
-            let enough = available >= frames + ramp && available >= self.refill_frames;
-            if expecting && !enough {
+        if self.silent {
+            // Resuming needs enough audio that this buffer does not run dry
+            // straight away; after an underrun, the refill amount as well.
+            let needed = if self.starved {
+                (frames + ramp).max(self.refill_frames)
+            } else {
+                frames + ramp
+            };
+            if available == 0 || (expecting && available < needed) {
                 out.fill(T::SILENCE);
                 return;
             }
-            self.starved = false;
             fade_in = true;
-            self.report(OutputEvent::Recovered {
-                frames_played: self.controls.frames_played(),
-            });
+            self.silent = false;
+            if self.starved {
+                self.starved = false;
+                self.report(OutputEvent::Recovered {
+                    frames_played: self.controls.frames_played(),
+                });
+            }
         }
 
         // If, after this buffer, less than a fade's worth of audio would be
@@ -274,8 +391,9 @@ impl DeviceCallback {
         out[take * self.channels..].fill(T::SILENCE);
 
         self.gain = gain;
-        self.controls.frames_played.fetch_add(take as u64, Relaxed);
+        self.took(take, true);
         if running_dry {
+            self.silent = true;
             self.starved = true;
             self.report(OutputEvent::Underrun {
                 frames_played: self.controls.frames_played(),
@@ -575,6 +693,155 @@ mod tests {
         rig.render_f32(500);
 
         assert_eq!(rig.events(), []);
+    }
+
+    #[test]
+    fn pausing_fades_the_output_to_silence_within_one_ramp() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_paused(true);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(
+            (out[0], &out[RAMP_FRAMES - 1..]),
+            (
+                0.8 * ((RAMP_FRAMES - 1) as f32 / RAMP_FRAMES as f32),
+                &level(0.0, 500 - RAMP_FRAMES + 1)[..]
+            )
+        );
+    }
+
+    #[test]
+    fn paused_output_takes_no_more_audio_than_its_fade() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_paused(true);
+        rig.render_f32(500);
+        rig.render_f32(500);
+
+        assert_eq!(rig.controls.frames_consumed(), (500 + RAMP_FRAMES) as u64);
+    }
+
+    #[test]
+    fn resuming_continues_with_the_audio_that_followed_the_pause_point() {
+        let mut rig = rig(1);
+        let audio: Vec<f32> = (0..4000).map(|index| index as f32 / 4000.0).collect();
+        rig.push(&audio);
+        rig.render_f32(500);
+        rig.controls.set_paused(true);
+        rig.render_f32(500);
+        rig.controls.set_paused(false);
+
+        let out = rig.render_f32(500);
+
+        // After the fade-in, the samples are those directly after the last
+        // one the fade-out took.
+        let resumed_at = 500 + RAMP_FRAMES;
+        assert_eq!(
+            out[RAMP_FRAMES - 1..],
+            audio[resumed_at + RAMP_FRAMES - 1..resumed_at + 500]
+        );
+    }
+
+    #[test]
+    fn resuming_fades_the_output_in() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 4000));
+        rig.render_f32(500);
+        rig.controls.set_paused(true);
+        rig.render_f32(500);
+        rig.controls.set_paused(false);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out[0], 0.8 * (1.0 / RAMP_FRAMES as f32));
+    }
+
+    #[test]
+    fn flush_makes_the_output_resume_with_the_audio_from_the_flush_point() {
+        let mut rig = rig(1);
+        let audio: Vec<f32> = (0..6000).map(|index| index as f32 / 8000.0).collect();
+        rig.push(&audio);
+        rig.render_f32(500);
+        rig.controls.flush_to(3000);
+        rig.render_f32(500);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out[RAMP_FRAMES - 1..], audio[3000 + RAMP_FRAMES - 1..3500]);
+    }
+
+    #[test]
+    fn flush_fades_out_what_was_playing() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 6000));
+        rig.render_f32(500);
+        rig.controls.flush_to(3000);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(
+            (out[0], &out[RAMP_FRAMES - 1..]),
+            (
+                0.8 * ((RAMP_FRAMES - 1) as f32 / RAMP_FRAMES as f32),
+                &level(0.0, 500 - RAMP_FRAMES + 1)[..]
+            )
+        );
+    }
+
+    #[test]
+    fn frames_consumed_after_a_flush_is_the_flush_point() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 6000));
+        rig.render_f32(500);
+        rig.controls.flush_to(3000);
+
+        rig.render_f32(500);
+
+        assert_eq!(rig.controls.frames_consumed(), 3000);
+    }
+
+    #[test]
+    fn frames_played_leaves_out_the_frames_a_flush_threw_away() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 6000));
+        rig.render_f32(500);
+        rig.controls.flush_to(3000);
+
+        rig.render_f32(500);
+
+        assert_eq!(rig.controls.frames_played(), (500 + RAMP_FRAMES) as u64);
+    }
+
+    #[test]
+    fn waiting_for_audio_after_a_flush_is_silence_and_is_reported_as_nothing() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 1000));
+        rig.render_f32(500);
+        rig.controls.flush_to(1000);
+        rig.render_f32(500);
+
+        let out = rig.render_f32(500);
+
+        assert_eq!((out, rig.events()), (level(0.0, 500), Vec::new()));
+    }
+
+    #[test]
+    fn audio_arriving_after_a_flush_is_faded_in_without_waiting_for_the_refill_amount() {
+        let mut rig = rig(1);
+        rig.push(&level(0.8, 1000));
+        rig.render_f32(500);
+        rig.controls.flush_to(1000);
+        rig.render_f32(500);
+        // Less than the refill amount, but enough for a buffer and a fade.
+        rig.push(&level(0.8, 500 + RAMP_FRAMES));
+
+        let out = rig.render_f32(500);
+
+        assert_eq!(out[RAMP_FRAMES - 1], 0.8);
     }
 
     #[test]

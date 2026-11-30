@@ -47,6 +47,9 @@ pub struct TrackRequest {
     pub id: u64,
     pub path: PathBuf,
     pub subsong: u32,
+    /// Where in the track to start, in frames at the pipeline's rate. Not
+    /// zero when the listener seeks.
+    pub start_frame: u64,
 }
 
 /// The format the decode thread converts to.
@@ -58,10 +61,14 @@ pub struct PipelineFormat {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeCommand {
-    /// Decode this track, now.
+    /// Decode this track, now, in place of whatever is being decoded. The
+    /// audio decoded so far and not yet heard is marked to be thrown away.
     Play(TrackRequest),
     /// The track to continue with when the current one ends, or none.
     SetNext(Option<TrackRequest>),
+    /// Decode nothing. The audio decoded so far and not yet heard is marked
+    /// to be thrown away.
+    Stop,
     Shutdown,
 }
 
@@ -115,8 +122,17 @@ pub enum DecodeEvent {
 /// counted from the start of the stream, where something begins or ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamMarker {
-    /// The first frame of a track is at this position.
-    TrackStart { at_frame: u64, track: u64 },
+    /// Everything written before this position is to be thrown away, not
+    /// played: the listener has skipped, sought or stopped.
+    Flush { at_frame: u64 },
+    /// The first frame of a track is at this position. `position` is where in
+    /// the track that frame is, in frames at the pipeline's rate: zero unless
+    /// the track was started part-way.
+    TrackStart {
+        at_frame: u64,
+        track: u64,
+        position: u64,
+    },
     /// The track's audio ends just before this position.
     TrackEnd { at_frame: u64, track: u64 },
     /// Nothing follows this position until another track is played.
@@ -157,6 +173,9 @@ struct Open {
     converter: Converter,
     source_rate: u32,
     source_channels: u32,
+    /// Where in the track its first decoded frame is, in frames at the
+    /// pipeline's rate.
+    start_position: u64,
     /// Time spent inside the decoder, and the audio it produced in that time.
     decode_time: Duration,
     audio_time: Duration,
@@ -288,7 +307,20 @@ impl Worker {
             )
         };
         match opened {
-            Ok(source) => {
+            Ok(mut source) => {
+                // Starting part-way: the decoder is asked to seek, and says
+                // where it actually landed. A source that cannot seek starts
+                // at its beginning.
+                let rate = u64::from(self.setup.format.sample_rate);
+                let source_rate = u64::from(source.info.sample_rate);
+                let start_position = if request.start_frame == 0 {
+                    0
+                } else {
+                    source
+                        .instance
+                        .seek(request.start_frame * source_rate / rate)
+                        .map_or(0, |reached| reached * rate / source_rate)
+                };
                 self.event(DecodeEvent::TrackOpened {
                     track: request.id,
                     decoder: source.decoder.clone(),
@@ -305,6 +337,7 @@ impl Worker {
                     ),
                     source_rate: source.info.sample_rate,
                     source_channels: source.info.channels,
+                    start_position,
                     decoder: source.decoder,
                     instance: source.instance,
                     decode_time: Duration::ZERO,
@@ -337,6 +370,7 @@ impl Worker {
                 self.marker(StreamMarker::TrackStart {
                     at_frame: self.frames_written,
                     track: open.track,
+                    position: open.start_position,
                 });
             }
             None if !self.stream_ended => {
@@ -364,16 +398,15 @@ impl Worker {
     fn handle(&mut self, command: DecodeCommand) -> bool {
         match command {
             DecodeCommand::Play(request) => {
-                // Audio of the track being replaced that has not reached the
-                // buffer yet is dropped.
-                self.pending.clear();
-                self.pending_written = 0;
-                self.end_current();
-                self.next = None;
-                self.next_request = None;
+                self.flush();
                 self.stream_ended = false;
                 let opened = self.open(&request);
                 self.start(opened);
+            }
+            DecodeCommand::Stop => {
+                self.flush();
+                self.stream_ended = false;
+                self.start(None);
             }
             DecodeCommand::SetNext(request) => {
                 // A track already opened ahead is kept only if it is still
@@ -390,6 +423,20 @@ impl Worker {
             DecodeCommand::Shutdown => return false,
         }
         true
+    }
+
+    /// Drops everything in hand and marks what has been written as not to be
+    /// played.
+    fn flush(&mut self) {
+        // Audio that has not reached the buffer yet is simply dropped.
+        self.pending.clear();
+        self.pending_written = 0;
+        self.end_current();
+        self.next = None;
+        self.next_request = None;
+        self.marker(StreamMarker::Flush {
+            at_frame: self.frames_written,
+        });
     }
 
     /// Does one piece of work. Returns false when there was nothing to do but
@@ -638,6 +685,7 @@ mod tests {
                 id,
                 path,
                 subsong: 0,
+                start_frame: 0,
             }
         }
 
@@ -948,9 +996,11 @@ mod tests {
         assert_eq!(
             rig.stream().1,
             [
+                StreamMarker::Flush { at_frame: 0 },
                 StreamMarker::TrackStart {
                     at_frame: 0,
-                    track: 1
+                    track: 1,
+                    position: 0
                 },
                 StreamMarker::TrackEnd {
                     at_frame: 2,
@@ -958,7 +1008,8 @@ mod tests {
                 },
                 StreamMarker::TrackStart {
                     at_frame: 2,
-                    track: 2
+                    track: 2,
+                    position: 0
                 },
                 StreamMarker::TrackEnd {
                     at_frame: 3,
@@ -967,6 +1018,111 @@ mod tests {
                 StreamMarker::EndOfStream { at_frame: 3 },
             ]
         );
+    }
+
+    #[test]
+    fn track_started_part_way_is_decoded_from_that_position() {
+        let mut rig = rig(RigOptions::default());
+        let samples = stereo_ramp(16, 1000);
+        let mut track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &samples));
+        track.start_frame = 400;
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.stream().0, &as_f32(&samples[800..], 16)),
+            None
+        );
+    }
+
+    #[test]
+    fn track_started_part_way_is_marked_with_its_position() {
+        let mut rig = rig(RigOptions::default());
+        let mut track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 1000)));
+        track.start_frame = 400;
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            rig.stream().1[1],
+            StreamMarker::TrackStart {
+                at_frame: 0,
+                track: 1,
+                position: 400
+            }
+        );
+    }
+
+    #[test]
+    fn start_position_in_a_file_at_another_rate_is_converted_to_the_files_rate() {
+        let mut rig = rig(RigOptions::default());
+        let mut track = rig.track("a.sxpcm", &pcm(24_000, 2, 16, &stereo_ramp(16, 1000)));
+        // 480 frames at the pipeline's 48 kHz are 240 frames of the file,
+        // which leaves 760 of them: 1520 at 48 kHz.
+        track.start_frame = 480;
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(rig.stream().0.len(), 1520 * 2);
+    }
+
+    #[test]
+    fn source_that_cannot_seek_starts_at_its_beginning_when_asked_to_start_part_way() {
+        let mut rig = rig(RigOptions::default());
+        let mut track = rig.track("a.sxtone", &tone());
+        track.start_frame = 5000;
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.read(2000), &tone_frames(48_000, 1000)),
+            None
+        );
+    }
+
+    #[test]
+    fn playing_another_track_marks_what_was_written_to_be_thrown_away() {
+        let mut rig = rig(RigOptions {
+            buffer_frames: 1024,
+            ..RigOptions::default()
+        });
+        let first = rig.track("a.sxtone", &tone());
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &[8192, 8192]));
+        rig.send(DecodeCommand::Play(first));
+        rig.read(4000);
+
+        rig.send(DecodeCommand::Play(second));
+
+        let (_, markers) = rig.stream();
+        let flushes: Vec<&StreamMarker> = markers
+            .iter()
+            .filter(|marker| matches!(marker, StreamMarker::Flush { at_frame } if *at_frame > 0))
+            .collect();
+        assert_eq!(flushes.len(), 1);
+    }
+
+    #[test]
+    fn stopping_marks_the_end_of_the_stream_at_the_flush_point() {
+        let mut rig = rig(RigOptions {
+            buffer_frames: 1024,
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxtone", &tone());
+        rig.send(DecodeCommand::Play(track));
+        rig.read(4000);
+
+        rig.send(DecodeCommand::Stop);
+
+        let (_, markers) = rig.stream();
+        let [
+            ..,
+            StreamMarker::Flush { at_frame: flushed },
+            StreamMarker::EndOfStream { at_frame: ended },
+        ] = markers.as_slice()
+        else {
+            panic!("the stream ends with a flush and an end: {markers:?}");
+        };
+        assert_eq!(flushed, ended);
     }
 
     #[test]
@@ -993,6 +1149,7 @@ mod tests {
             id: 7,
             path: rig.directory.path().join("gone.sxpcm"),
             subsong: 0,
+            start_frame: 0,
         };
 
         rig.send(DecodeCommand::Play(track));
