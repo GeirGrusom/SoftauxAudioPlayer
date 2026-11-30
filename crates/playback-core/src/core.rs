@@ -204,6 +204,10 @@ pub struct Core<E, L> {
     /// Where the current entry is to be picked up: the position restored
     /// when the player started, until something is played.
     resume_at: Option<Duration>,
+    /// True from a seek until the engine reports that the track is heard
+    /// from the new position. Until then the engine's position is still
+    /// that of the audio before the seek, and is not published.
+    seek_pending: bool,
     /// Where in the track being loaded playback is to start.
     pending_start: Option<Duration>,
     /// What every subscriber is told about how the player started.
@@ -253,6 +257,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             dirty: Vec::new(),
             position_saved: Instant::now(),
             resume_at: None,
+            seek_pending: false,
             pending_start: None,
             startup_notices: Vec::new(),
             plugins_known: true,
@@ -393,6 +398,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     /// Starts loading `entry` to play it now.
     fn load(&mut self, entry: EntryId) {
         self.resume_at = None;
+        self.seek_pending = false;
         self.pending_start = None;
         self.deferred_load = None;
         self.awaited
@@ -449,6 +455,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
 
     /// Stops the engine and enters stopped, at the start of `current`.
     fn enter_stopped(&mut self, current: Option<EntryId>, stop_engine: bool) {
+        self.seek_pending = false;
         self.awaited.clear();
         self.planned_next = None;
         self.failures = 0;
@@ -771,6 +778,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     let rate = u128::from(self.engine.sample_rate().unwrap_or(48_000));
                     self.engine
                         .seek((position.as_micros() * rate / 1_000_000) as u64);
+                    self.seek_pending = true;
                     self.update_transport(|transport| transport.position = position);
                 }
             }
@@ -1075,6 +1083,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     return;
                 }
                 let position = self.frames_to_duration(position);
+                self.seek_pending = false;
                 let was_loading = self.state.transport.state == PlayState::Loading;
                 self.update_transport(|transport| {
                     if transport.state == PlayState::Loading {
@@ -1092,6 +1101,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     return;
                 }
                 self.failures = 0;
+                self.seek_pending = false;
                 let (duration, seekable) = match self.opened_ahead.take() {
                     Some((entry, duration, seekable)) if entry == to => (duration, seekable),
                     _ => (None, false),
@@ -1169,6 +1179,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     /// few times a second while the control thread is otherwise idle.
     pub fn tick(&mut self) {
         if self.state.transport.state == PlayState::Playing
+            && !self.seek_pending
             && let Some((entry, frames)) = self.engine.position()
             && self.state.transport.current == Some(entry)
         {
@@ -2058,6 +2069,60 @@ mod tests {
         assert_eq!(
             rig.core.state().transport.position,
             Duration::from_millis(1500)
+        );
+    }
+
+    // nornheim: SOFT-19/AC8
+    #[test]
+    fn tick_after_a_seek_keeps_the_position_sought_while_the_engine_is_still_at_the_old_one() {
+        let mut rig = rig(3);
+        rig.playing();
+        rig.shared.borrow_mut().position = Some((EntryId(1), 72_000));
+        rig.core.command(Command::Seek(2 * SECOND));
+
+        rig.core.tick();
+
+        assert_eq!(rig.core.state().transport.position, 2 * SECOND);
+    }
+
+    // nornheim: SOFT-19/AC8
+    #[test]
+    fn tick_once_the_engine_reports_the_track_heard_from_the_position_sought_follows_the_engine() {
+        let mut rig = rig(3);
+        rig.playing();
+        rig.core.command(Command::Seek(2 * SECOND));
+        rig.core.report(EngineReport::TrackStarted {
+            entry: EntryId(1),
+            position: 96_000,
+        });
+        rig.shared.borrow_mut().position = Some((EntryId(1), 120_000));
+
+        rig.core.tick();
+
+        assert_eq!(
+            rig.core.state().transport.position,
+            Duration::from_millis(2500)
+        );
+    }
+
+    // nornheim: SOFT-19/AC8
+    #[test]
+    fn tick_after_another_entry_is_played_following_a_seek_follows_the_engine() {
+        let mut rig = rig(3);
+        rig.playing();
+        rig.core.command(Command::Seek(2 * SECOND));
+        rig.core.command(Command::PlayEntry(EntryId(2)));
+        rig.core.report(EngineReport::TrackStarted {
+            entry: EntryId(2),
+            position: 0,
+        });
+        rig.shared.borrow_mut().position = Some((EntryId(2), 24_000));
+
+        rig.core.tick();
+
+        assert_eq!(
+            rig.core.state().transport.position,
+            Duration::from_millis(500)
         );
     }
 
