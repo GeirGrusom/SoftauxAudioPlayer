@@ -1,5 +1,6 @@
 //! One visualizer plugin instance, and the calls of its contract.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use softaux_plugin_host::bindings::types::{ParamValue, PluginError, TrackInfo};
@@ -46,6 +47,9 @@ pub struct Visualizer {
     sandbox: Sandbox,
     plugin: VisualizerPlugin,
     times: VisualizerTimes,
+    /// Kept for as long as the instance: the runtime's clock is what ends a
+    /// call that runs past its time limit.
+    _runtime: Arc<PluginRuntime>,
 }
 
 impl Visualizer {
@@ -53,7 +57,7 @@ impl Visualizer {
     /// calls `init` with the current value of every parameter, in manifest
     /// order.
     pub fn start(
-        runtime: &PluginRuntime,
+        runtime: &Arc<PluginRuntime>,
         component: &Component,
         config: InstanceConfig,
         gpu: GpuState,
@@ -80,6 +84,7 @@ impl Visualizer {
             sandbox,
             plugin,
             times,
+            _runtime: Arc::clone(runtime),
         })
     }
 

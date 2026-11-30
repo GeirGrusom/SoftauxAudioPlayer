@@ -5,4 +5,5 @@
 
 pub mod bindings;
 pub mod gpu;
+pub mod supervisor;
 pub mod visualizer;

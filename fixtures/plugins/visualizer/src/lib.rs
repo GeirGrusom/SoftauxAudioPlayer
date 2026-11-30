@@ -19,7 +19,7 @@ use bindings::softaux::plugin::gpu::{
 };
 use bindings::softaux::plugin::types::{ParamValue, PluginError, TrackInfo};
 use softaux_fixture_model::visualizer::{
-    GREEDY_TEXTURE_SIDE, Mode, PARAM_BRIGHTNESS, PARAM_MODE, color,
+    GREEDY_TEXTURE_SIDE, Mode, PARAM_BRIGHTNESS, PARAM_MODE, SLOW_STEPS, color,
 };
 
 /// One triangle that covers the target, filled with the colour in the
@@ -216,7 +216,7 @@ impl Guest for Plugin {
                 }
                 Mode::Slow => {
                     let mut work = 0u64;
-                    for step in 0..200_000_000u64 {
+                    for step in 0..SLOW_STEPS {
                         work = std::hint::black_box(work.wrapping_add(step));
                     }
                 }

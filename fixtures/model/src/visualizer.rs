@@ -63,6 +63,11 @@ impl Mode {
 /// four bytes a pixel, each takes 16 MiB of the plugin's GPU memory budget.
 pub const GREEDY_TEXTURE_SIDE: u32 = 2048;
 
+/// How many steps of work a slow frame does before it draws: tens of
+/// milliseconds, far more than a frame may take and far less than the time
+/// after which a plugin is taken to hang.
+pub const SLOW_STEPS: u64 = 20_000_000;
+
 /// The colour a well-behaved frame fills the target with: red is the peak
 /// of the first channel, green its RMS level, blue the level of the first
 /// band, each times the brightness and limited to the range 0 to 1.

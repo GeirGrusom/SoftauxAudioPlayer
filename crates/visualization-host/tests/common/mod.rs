@@ -87,9 +87,10 @@ pub fn start(
     budget: u64,
     times: VisualizerTimes,
 ) -> Result<Visualizer, SetupError> {
-    let runtime =
+    let runtime = std::sync::Arc::new(
         PluginRuntime::with_visualizer_imports(engine::new().unwrap(), &gpu::add_to_linker)
-            .unwrap();
+            .unwrap(),
+    );
     let component = Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap();
     Visualizer::start(
         &runtime,
