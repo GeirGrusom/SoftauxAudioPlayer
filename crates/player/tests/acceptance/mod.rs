@@ -367,9 +367,12 @@ impl Player {
 
     /// Has the fixture visualizer draw in an area of the window.
     pub fn show_visualizer(&mut self) {
-        self.plugin(PluginCommand::SelectVisualizer(Some(
-            Fixture::Visualizer.id().to_owned(),
-        )));
+        self.show_visualizer_of(Fixture::Visualizer.id());
+    }
+
+    /// Has the visualizer plugin of this id draw in an area of the window.
+    pub fn show_visualizer_of(&mut self, plugin: &str) {
+        self.plugin(PluginCommand::SelectVisualizer(Some(plugin.to_owned())));
         self.plugin(PluginCommand::ShowVisualizer(true));
         self.resize();
         if let Some(visualization) = &self.started.visualization {

@@ -87,7 +87,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: >-
           python3 ci/test-trx.py TestResults/bundled.trx
-          --package softaux-player --test bundled_flac --test installed
+          --package softaux-player --test bundled_flac --test bundled_spectrum
+          --test installed
           --locked --no-fail-fast -- --ignored
       - if: ${{ !cancelled() }}
         run: >-

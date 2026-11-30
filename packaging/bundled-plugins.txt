@@ -10,3 +10,4 @@
 # to wit/ the plugins need a release of their own before this file can name
 # one that works.
 flac-decoder-v0.1.0  flac-decoder-0.1.0.softaux-plugin  4faf9181a0b0fe93adf49e638125bcebad081eba1cd8bf544b8ed08908bd8d39
+spectrum-analyser-v0.1.0  spectrum-analyser-0.1.0.softaux-plugin  cac2b7f49e1c20ac719abb19bdb95401d2d4339d041583fbc522eedc6aa1e7c9

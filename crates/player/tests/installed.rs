@@ -177,17 +177,17 @@ fn with_the_bundled_plugins() -> Install {
     Install::of_packages(&packages)
 }
 
-// nornheim: SOFT-48
+// nornheim: SOFT-48, SOFT-54
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
-fn fresh_install_with_the_bundled_plugins_has_the_flac_decoder() {
+fn fresh_install_with_the_bundled_plugins_has_the_flac_decoder_and_the_spectrum_analyser() {
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("plugins:"));
 
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("plugins: org.softaux.decoder.flac")
+        Some("plugins: org.softaux.decoder.flac org.softaux.visualizer.spectrum")
     );
 }
 
@@ -195,6 +195,8 @@ fn fresh_install_with_the_bundled_plugins_has_the_flac_decoder() {
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn fresh_install_loads_the_bundled_flac_decoder_from_its_precompiled_code() {
+    // Run without a window the player has no GPU and loads no visualizer's
+    // code, so the decoder's is all there is to load.
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("code:"));
@@ -202,6 +204,31 @@ fn fresh_install_loads_the_bundled_flac_decoder_from_its_precompiled_code() {
     assert_eq!(
         lines.last().map(String::as_str),
         Some("code: 1 precompiled, 0 from the cache, 0 compiled")
+    );
+}
+
+// nornheim: SOFT-48, SOFT-54
+#[test]
+#[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
+fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
+    let install = with_the_bundled_plugins();
+
+    let plugins = install
+        .directory
+        .path()
+        .join("tree/share/softaux-audio-player/plugins");
+    let mut precompiled: Vec<String> = std::fs::read_dir(plugins)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".cwasm"))
+        .collect();
+    precompiled.sort();
+    assert_eq!(
+        precompiled,
+        [
+            "flac-decoder-0.1.0.softaux-plugin.cwasm",
+            "spectrum-analyser-0.1.0.softaux-plugin.cwasm"
+        ]
     );
 }
 
