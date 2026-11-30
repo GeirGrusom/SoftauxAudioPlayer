@@ -75,6 +75,7 @@ fn a_run_of_process_calls_makes_no_allocation_on_the_calling_thread() {
         &component,
         InstanceConfig {
             kind: PluginKind::Dsp,
+            plugin: None,
             memory_ceiling: 64 * 1024 * 1024,
             assets: Assets::none(),
         },

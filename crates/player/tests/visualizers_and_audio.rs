@@ -53,6 +53,7 @@ fn spec(runtime: &PluginRuntime, mode: Mode) -> VisualizerSpec {
         component: Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap(),
         config: InstanceConfig {
             kind: PluginKind::Visualizer,
+            plugin: None,
             memory_ceiling: 64 * 1024 * 1024,
             assets: Assets::none(),
         },

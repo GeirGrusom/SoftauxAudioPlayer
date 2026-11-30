@@ -2,6 +2,7 @@
 #![allow(dead_code, reason = "each test file uses its own part of this")]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,7 +16,7 @@ use softaux_playback_core::state::{
     Change, EntryId, PlayState, Queue, QueueEntry, State, Transport,
 };
 use softaux_ui_shell::shell::{
-    Dialog, Dialogs, LibraryRequests, Shell, ShellParts, VisualizationPort,
+    Dialog, Dialogs, LibraryRequests, PluginDiagnostics, Shell, ShellParts, VisualizationPort,
 };
 use softaux_visualization_host::target::SurfaceSize;
 
@@ -76,6 +77,8 @@ pub struct Rig {
     pub requests: Rc<RefCell<Vec<Request>>>,
     pub dialogs: Rc<RefCell<Vec<Dialog>>>,
     pub visualization: Rc<RefCell<Vec<Told>>>,
+    /// The figures the shell is given for a plugin, by plugin id.
+    pub diagnostics: Rc<RefCell<HashMap<String, PluginDiagnostics>>>,
 }
 
 /// What the Visualization Host was told.
@@ -151,6 +154,8 @@ pub fn empty() -> Rig {
     let requests = Rc::clone(&library.0);
     let dialogs = FakeDialogs::default();
     let asked = Rc::clone(&dialogs.0);
+    let diagnostics: Rc<RefCell<HashMap<String, PluginDiagnostics>>> = Rc::default();
+    let figures = Rc::clone(&diagnostics);
     let visualizations = FakeVisualization::default();
     let told = Rc::clone(&visualizations.0);
     let shell = Shell::new(ShellParts {
@@ -163,6 +168,7 @@ pub fn empty() -> Rig {
         music_folder: MUSIC.into(),
         playlists_folder: PLAYLISTS.into(),
         visualizations: Box::new(visualizations),
+        diagnostics: Box::new(move |plugin| figures.borrow().get(plugin).cloned()),
     })
     .unwrap();
     Rig {
@@ -171,6 +177,7 @@ pub fn empty() -> Rig {
         requests,
         dialogs: asked,
         visualization: told,
+        diagnostics,
     }
 }
 

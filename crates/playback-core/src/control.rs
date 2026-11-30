@@ -196,6 +196,8 @@ mod tests {
         fn stop(&mut self) {}
         fn set_volume(&mut self, _volume: f32) {}
         fn set_muted(&mut self, _muted: bool) {}
+        fn set_audio(&mut self, _audio: &crate::state::AudioSettings) {}
+        fn list_devices(&mut self) {}
 
         fn sample_rate(&self) -> Option<u32> {
             Some(48_000)

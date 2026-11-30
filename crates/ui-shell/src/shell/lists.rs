@@ -11,7 +11,7 @@ use softaux_library::metadata::TrackMetadata;
 use softaux_library::playlist::{EXTENSION, EntryStatus, Item, Playlist, PlaylistEntry, Target};
 use softaux_library::reading::Priority;
 use softaux_library::service::PlaylistRequest;
-use softaux_playback_core::core::{Command, Place};
+use softaux_playback_core::core::{Command, Place, PluginCommand};
 use softaux_playback_core::state::PluginKind;
 
 use super::{Dialog, DialogResult, Inner};
@@ -685,6 +685,9 @@ impl Inner {
             }
             DialogResult::Folder(folder) => self.list_folder(&folder),
             DialogResult::PlaylistToOpen(file) => self.send(Command::Replace(vec![file])),
+            DialogResult::Plugin(package) => {
+                self.send(Command::Plugin(PluginCommand::Install(package)));
+            }
             DialogResult::PlaylistToSave(path) => {
                 if let Some(playlist) = self.playlists.borrow_mut().to_save.take() {
                     self.library

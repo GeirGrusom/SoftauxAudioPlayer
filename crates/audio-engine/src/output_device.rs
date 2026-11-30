@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use softaux_platform::audio_device::{
-    AudioHost, DeviceChoice, DeviceError, MakeCallback, OutputFormat, OutputStream,
+    AudioHost, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputFormat, OutputStream,
 };
 
 /// How long after playback stops the device is closed.
@@ -50,6 +50,11 @@ impl OutputDevice {
         Ok(format)
     }
 
+    /// The output devices there are to choose from.
+    pub fn devices(&self) -> Result<Vec<DeviceInfo>, DeviceError> {
+        self.host.output_devices()
+    }
+
     /// Chooses another device. Takes effect the next time the device is
     /// opened.
     pub fn choose(&mut self, choice: DeviceChoice) {
@@ -87,7 +92,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use softaux_platform::audio_device::{DeviceInfo, SampleFormat};
+    use softaux_platform::audio_device::SampleFormat;
 
     use super::*;
 

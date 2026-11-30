@@ -144,6 +144,11 @@ impl Visualizer {
         result
     }
 
+    /// The instance's diagnostics.
+    pub fn diagnostics(&self) -> &softaux_plugin_host::diagnostics::Diagnostics {
+        self.sandbox.diagnostics()
+    }
+
     /// What the host keeps for the plugin's use of the GPU.
     pub fn gpu(&mut self) -> &mut GpuState {
         self.sandbox

@@ -6,16 +6,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
+use std::time::Duration;
 
 use softaux_audio_engine::attribution::UnderrunCause;
 use softaux_audio_engine::chain::{ChainEvent, ChainUpdate, PreparedSlot, Retired, UpdateEntry};
 use softaux_audio_engine::decode::TrackRequest;
 use softaux_audio_engine::engine::{Engine, EngineEvent};
+use softaux_library::TrackRef;
+use softaux_library::metadata::{ReplayGain, TrackMetadata};
+use softaux_library::tags::TagSource;
+use softaux_platform::audio_device::DeviceChoice;
 use softaux_playback_core::control::PolledEngine;
 use softaux_playback_core::ports::{
     ChainEntry, EnginePort, EngineReport, EngineTrack, PluginPort, PluginReport,
 };
-use softaux_playback_core::state::{ChainLoad, DropoutCause, EntryId, ParamValue, SlotId};
+use softaux_playback_core::replay_gain;
+use softaux_playback_core::state::{
+    AudioSettings, ChainLoad, DropoutCause, EntryId, OutputDevice, ParamValue, SlotId,
+};
 use softaux_plugin_host::catalog::{Origin, load_package};
 use softaux_plugin_host::compile::CompileWorkers;
 use softaux_plugin_host::decoders::Decoders;
@@ -57,6 +65,10 @@ pub struct PluginSetup {
     pub block_frames: usize,
     /// The Visualization Host, where there is one.
     pub visualization: Option<VisualizationLink>,
+    /// How the output was set up when the engine was started.
+    pub audio: AudioSettings,
+    /// Reads the loudness adjustments stored with a track.
+    pub tags: Arc<dyn TagSource>,
     /// Whether the plugin directories are still to be looked through: the
     /// adapter then does it in the background and tells Playback Core
     /// when it is done, instead of telling it at once what was found.
@@ -161,6 +173,11 @@ enum Done {
     },
     /// The visualizer chosen could not be loaded.
     VisualizerFailed(String),
+    /// The loudness adjustments stored with a track have been read.
+    Gain {
+        entry: u64,
+        stored: ReplayGain,
+    },
 }
 
 /// Makes the instance a request asks for. Runs on the prepare worker.
@@ -236,6 +253,13 @@ pub struct EngineAdapter {
     /// When the chain's load was last reported.
     load_reported: std::time::Instant,
     visualization: Option<VisualizationLink>,
+    audio: AudioSettings,
+    tags: Arc<dyn TagSource>,
+    /// The loudness adjustments read for the tracks given to the engine,
+    /// by entry.
+    gains: HashMap<u64, ReplayGain>,
+    /// The entry being heard.
+    heard: Option<u64>,
     /// Counts the choices of visualizer, so that one that takes long to
     /// compile does not arrive after a later choice.
     visualizer_choice: Arc<AtomicU64>,
@@ -270,7 +294,7 @@ impl EngineAdapter {
                 });
         }
         let scan_pending = setup.scan_pending;
-        let adapter = Self {
+        let mut adapter = Self {
             engine,
             paths: setup.paths,
             workers: setup.workers,
@@ -293,13 +317,59 @@ impl EngineAdapter {
             wanted_chain: None,
             load_reported: std::time::Instant::now(),
             visualization: setup.visualization,
+            audio: setup.audio,
+            tags: setup.tags,
+            gains: HashMap::new(),
+            heard: None,
             visualizer_choice: Arc::default(),
         };
         adapter.give_tap();
+        // Playback Core is told which output devices there are.
+        adapter.list_devices();
         if scan_pending {
             adapter.rescan_after(|| Ok(()));
         }
         adapter
+    }
+
+    /// Has the loudness adjustments stored with a track read, off this
+    /// thread. They are applied when the track is heard.
+    fn read_gain(&self, track: &EngineTrack) {
+        let tags = Arc::clone(&self.tags);
+        let done = self.done_sender.clone();
+        let entry = track.entry.0;
+        let track = TrackRef {
+            path: track.path.clone(),
+            subsong: track.subsong,
+        };
+        let _reader = thread::Builder::new()
+            .name("replay-gain".into())
+            .spawn(move || {
+                // A track whose tags cannot be read is played as it is.
+                let stored = tags
+                    .metadata(&track)
+                    .map(|raw| TrackMetadata::from_decoder(&raw.tags, &raw.facts).replay_gain)
+                    .unwrap_or_default();
+                let _ = done.send(Done::Gain { entry, stored });
+            });
+    }
+
+    /// Sets the gain for the track being heard from its stored adjustments
+    /// and the listener's settings.
+    fn apply_gain(&mut self) {
+        let stored = self
+            .heard
+            .and_then(|entry| self.gains.get(&entry))
+            .copied()
+            .unwrap_or_default();
+        self.engine
+            .set_track_gain(replay_gain::factor(&self.audio, &stored));
+    }
+
+    /// Notes which entry is heard now, and sets its gain.
+    fn now_heard(&mut self, entry: u64) {
+        self.heard = Some(entry);
+        self.apply_gain();
     }
 
     /// Gives the Visualization Host the analysis tap of the device stream
@@ -454,6 +524,12 @@ impl EngineAdapter {
                 Done::VisualizerFailed(reason) => {
                     self.report(PluginReport::VisualizerStopped { reason });
                 }
+                Done::Gain { entry, stored } => {
+                    self.gains.insert(entry, stored);
+                    if self.heard == Some(entry) {
+                        self.apply_gain();
+                    }
+                }
             }
         }
     }
@@ -470,10 +546,16 @@ fn request(track: EngineTrack) -> TrackRequest {
 
 impl EnginePort for EngineAdapter {
     fn play(&mut self, track: EngineTrack) {
+        // Only the track heard and the one after it are of interest.
+        self.gains.clear();
+        self.read_gain(&track);
         self.engine.play(request(track));
     }
 
     fn set_next(&mut self, track: Option<EngineTrack>) {
+        if let Some(track) = &track {
+            self.read_gain(track);
+        }
         self.engine.set_next(track.map(request));
     }
 
@@ -499,6 +581,37 @@ impl EnginePort for EngineAdapter {
 
     fn set_muted(&mut self, muted: bool) {
         self.engine.set_muted(muted);
+    }
+
+    fn set_audio(&mut self, audio: &AudioSettings) {
+        if audio.device != self.audio.device {
+            let choice = audio
+                .device
+                .clone()
+                .map_or(DeviceChoice::Default, DeviceChoice::Id);
+            self.engine.select_device(choice);
+        }
+        // The engine leaves a buffer of the length it already has alone.
+        self.engine
+            .set_rendered_buffer(Duration::from_millis(u64::from(audio.buffer_ms)));
+        self.audio = audio.clone();
+        self.apply_gain();
+    }
+
+    fn list_devices(&mut self) {
+        // With no list to be had, none is shown.
+        let devices = self
+            .engine
+            .output_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|device| OutputDevice {
+                id: device.id,
+                name: device.name,
+                is_default: device.is_default,
+            })
+            .collect();
+        self.reports.push(EngineReport::Devices(devices));
     }
 
     fn sample_rate(&self) -> Option<u32> {
@@ -711,12 +824,14 @@ impl PolledEngine for EngineAdapter {
                     });
                 }
                 EngineEvent::TrackStarted { track, position } => {
+                    self.now_heard(track);
                     self.reports.push(EngineReport::TrackStarted {
                         entry: EntryId(track),
                         position,
                     });
                 }
                 EngineEvent::TrackBoundary { from, to } => {
+                    self.now_heard(to);
                     self.reports.push(EngineReport::TrackBoundary {
                         from: EntryId(from),
                         to: EntryId(to),

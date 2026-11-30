@@ -13,8 +13,12 @@ use slint::wgpu_30::WGPUConfiguration;
 use softaux_playback_core::control::Message;
 use softaux_playback_core::state::{Change, PlayState, State};
 use softaux_plugin_host::bindings::types::TrackInfo;
+use softaux_plugin_host::diagnostics::Diagnostics;
+use softaux_plugin_host::host_state::LogLevel;
+use softaux_plugin_host::package::PACKAGE_EXTENSION;
 use softaux_ui_shell::shell::{
-    Dialog, DialogResult, Dialogs, NoVisualization, Shell, ShellParts, VisualizationPort,
+    Dialog, DialogResult, Dialogs, NoVisualization, PluginDiagnostics, Shell, ShellParts,
+    VisualizationPort,
 };
 use softaux_visualization_host::gpu::{virtual_features, virtual_limits};
 use softaux_visualization_host::host;
@@ -80,6 +84,10 @@ impl Dialogs for PlatformDialogs {
                 Dialog::ChooseFolder => rfd::FileDialog::new()
                     .pick_folder()
                     .map(DialogResult::Folder),
+                Dialog::OpenPlugin => rfd::FileDialog::new()
+                    .add_filter("Plugins", &[PACKAGE_EXTENSION])
+                    .pick_file()
+                    .map(DialogResult::Plugin),
                 Dialog::OpenPlaylist => rfd::FileDialog::new()
                     .add_filter("Playlists", &playlists)
                     .pick_file()
@@ -101,6 +109,34 @@ impl Dialogs for PlatformDialogs {
                 });
             }
         });
+    }
+}
+
+/// A plugin instance's figures as the plugin details show them.
+fn figures(diagnostics: &Diagnostics) -> PluginDiagnostics {
+    let snapshot = diagnostics.snapshot();
+    PluginDiagnostics {
+        calls: snapshot.calls,
+        average: snapshot.average,
+        worst: snapshot.worst,
+        memory_bytes: snapshot.memory_bytes,
+        overruns: snapshot.overruns,
+        invalid_frames: snapshot.invalid_frames,
+        failure: snapshot.failure.map(|failure| failure.to_string()),
+        log: diagnostics
+            .log_lines()
+            .into_iter()
+            .map(|line| {
+                let level = match line.level {
+                    LogLevel::Debug => "debug",
+                    LogLevel::Info => "info",
+                    LogLevel::Warning => "warning",
+                    LogLevel::Error => "error",
+                };
+                (level.to_owned(), line.message)
+            })
+            .collect(),
+        dropped_log_lines: snapshot.dropped_log_lines,
     }
 }
 
@@ -233,7 +269,7 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
         control,
         library,
         library_events,
-        runtime: _runtime,
+        runtime,
         ..
     } = startup::start(options, Discovery::InBackground, true, gpu)?;
     let mut host = None;
@@ -262,6 +298,9 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
             music_folder,
             playlists_folder,
             visualizations,
+            diagnostics: Box::new(move |plugin| {
+                runtime.diagnostics_of(plugin).map(|found| figures(&found))
+            }),
         })
         .map_err(text)?,
     );

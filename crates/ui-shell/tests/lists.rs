@@ -507,6 +507,7 @@ fn decoder(id: &str, extensions: &[&str]) -> PluginInfo {
         origin: Origin::Bundled,
         author: None,
         description: None,
+        license: None,
         params: Vec::new(),
         presets: Vec::new(),
         extensions: extensions

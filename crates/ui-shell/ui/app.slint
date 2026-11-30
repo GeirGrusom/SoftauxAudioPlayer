@@ -10,8 +10,10 @@ import { PlaylistsView, PlaylistsPane } from "playlists.slint";
 import { ChainView, ChainPane, SlotRow, SlotState } from "chain.slint";
 import { Panel, ControlRow, ControlType, PresetRow } from "panel.slint";
 import { VisualizationView, VisualizationPane, VisualizationWindow } from "visualization.slint";
+import { PluginsView, PluginsPane, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails } from "plugins.slint";
+import { SettingsView, SettingsPane } from "settings.slint";
 
-export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow }
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, SettingsView }
 
 export global Shell {
     // The pane that is open, by name.
@@ -36,6 +38,20 @@ export component AppWindow inherits Window {
     min-width: 640px;
     min-height: 360px;
     background: Palette.background;
+
+    // The colours follow the system unless the listener chose otherwise.
+    property <int> theme: SettingsView.theme;
+    function use-theme() {
+        Palette.color-scheme = self.theme == 1 ? ColorScheme.dark
+            : self.theme == 2 ? ColorScheme.light
+            : ColorScheme.unknown;
+    }
+    init => {
+        self.use-theme();
+    }
+    changed theme => {
+        self.use-theme();
+    }
 
     VerticalLayout {
         NoticeList { }
@@ -101,6 +117,8 @@ export component AppWindow inherits Window {
                 if Shell.pane == "playlists": PlaylistsPane { }
                 if Shell.pane == "chain": ChainPane { }
                 if Shell.pane == "visualization": VisualizationPane { }
+                if Shell.pane == "plugins": PluginsPane { }
+                if Shell.pane == "settings": SettingsPane { }
             }
         }
 

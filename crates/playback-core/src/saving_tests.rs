@@ -9,6 +9,7 @@ use crate::persist::{
     plugins_from_text, queue_from_text, session_from_text, settings_from_text,
 };
 use crate::ports::{EngineReport, PluginReport};
+use crate::state::AudioSettings;
 use crate::state::{
     ChainSlot, Change, EntryId, Notice, Origin, Output, ParamValue, PlayState, PluginInfo,
     PluginKind, Plugins, Repeat, SlotId, SlotStatus, Transport,
@@ -39,6 +40,7 @@ fn eq_plugin() -> Plugins {
             origin: Origin::Installed,
             author: None,
             description: None,
+            license: None,
             params: Vec::new(),
             presets: Vec::new(),
             extensions: Vec::new(),
@@ -340,13 +342,19 @@ fn restored_shuffle_order_that_does_not_fit_the_queue_is_replaced_by_one_of_ever
 }
 
 #[test]
-fn restored_volume_is_given_to_the_engine() {
+fn restored_volume_and_audio_settings_are_given_to_the_engine() {
     let (mut core, shared, _) = bare();
     shared.borrow_mut().calls.clear();
+    let audio = AudioSettings {
+        device: Some("headphones".into()),
+        buffer_ms: 300,
+        ..AudioSettings::default()
+    };
 
     core.restore(
         Saved {
             settings: Some(SavedSettings {
+                audio: audio.clone(),
                 output: Output {
                     volume: 0.25,
                     muted: true,
@@ -360,7 +368,11 @@ fn restored_volume_is_given_to_the_engine() {
 
     assert_eq!(
         shared.borrow().calls,
-        [Call::SetVolume(0.25), Call::SetMuted(true)]
+        [
+            Call::SetVolume(0.25),
+            Call::SetMuted(true),
+            Call::SetAudio(audio)
+        ]
     );
 }
 
@@ -517,6 +529,7 @@ fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
     let rig = restored(
         Saved {
             settings: Some(SavedSettings {
+                audio: AudioSettings::default(),
                 output: Output::default(),
                 ui: vec![("pane".into(), "files".into())],
             }),

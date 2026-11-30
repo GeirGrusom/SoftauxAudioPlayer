@@ -11,7 +11,7 @@ use crate::persist::{SavedFile, StorePort};
 use crate::ports::{
     ChainEntry, EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
-use crate::state::{Change, EntryId, ParamValue, SlotId, TrackRef};
+use crate::state::{AudioSettings, Change, EntryId, ParamValue, SlotId, TrackRef};
 
 /// An instruction the fake engine was given.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +26,8 @@ pub enum Call {
     Stop,
     SetVolume(f32),
     SetMuted(bool),
+    SetAudio(AudioSettings),
+    ListDevices,
     Prepare {
         slot: u64,
         plugin: String,
@@ -128,6 +130,14 @@ impl EnginePort for FakeEngine {
 
     fn set_muted(&mut self, muted: bool) {
         self.call(Call::SetMuted(muted));
+    }
+
+    fn set_audio(&mut self, audio: &AudioSettings) {
+        self.call(Call::SetAudio(audio.clone()));
+    }
+
+    fn list_devices(&mut self) {
+        self.call(Call::ListDevices);
     }
 
     fn sample_rate(&self) -> Option<u32> {

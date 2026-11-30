@@ -21,6 +21,7 @@ fn plugin(id: &str, name: &str, params: Vec<Param>) -> PluginInfo {
         origin: Origin::Installed,
         author: None,
         description: None,
+        license: None,
         params,
         presets: Vec::new(),
         extensions: Vec::new(),

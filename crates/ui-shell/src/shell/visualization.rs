@@ -327,6 +327,9 @@ impl Inner {
                     .and_then(|index| self.state.borrow().chain.get(index).map(|slot| slot.id));
                 self.set_panel_target(slot.map(Target::Slot));
             }
+            // The devices there are may have changed since they were last
+            // looked for.
+            "settings" => self.send(Command::ListDevices),
             _ => {}
         }
         self.update_visualization_visibility();

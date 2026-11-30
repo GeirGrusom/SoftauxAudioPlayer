@@ -696,6 +696,7 @@ mod tests {
                 component,
                 InstanceConfig {
                     kind: PluginKind::Dsp,
+                    plugin: None,
                     memory_ceiling: 64 * 1024 * 1024,
                     assets: Assets::none(),
                 },

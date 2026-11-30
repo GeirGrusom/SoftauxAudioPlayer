@@ -77,6 +77,7 @@ fn info(installed: &Installed, limits: &PackageLimits) -> PluginInfo {
         origin: installed.origin,
         author: manifest.author.clone(),
         description: manifest.description.clone(),
+        license: installed.plugin.license.clone(),
         params: manifest.params.clone(),
         presets,
         extensions: decoder

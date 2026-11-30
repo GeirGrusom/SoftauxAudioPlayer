@@ -231,8 +231,12 @@ impl Supervised {
             finished.store(micros + 1, Relaxed);
         });
 
+        let invalid = visualizer.gpu().take_error_count() > 0;
+        if invalid {
+            visualizer.diagnostics().count_invalid_frame();
+        }
         let gpu = visualizer.gpu();
-        if gpu.take_error_count() > 0 {
+        if invalid {
             self.invalid_frames += 1;
             if self.invalid_frames >= self.budgets.sustained_invalid_frames {
                 let latest = gpu.recent_errors().last().cloned().unwrap_or(GpuError {
@@ -244,6 +248,7 @@ impl Supervised {
         } else {
             self.invalid_frames = 0;
         }
+        visualizer.diagnostics().record_call(cpu);
         FrameOutcome::Drawn { cpu }
     }
 }

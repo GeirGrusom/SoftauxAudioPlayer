@@ -97,6 +97,7 @@ pub fn start(
         &component,
         InstanceConfig {
             kind: PluginKind::Visualizer,
+            plugin: None,
             memory_ceiling: 64 * MIB as usize,
             assets: Assets::none(),
         },
@@ -254,6 +255,7 @@ pub fn spec(
         component: Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap(),
         config: InstanceConfig {
             kind: PluginKind::Visualizer,
+            plugin: None,
             memory_ceiling: 64 * MIB as usize,
             assets: Assets::none(),
         },

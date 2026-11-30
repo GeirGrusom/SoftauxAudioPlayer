@@ -1,0 +1,186 @@
+// The settings the listener can change: where the sound goes, how it is
+// buffered, ReplayGain, and how the player looks.
+
+import { ComboBox, Palette, Slider } from "std-widgets.slint";
+import { ToolButton } from "common.slint";
+
+export global SettingsView {
+    // The output devices by name. The first is the system's default.
+    in property <[string]> devices;
+    in property <int> device;
+    in property <int> buffer-ms: 150;
+    // Off, track, album.
+    in property <int> replay-gain;
+    in property <float> preamp-db;
+    // As the system has it, dark, light.
+    in property <int> theme;
+
+    callback choose-device(int);
+    callback refresh-devices();
+    callback set-buffer(int);
+    callback set-replay-gain(int);
+    callback set-preamp(float);
+    callback set-theme(int);
+}
+
+component Setting inherits HorizontalLayout {
+    in property <string> name;
+    spacing: 12px;
+    height: 40px;
+
+    Text {
+        width: 200px;
+        text: root.name;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    @children
+}
+
+export component SettingsPane inherits Rectangle {
+    VerticalLayout {
+        alignment: start;
+        padding: 12px;
+        spacing: 4px;
+        max-width: 720px;
+
+        Text {
+            height: 32px;
+            text: @tr("Sound");
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        Setting {
+            name: @tr("Output device");
+            ComboBox {
+                property <int> reported: SettingsView.device;
+                horizontal-stretch: 1;
+                accessible-label: @tr("Output device");
+                model: SettingsView.devices;
+                init => {
+                    self.current-index = SettingsView.device;
+                }
+                changed reported => {
+                    self.current-index = self.reported;
+                }
+                selected => {
+                    SettingsView.choose-device(self.current-index);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Look for output devices again");
+                text: @tr("Refresh");
+                clicked => {
+                    SettingsView.refresh-devices();
+                }
+            }
+        }
+
+        // The buffer is set when the slider is let go: the device is opened
+        // again with it.
+        Setting {
+            name: @tr("Buffer length");
+            buffer := Slider {
+                property <int> reported: SettingsView.buffer-ms;
+                horizontal-stretch: 1;
+                accessible-label: @tr("Buffer length");
+                minimum: 50;
+                maximum: 500;
+                step: 10;
+                init => {
+                    self.value = SettingsView.buffer-ms;
+                }
+                changed reported => {
+                    self.value = self.reported;
+                }
+                released(value) => {
+                    SettingsView.set-buffer(Math.round(value / 10) * 10);
+                }
+            }
+
+            Text {
+                width: 80px;
+                text: @tr("{} ms", Math.round(buffer.value / 10) * 10);
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        Setting {
+            name: @tr("ReplayGain");
+            ComboBox {
+                property <int> reported: SettingsView.replay-gain;
+                horizontal-stretch: 1;
+                accessible-label: @tr("ReplayGain");
+                model: [@tr("Off"), @tr("Each track equally loud"), @tr("Each album equally loud")];
+                init => {
+                    self.current-index = SettingsView.replay-gain;
+                }
+                changed reported => {
+                    self.current-index = self.reported;
+                }
+                selected => {
+                    SettingsView.set-replay-gain(self.current-index);
+                }
+            }
+        }
+
+        Setting {
+            name: @tr("Pre-amplification");
+            preamp := Slider {
+                property <float> reported: SettingsView.preamp-db;
+                horizontal-stretch: 1;
+                accessible-label: @tr("Pre-amplification");
+                enabled: SettingsView.replay-gain != 0;
+                minimum: -15;
+                maximum: 15;
+                step: 0.5;
+                init => {
+                    self.value = SettingsView.preamp-db;
+                }
+                changed reported => {
+                    self.value = self.reported;
+                }
+                changed(value) => {
+                    SettingsView.set-preamp(Math.round(value * 2) / 2);
+                }
+            }
+
+            Text {
+                width: 80px;
+                text: @tr("{} dB", Math.round(preamp.value * 2) / 2);
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            height: 40px;
+            text: @tr("Appearance");
+            font-weight: 600;
+            vertical-alignment: bottom;
+        }
+
+        Setting {
+            name: @tr("Colours");
+            ComboBox {
+                property <int> reported: SettingsView.theme;
+                horizontal-stretch: 1;
+                accessible-label: @tr("Colours");
+                model: [@tr("As the system has them"), @tr("Dark"), @tr("Light")];
+                init => {
+                    self.current-index = SettingsView.theme;
+                }
+                changed reported => {
+                    self.current-index = self.reported;
+                }
+                selected => {
+                    SettingsView.set-theme(self.current-index);
+                }
+            }
+        }
+    }
+}

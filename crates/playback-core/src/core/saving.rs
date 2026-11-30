@@ -44,6 +44,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         match file {
             SavedFile::Settings => settings_to_text(&SavedSettings {
                 output: state.output.clone(),
+                audio: state.audio.clone(),
                 ui: state.settings.ui.clone(),
             }),
             SavedFile::Plugins => plugins_to_text(&SavedPlugins {
@@ -122,6 +123,8 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.engine.set_volume(settings.output.volume);
             self.engine.set_muted(settings.output.muted);
             self.state.output = settings.output;
+            self.engine.set_audio(&settings.audio);
+            self.state.audio = settings.audio;
             self.state.settings.ui = settings.ui;
         }
 

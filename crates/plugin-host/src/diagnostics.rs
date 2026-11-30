@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub silenced_blocks: u64,
     /// Samples that were not finite and were replaced.
     pub sanitized_samples: u64,
+    /// Frames in which a visualizer made a GPU call that was not valid.
+    pub invalid_frames: u64,
     /// Bytes of linear memory the instance has.
     pub memory_bytes: u64,
     /// Log lines that were not kept: over the rate, or logged during
@@ -52,6 +54,7 @@ struct Shared {
     overruns: AtomicU64,
     silenced_blocks: AtomicU64,
     sanitized_samples: AtomicU64,
+    invalid_frames: AtomicU64,
     memory_bytes: AtomicU64,
     suppressed_log_lines: AtomicU64,
     log: Mutex<LogBuffer>,
@@ -84,6 +87,12 @@ impl Diagnostics {
     /// Counts samples that were not finite and were replaced. Wait-free.
     pub fn count_sanitized_samples(&self, samples: u64) {
         self.shared.sanitized_samples.fetch_add(samples, Relaxed);
+    }
+
+    /// Counts a frame in which a visualizer made a GPU call that was not
+    /// valid. Wait-free.
+    pub fn count_invalid_frame(&self) {
+        self.shared.invalid_frames.fetch_add(1, Relaxed);
     }
 
     /// Wait-free.
@@ -135,6 +144,7 @@ impl Diagnostics {
             overruns: shared.overruns.load(Relaxed),
             silenced_blocks: shared.silenced_blocks.load(Relaxed),
             sanitized_samples: shared.sanitized_samples.load(Relaxed),
+            invalid_frames: shared.invalid_frames.load(Relaxed),
             memory_bytes: shared.memory_bytes.load(Relaxed),
             dropped_log_lines: shared.suppressed_log_lines.load(Relaxed) + rate_dropped,
             failure: shared.failure.get().cloned(),

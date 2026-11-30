@@ -184,6 +184,73 @@ pub struct ChainSlot {
     pub status: SlotStatus,
 }
 
+/// Which of a track's stored loudness adjustments is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReplayGainMode {
+    #[default]
+    Off,
+    /// Each track at the same loudness.
+    Track,
+    /// Each album at the same loudness, its tracks as they were mastered
+    /// against each other.
+    Album,
+}
+
+/// The shortest and longest the rendered-audio buffer can be set, in
+/// milliseconds.
+pub const BUFFER_MS: std::ops::RangeInclusive<u32> = 50..=500;
+
+/// The least and most pre-amplification, in decibels.
+pub const PREAMP_DB: std::ops::RangeInclusive<f32> = -15.0..=15.0;
+
+/// How the listener has set the output up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioSettings {
+    /// The id of the output device chosen, or `None` for the system's
+    /// default.
+    pub device: Option<String>,
+    /// The length of the rendered-audio buffer, in milliseconds. Longer
+    /// rides out more, shorter makes controls answer sooner.
+    pub buffer_ms: u32,
+    pub replay_gain: ReplayGainMode,
+    /// Added to a track's adjustment, in decibels.
+    pub preamp_db: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            device: None,
+            buffer_ms: 150,
+            replay_gain: ReplayGainMode::Off,
+            preamp_db: 0.0,
+        }
+    }
+}
+
+impl AudioSettings {
+    /// The settings with every value brought into its range.
+    pub fn fitted(mut self) -> Self {
+        self.buffer_ms = self.buffer_ms.clamp(*BUFFER_MS.start(), *BUFFER_MS.end());
+        self.preamp_db = if self.preamp_db.is_finite() {
+            self.preamp_db.clamp(*PREAMP_DB.start(), *PREAMP_DB.end())
+        } else {
+            0.0
+        };
+        self
+    }
+}
+
+/// An output device there is to choose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// Identifies the device across runs.
+    pub id: String,
+    pub name: String,
+    /// Whether it is the one the system uses by default.
+    pub is_default: bool,
+}
+
 /// An installed plugin, as much of it as the rest of the player needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginInfo {
@@ -194,6 +261,8 @@ pub struct PluginInfo {
     pub origin: Origin,
     pub author: Option<String>,
     pub description: Option<String>,
+    /// The text of the licence that came in the plugin's package.
+    pub license: Option<String>,
     pub params: Vec<Param>,
     /// The presets that ship with the plugin.
     pub presets: Vec<Preset>,
@@ -289,6 +358,9 @@ pub struct State {
     /// The listener's presets.
     pub presets: Vec<PluginPresets>,
     pub settings: Settings,
+    pub audio: AudioSettings,
+    /// The output devices there are, as last reported.
+    pub devices: Vec<OutputDevice>,
     /// How hard the chain is working, as last reported.
     pub chain_load: ChainLoad,
 }
@@ -308,6 +380,8 @@ impl State {
             Change::Plugins(plugins) => self.plugins = plugins.clone(),
             Change::Presets(presets) => self.presets.clone_from(presets),
             Change::Settings(settings) => self.settings = settings.clone(),
+            Change::Audio(audio) => self.audio = audio.clone(),
+            Change::Devices(devices) => self.devices.clone_from(devices),
             Change::ChainLoad(load) => self.chain_load = *load,
             Change::Notice(_) => {}
         }
@@ -328,6 +402,8 @@ pub enum Change {
     Plugins(Plugins),
     Presets(Vec<PluginPresets>),
     Settings(Settings),
+    Audio(AudioSettings),
+    Devices(Vec<OutputDevice>),
     ChainLoad(ChainLoad),
     Notice(Notice),
 }

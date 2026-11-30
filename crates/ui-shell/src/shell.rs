@@ -27,7 +27,10 @@ use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntr
 
 mod chain;
 mod lists;
+mod plugins;
 mod visualization;
+
+pub use plugins::{DETAILS_INTERVAL, DiagnosticsSource, PluginDiagnostics, memory_text, time_text};
 
 pub use visualization::{NoVisualization, Placement, SETTLE, VisualizationPort, placement};
 
@@ -50,6 +53,8 @@ mod keys {
     pub const PANE: &str = "pane";
     pub const WIDTH: &str = "window.width";
     pub const HEIGHT: &str = "window.height";
+    /// The colours: "dark", "light", or not kept to follow the system.
+    pub const THEME: &str = "theme";
 }
 
 /// What the shell asks of the Library. Nothing here waits: the answers come
@@ -72,6 +77,8 @@ pub enum Dialog {
     ChooseFolder,
     /// A playlist file to open.
     OpenPlaylist,
+    /// A plugin package to install.
+    OpenPlugin,
     /// Where to save a playlist, with a name to start from.
     SavePlaylist { suggested: String },
 }
@@ -83,6 +90,8 @@ pub enum DialogResult {
     Folder(PathBuf),
     PlaylistToOpen(PathBuf),
     PlaylistToSave(PathBuf),
+    /// A plugin package to install.
+    Plugin(PathBuf),
 }
 
 /// Shows the platform's dialogs. A dialog does not hold the window up: it
@@ -275,6 +284,17 @@ struct Inner {
     panel_target: RefCell<Option<softaux_playback_core::core::Target>>,
     control_rows: Rc<VecModel<ui::ControlRow>>,
     preset_rows: Rc<VecModel<ui::PresetRow>>,
+    diagnostics: DiagnosticsSource,
+    /// The ids of the plugins in the order the plugins view lists them.
+    listed_plugins: RefCell<Vec<String>>,
+    plugin_rows: Rc<VecModel<ui::PluginRow>>,
+    rejected_rows: Rc<VecModel<ui::RejectedRow>>,
+    log_rows: Rc<VecModel<ui::LogRow>>,
+    /// The plugin whose details are open.
+    details_of: RefCell<Option<String>>,
+    /// Runs while a plugin's details are open.
+    details_clock: Timer,
+    device_names: Rc<VecModel<slint::SharedString>>,
     visualizations: Box<dyn VisualizationPort>,
     visualization: RefCell<visualization::Visualization>,
     visualizer_names: Rc<VecModel<slint::SharedString>>,
@@ -498,6 +518,8 @@ pub struct ShellParts {
     /// Where the player's own playlists are kept.
     pub playlists_folder: PathBuf,
     pub visualizations: Box<dyn VisualizationPort>,
+    /// How a plugin is doing, for its details.
+    pub diagnostics: DiagnosticsSource,
 }
 
 impl Shell {
@@ -543,12 +565,21 @@ impl Shell {
             panel_target: RefCell::new(None),
             control_rows: Rc::clone(&control_rows),
             preset_rows: Rc::clone(&preset_rows),
+            diagnostics: parts.diagnostics,
+            listed_plugins: RefCell::default(),
+            plugin_rows: Rc::new(VecModel::default()),
+            rejected_rows: Rc::new(VecModel::default()),
+            log_rows: Rc::new(VecModel::default()),
+            details_of: RefCell::default(),
+            details_clock: Timer::default(),
+            device_names: Rc::new(VecModel::default()),
             visualizations: parts.visualizations,
             visualization: RefCell::new(visualization::Visualization::default()),
             visualizer_names: Rc::new(VecModel::default()),
             settle: Timer::default(),
         });
         inner.connect_visualization(&window);
+        inner.connect_plugins(&window);
         let chain_view = window.global::<ui::ChainView>();
         chain_view.set_slots(ModelRc::from(slot_rows));
         chain_view.set_available(ModelRc::from(effect_names));
@@ -720,6 +751,8 @@ impl Shell {
                 inner.show_output();
                 inner.show_chain();
                 inner.show_visualizers();
+                inner.show_plugins();
+                inner.show_settings();
                 let pane = inner
                     .window()
                     .map(|window| window.global::<ui::Shell>().get_pane());
@@ -736,17 +769,24 @@ impl Shell {
             }
             Change::Output(_) => inner.show_output(),
             Change::Notice(notice) => inner.show_notice(notice),
-            Change::Chain(_) | Change::Plugins(_) | Change::ChainLoad(_) => {
+            Change::Chain(_) | Change::Plugins(_) => {
                 inner.show_chain();
                 inner.show_visualizers();
+                inner.show_plugins();
                 inner.show_panel();
             }
+            Change::ChainLoad(_) => inner.show_chain(),
             Change::Visualizer(_) => {
                 inner.show_visualizers();
+                inner.show_plugins();
                 inner.show_panel();
             }
-            Change::Decoders(_) | Change::Presets(_) => inner.show_panel(),
-            Change::Settings(_) => {}
+            Change::Decoders(_) => {
+                inner.show_plugins();
+                inner.show_panel();
+            }
+            Change::Presets(_) => inner.show_panel(),
+            Change::Settings(_) | Change::Audio(_) | Change::Devices(_) => inner.show_settings(),
         }
     }
 

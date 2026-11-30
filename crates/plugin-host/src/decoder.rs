@@ -368,6 +368,7 @@ mod tests {
             &component,
             InstanceConfig {
                 kind: PluginKind::Decoder,
+                plugin: None,
                 memory_ceiling: 64 * 1024 * 1024,
                 assets: Assets::none(),
             },
@@ -901,6 +902,7 @@ mod tests {
             &component,
             InstanceConfig {
                 kind: PluginKind::Decoder,
+                plugin: None,
                 memory_ceiling: 64 * 1024 * 1024,
                 assets: Assets::none(),
             },

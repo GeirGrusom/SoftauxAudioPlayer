@@ -14,8 +14,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::state::{
-    ChainSlot, DecoderConfig, Output, ParamValue, ParamValues, PluginPresets, PluginSettings,
-    Preset, Repeat, SlotId, SlotStatus, TrackRef, Visualizer,
+    AudioSettings, ChainSlot, DecoderConfig, Output, ParamValue, ParamValues, PluginPresets,
+    PluginSettings, Preset, Repeat, ReplayGainMode, SlotId, SlotStatus, TrackRef, Visualizer,
 };
 
 /// The files the state is kept in.
@@ -176,6 +176,8 @@ const SETTINGS_SCHEMA: u32 = 1;
 struct SettingsFile {
     schema: u32,
     output: OutputFile,
+    #[serde(default)]
+    audio: AudioFile,
     /// What the user interface asked to have kept.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ui: BTreeMap<String, String>,
@@ -185,6 +187,7 @@ struct SettingsFile {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SavedSettings {
     pub output: Output,
+    pub audio: AudioSettings,
     pub ui: Vec<(String, String)>,
 }
 
@@ -194,12 +197,40 @@ struct OutputFile {
     muted: bool,
 }
 
+/// How the output is set up. A file from before these could be set has
+/// none of it, and gets the defaults.
+#[derive(Serialize, Deserialize, Default)]
+struct AudioFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    buffer_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replay_gain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preamp_db: Option<f64>,
+}
+
+fn replay_gain_name(mode: ReplayGainMode) -> &'static str {
+    match mode {
+        ReplayGainMode::Off => "off",
+        ReplayGainMode::Track => "track",
+        ReplayGainMode::Album => "album",
+    }
+}
+
 pub fn settings_to_text(settings: &SavedSettings) -> String {
     write(&SettingsFile {
         schema: SETTINGS_SCHEMA,
         output: OutputFile {
             volume: tidy(settings.output.volume),
             muted: settings.output.muted,
+        },
+        audio: AudioFile {
+            device: settings.audio.device.clone(),
+            buffer_ms: Some(settings.audio.buffer_ms),
+            replay_gain: Some(replay_gain_name(settings.audio.replay_gain).to_owned()),
+            preamp_db: Some(tidy(settings.audio.preamp_db)),
         },
         ui: settings.ui.iter().cloned().collect(),
     })
@@ -211,6 +242,24 @@ pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
         output: Output {
             volume: (file.output.volume as f32).clamp(0.0, 1.0),
             muted: file.output.muted,
+        },
+        audio: {
+            let defaults = AudioSettings::default();
+            AudioSettings {
+                device: file.audio.device,
+                buffer_ms: file.audio.buffer_ms.unwrap_or(defaults.buffer_ms),
+                // A mode this version does not know is taken as off.
+                replay_gain: match file.audio.replay_gain.as_deref() {
+                    Some("track") => ReplayGainMode::Track,
+                    Some("album") => ReplayGainMode::Album,
+                    _ => ReplayGainMode::Off,
+                },
+                preamp_db: file
+                    .audio
+                    .preamp_db
+                    .map_or(defaults.preamp_db, |decibels| decibels as f32),
+            }
+            .fitted()
         },
         ui: file.ui.into_iter().collect(),
     })
@@ -823,6 +872,7 @@ mod tests {
     #[test]
     fn settings_read_back_as_they_were_written() {
         let settings = SavedSettings {
+            audio: AudioSettings::default(),
             output: Output {
                 volume: 0.35,
                 muted: true,
@@ -836,6 +886,42 @@ mod tests {
         let read = settings_from_text(&settings_to_text(&settings));
 
         assert_eq!(read, Ok(settings));
+    }
+
+    #[test]
+    fn audio_settings_read_back_as_they_were_written() {
+        let settings = SavedSettings {
+            audio: AudioSettings {
+                device: Some("alsa:hw:1".into()),
+                buffer_ms: 300,
+                replay_gain: ReplayGainMode::Album,
+                preamp_db: -2.5,
+            },
+            ..half_volume()
+        };
+
+        let read = settings_from_text(&settings_to_text(&settings));
+
+        assert_eq!(read, Ok(settings));
+    }
+
+    #[test]
+    fn settings_written_before_the_output_could_be_set_up_read_with_the_defaults() {
+        let read = settings_from_text("schema = 1\n[output]\nvolume = 0.5\nmuted = false\n");
+
+        assert_eq!(
+            read.map(|settings| settings.audio),
+            Ok(AudioSettings::default())
+        );
+    }
+
+    #[test]
+    fn saved_buffer_length_out_of_range_is_read_as_the_longest() {
+        let read = settings_from_text(
+            "schema = 1\n[output]\nvolume = 0.5\nmuted = false\n[audio]\nbuffer_ms = 90000\n",
+        );
+
+        assert_eq!(read.map(|settings| settings.audio.buffer_ms), Ok(500));
     }
 
     #[test]
@@ -898,6 +984,7 @@ mod tests {
     #[test]
     fn float_is_written_as_the_short_decimal_it_was_set_to() {
         let text = settings_to_text(&SavedSettings {
+            audio: AudioSettings::default(),
             output: Output {
                 volume: 0.1,
                 muted: false,
@@ -952,6 +1039,7 @@ mod tests {
 
     fn half_volume() -> SavedSettings {
         SavedSettings {
+            audio: AudioSettings::default(),
             output: Output {
                 volume: 0.5,
                 muted: false,

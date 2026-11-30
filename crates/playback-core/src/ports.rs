@@ -5,7 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{ChainLoad, DropoutCause, EntryId, ParamValue, Plugins, SlotId, TrackRef};
+use crate::state::{
+    AudioSettings, ChainLoad, DropoutCause, EntryId, OutputDevice, ParamValue, Plugins, SlotId,
+    TrackRef,
+};
 
 /// A track as the engine is asked to play it. The engine identifies it by
 /// the queue entry it is.
@@ -32,6 +35,11 @@ pub trait EnginePort {
     fn stop(&mut self);
     fn set_volume(&mut self, volume: f32);
     fn set_muted(&mut self, muted: bool);
+    /// Sets the output up: the device, the buffer's length, and how
+    /// ReplayGain is applied. What is as it was is left alone.
+    fn set_audio(&mut self, audio: &AudioSettings);
+    /// Asks which output devices there are. They come back in a report.
+    fn list_devices(&mut self);
     /// The pipeline's sample rate, while there is an output device.
     fn sample_rate(&self) -> Option<u32>;
     /// The entry being heard and the frames into it, at the pipeline's rate.
@@ -58,6 +66,8 @@ pub enum EngineReport {
     TrackFailed { entry: EntryId, reason: String },
     /// The last audio has been heard.
     EndOfAudio,
+    /// The output devices there are to choose from.
+    Devices(Vec<OutputDevice>),
     /// The output ran out of audio for a moment.
     Dropout(DropoutCause),
     /// Something about plugins.

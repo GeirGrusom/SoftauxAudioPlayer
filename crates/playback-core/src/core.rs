@@ -10,8 +10,8 @@ use crate::ports::{
     EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
 use crate::state::{
-    Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry, Repeat, SlotId,
-    State, TrackRef, Transport,
+    AudioSettings, Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry,
+    Repeat, SlotId, State, TrackRef, Transport,
 };
 
 mod plugins;
@@ -85,6 +85,11 @@ pub enum Command {
     SetRepeat(Repeat),
     SetVolume(f32),
     SetMuted(bool),
+    /// Sets the output up: the device, the buffer's length, and how
+    /// ReplayGain is applied. Values are brought into their ranges.
+    SetAudio(AudioSettings),
+    /// Asks for the list of output devices to be read anew.
+    ListDevices,
     /// Keeps a value for the user interface under a key, such as the
     /// window's size. An empty value forgets the key.
     SetUiSetting {
@@ -303,7 +308,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn publish(&mut self, change: Change) {
         // What is published is what is saved.
         match &change {
-            Change::Output(_) | Change::Settings(_) => self.mark_dirty(SavedFile::Settings),
+            Change::Output(_) | Change::Settings(_) | Change::Audio(_) => {
+                self.mark_dirty(SavedFile::Settings);
+            }
             Change::Queue(_) => self.mark_dirty(SavedFile::Queue),
             Change::Chain(_) | Change::Visualizer(_) | Change::Decoders(_) | Change::Presets(_) => {
                 self.mark_dirty(SavedFile::Plugins)
@@ -311,6 +318,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             Change::Everything(_)
             | Change::Transport(_)
             | Change::Plugins(_)
+            | Change::Devices(_)
             | Change::ChainLoad(_)
             | Change::Notice(_) => {}
         }
@@ -950,6 +958,15 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     self.publish(Change::Settings(self.state.settings.clone()));
                 }
             }
+            Command::SetAudio(audio) => {
+                let audio = audio.fitted();
+                if audio != self.state.audio {
+                    self.engine.set_audio(&audio);
+                    self.state.audio = audio.clone();
+                    self.publish(Change::Audio(audio));
+                }
+            }
+            Command::ListDevices => self.engine.list_devices(),
             Command::Plugin(command) => self.plugin_command(command),
         }
     }
@@ -1113,6 +1130,12 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             EngineReport::Plugin(report) => self.plugin_report(report),
             EngineReport::Dropout(cause) => {
                 self.publish(Change::Notice(Notice::Dropout(cause)));
+            }
+            EngineReport::Devices(devices) => {
+                if devices != self.state.devices {
+                    self.state.devices.clone_from(&devices);
+                    self.publish(Change::Devices(devices));
+                }
             }
             EngineReport::EndOfAudio => {
                 // While a track is being loaded, the end of the audio before
@@ -1849,6 +1872,78 @@ mod tests {
                 })]
             )
         );
+    }
+
+    fn headphones_with_a_long_buffer() -> AudioSettings {
+        AudioSettings {
+            device: Some("headphones".into()),
+            buffer_ms: 300,
+            replay_gain: crate::state::ReplayGainMode::Album,
+            preamp_db: -2.0,
+        }
+    }
+
+    #[test]
+    fn audio_settings_are_passed_to_the_engine_and_published() {
+        let mut rig = rig(0);
+
+        rig.core
+            .command(Command::SetAudio(headphones_with_a_long_buffer()));
+
+        assert_eq!(
+            (rig.calls(), rig.published()),
+            (
+                vec![Call::SetAudio(headphones_with_a_long_buffer())],
+                vec![Change::Audio(headphones_with_a_long_buffer())]
+            )
+        );
+    }
+
+    #[test]
+    fn buffer_length_below_the_shortest_is_brought_up_to_the_shortest() {
+        let mut rig = rig(0);
+
+        rig.core.command(Command::SetAudio(AudioSettings {
+            buffer_ms: 5,
+            ..AudioSettings::default()
+        }));
+
+        assert_eq!(rig.core.state().audio.buffer_ms, 50);
+    }
+
+    #[test]
+    fn pre_amplification_above_the_most_is_brought_down_to_the_most() {
+        let mut rig = rig(0);
+
+        rig.core.command(Command::SetAudio(AudioSettings {
+            preamp_db: 40.0,
+            ..AudioSettings::default()
+        }));
+
+        assert_eq!(rig.core.state().audio.preamp_db, 15.0);
+    }
+
+    #[test]
+    fn list_devices_asks_the_engine_for_the_output_devices() {
+        let mut rig = rig(0);
+
+        rig.core.command(Command::ListDevices);
+
+        assert_eq!(rig.calls(), [Call::ListDevices]);
+    }
+
+    #[test]
+    fn output_devices_reported_are_published() {
+        let mut rig = rig(0);
+        let devices = vec![crate::state::OutputDevice {
+            id: "headphones".into(),
+            name: "Headphones".into(),
+            is_default: true,
+        }];
+
+        rig.core.report(EngineReport::Devices(devices.clone()));
+
+        assert_eq!(rig.published(), [Change::Devices(devices)]);
     }
 
     #[test]

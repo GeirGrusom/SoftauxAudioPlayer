@@ -4,13 +4,13 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use softaux_audio_engine::engine::{Engine, EngineConfig};
-use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_library::service::{Library, LibraryEvent};
-use softaux_library::tags::{DecoderParams, DecoderTags};
+use softaux_library::tags::{DecoderParams, DecoderTags, TagSource};
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
 use softaux_platform::single_instance::{InstanceListener, Listening};
 use softaux_platform::{desktop_entry, media_integration};
@@ -148,6 +148,13 @@ pub fn start(
         })
     };
     let (saved, unreadable) = persist::load(&options.config);
+    // The engine starts on the device and with the buffer the listener
+    // chose.
+    let audio = saved
+        .settings
+        .as_ref()
+        .map(|settings| settings.audio.clone())
+        .unwrap_or_default();
 
     let (started, start_result) = mpsc::channel();
     let (interface_events, library_events) = mpsc::channel();
@@ -166,13 +173,16 @@ pub fn start(
                 } else {
                     default_host()
                 },
-                device: DeviceChoice::Default,
+                device: audio
+                    .device
+                    .clone()
+                    .map_or(DeviceChoice::Default, DeviceChoice::Id),
                 idle_close: IDLE_CLOSE,
                 runtime: Arc::clone(&runtime),
                 decoders: Arc::clone(&decoders),
                 decoder_params,
                 volume: 1.0,
-                rendered_buffer: DEFAULT_BUFFER,
+                rendered_buffer: Duration::from_millis(u64::from(audio.buffer_ms)),
                 block_frames: DEFAULT_BLOCK_FRAMES,
             });
             let engine = match engine {
@@ -182,13 +192,14 @@ pub fn start(
                     return None;
                 }
             };
+            let tags: Arc<dyn TagSource> = Arc::new(DecoderTags {
+                runtime: Arc::clone(&runtime),
+                decoders: Arc::clone(&decoders),
+                params: tag_params,
+            });
             let library = Arc::new(Library::start(
                 resolver::extensions_of(Arc::clone(&decoders)),
-                Arc::new(DecoderTags {
-                    runtime: Arc::clone(&runtime),
-                    decoders: Arc::clone(&decoders),
-                    params: tag_params,
-                }),
+                Arc::clone(&tags),
                 playlists,
                 resolver::to_control_and_interface(answers, interface_events),
             ));
@@ -203,6 +214,8 @@ pub fn start(
                 plugins: found,
                 block_frames: DEFAULT_BLOCK_FRAMES,
                 visualization: link,
+                audio,
+                tags,
                 scan_pending: discovery == Discovery::InBackground,
             };
             Some(Parts {

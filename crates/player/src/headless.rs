@@ -184,6 +184,8 @@ pub fn run(
                 | Change::Decoders(_)
                 | Change::Presets(_)
                 | Change::Settings(_)
+                | Change::Audio(_)
+                | Change::Devices(_)
                 | Change::ChainLoad(_) => None,
             };
             // The position moves all the time; only a change of state is news.

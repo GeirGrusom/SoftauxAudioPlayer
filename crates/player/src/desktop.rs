@@ -97,6 +97,7 @@ mod tests {
             origin: Origin::Bundled,
             author: None,
             description: None,
+            license: None,
             params: Vec::new(),
             presets: Vec::new(),
             extensions: Vec::new(),

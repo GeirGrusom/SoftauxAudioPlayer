@@ -9,9 +9,10 @@
 //! A store is owned by one thread at a time. A [`Sandbox`] can be moved to
 //! another thread but not shared.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -129,6 +130,10 @@ impl Drop for EpochTicker {
 pub struct InstanceConfig {
     /// The kind of plugin, which decides what the instance may import.
     pub kind: PluginKind,
+    /// The id of the plugin the instance is of. With it, the instance's
+    /// diagnostics can be asked for by plugin: see
+    /// [`PluginRuntime::diagnostics_of`].
+    pub plugin: Option<String>,
     /// Ceiling on the instance's linear memory, in bytes.
     pub memory_ceiling: usize,
     pub assets: Assets,
@@ -144,6 +149,7 @@ impl InstanceConfig {
     ) -> Self {
         Self {
             kind: plugin.manifest.kind,
+            plugin: Some(plugin.manifest.id.clone()),
             memory_ceiling: policy.ceiling(&plugin.manifest),
             assets: Assets::of_package(package, plugin.assets.clone(), limits.asset),
         }
@@ -158,6 +164,9 @@ pub struct PluginRuntime {
     dsp: Linker<HostState>,
     decoder: Linker<HostState>,
     visualizer: Linker<HostState>,
+    /// The diagnostics of the latest instance of each plugin, by plugin id.
+    /// They outlive the instance, so that a failure can still be read.
+    latest: Mutex<HashMap<String, Diagnostics>>,
     _ticker: EpochTicker,
 }
 
@@ -187,6 +196,7 @@ impl PluginRuntime {
         let mut visualizer = with_host()?;
         add(&mut visualizer)?;
         Ok(Self {
+            latest: Mutex::default(),
             _ticker: EpochTicker::start(engine.clone()),
             engine,
             dsp,
@@ -197,6 +207,11 @@ impl PluginRuntime {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    /// The diagnostics of the latest instance made of a plugin, by its id.
+    pub fn diagnostics_of(&self, plugin: &str) -> Option<Diagnostics> {
+        self.latest.lock().ok()?.get(plugin).cloned()
     }
 
     /// Creates an instance of `component` in a sandbox of its own.
@@ -224,6 +239,11 @@ impl PluginRuntime {
         })?;
         let state = store.data();
         state.diagnostics.set_memory_bytes(state.memory.current());
+        if let Some(plugin) = config.plugin
+            && let Ok(mut latest) = self.latest.lock()
+        {
+            latest.insert(plugin, state.diagnostics.clone());
+        }
         Ok(Sandbox {
             store,
             instance,
@@ -365,6 +385,9 @@ mod tests {
         plugin: DspPlugin,
     }
 
+    /// The id the instances made here are registered under.
+    const PLUGIN: &str = "org.example.under-test";
+
     impl Dsp {
         fn new(
             runtime: &PluginRuntime,
@@ -377,6 +400,7 @@ mod tests {
                     &component(runtime, fixture),
                     InstanceConfig {
                         kind: PluginKind::Dsp,
+                        plugin: Some(PLUGIN.into()),
                         memory_ceiling,
                         assets,
                     },
@@ -723,6 +747,7 @@ mod tests {
             &component(&runtime, Fixture::ExtraImport),
             InstanceConfig {
                 kind: PluginKind::Dsp,
+                plugin: None,
                 memory_ceiling: 64 * MIB,
                 assets: Assets::none(),
             },
@@ -765,6 +790,18 @@ mod tests {
             .unwrap();
 
         assert_eq!(diagnostics.snapshot().failure, Some(failure));
+    }
+
+    #[test]
+    fn diagnostics_asked_for_by_plugin_id_are_those_of_its_latest_instance() {
+        let runtime = runtime();
+        let _earlier = Dsp::prepared(&runtime, Fixture::Gain, &[ParamValue::Number(0.5)]);
+        let latest = Dsp::prepared(&runtime, Fixture::Gain, &[ParamValue::Number(0.5)]);
+        latest.sandbox.diagnostics().count_overrun();
+
+        let found = runtime.diagnostics_of(PLUGIN).unwrap();
+
+        assert_eq!(found.snapshot().overruns, 1);
     }
 
     #[test]

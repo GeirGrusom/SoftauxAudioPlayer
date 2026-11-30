@@ -32,7 +32,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use softaux_platform::audio_device::{
-    AudioHost, DeviceChoice, DeviceError, StreamCallbacks, StreamProblem,
+    AudioHost, DeviceChoice, DeviceError, DeviceInfo, StreamCallbacks, StreamProblem,
 };
 use softaux_plugin_host::decoder::SourceInfo;
 use softaux_plugin_host::decoders::Decoders;
@@ -45,7 +45,9 @@ use crate::decode::{
     self, DecodeCommand, DecodeEvent, DecodeSetup, DecoderParams, PipelineFormat, StreamMarker,
     TrackFailure, TrackRequest,
 };
-use crate::output::{DeviceCallback, OutputControls, OutputEvent, rendered_buffer_frames};
+use crate::output::{
+    DeviceCallback, MAX_BUFFER, MIN_BUFFER, OutputControls, OutputEvent, rendered_buffer_frames,
+};
 use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
 use crate::tap::{TapReader, tap};
@@ -400,6 +402,27 @@ impl Engine {
     pub fn select_device(&mut self, choice: DeviceChoice) {
         self.device.choose(choice);
         self.reopen();
+    }
+
+    /// The output devices there are to choose from.
+    pub fn output_devices(&self) -> Result<Vec<DeviceInfo>, DeviceError> {
+        self.device.devices()
+    }
+
+    /// Sets the length of the rendered-audio buffer and opens the device
+    /// again with it. Playback is put on hold as after a change of device.
+    /// A length the buffer already has changes nothing.
+    pub fn set_rendered_buffer(&mut self, length: Duration) {
+        let length = length.clamp(MIN_BUFFER, MAX_BUFFER);
+        if length != self.rendered_buffer {
+            self.rendered_buffer = length;
+            self.reopen();
+        }
+    }
+
+    /// The length of the rendered-audio buffer.
+    pub fn rendered_buffer(&self) -> Duration {
+        self.rendered_buffer
     }
 
     /// Tries again to open the output device after it was unavailable.
