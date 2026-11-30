@@ -2,15 +2,14 @@ name: Build
 
 # Builds the player for release and keeps each build as an artifact of the
 # run. It pushes nothing, tags nothing and publishes no release.
+#
+# There is no macOS build: nobody has hardware to run one on, so none is
+# paid for (the decision "Whether GitHub Actions builds for macOS"). CI
+# still checks that the workspace compiles for macOS.
 on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also build for macOS (ARM64)
-        type: boolean
-        default: false
 
 # Read-only: the workflow reads the repository and makes artifacts on the
 # run, and nothing else.
@@ -151,29 +150,4 @@ jobs:
         with:
           name: window-windows-x86_64-${{ github.sha }}
           path: ${{ runner.temp }}/window-windows-x86_64.png
-          if-no-files-found: error
-
-  # macOS runners cost ten times the minutes of Linux ones on a private
-  # repository, so this is built only when asked for.
-  macos:
-    name: macOS arm64
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-macos
-      - run: cargo build --release --locked -p softaux-player
-      - name: The binary reports the commit it was built from
-        run: |
-          reported=$(target/release/softaux-player --version)
-          echo "$reported"
-          case "$reported" in *"($GITHUB_SHA)") ;; *) exit 1 ;; esac
-      - uses: actions/upload-artifact@v4
-        with:
-          name: softaux-audio-player-macos-arm64-${{ github.sha }}
-          path: target/release/softaux-player
           if-no-files-found: error

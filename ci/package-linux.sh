@@ -7,9 +7,9 @@
 # x86_64 or arm64 and defaults to the machine this runs on; building for the
 # other one needs its Rust target and a linker for it.
 #
-# The archive is the form the player is distributed in until a packaging
-# format has been decided (see the decision "Packaging format for Linux").
-# Every format carries the same tree.
+# The archive is the form the player is distributed in on Linux (the
+# decision "Packaging format for Linux"). AppImage and distribution packages
+# may follow; every format carries the same tree.
 set -eu
 
 plugins=${1:?usage: ci/package-linux.sh PLUGINS_DIR [ARCH]}
