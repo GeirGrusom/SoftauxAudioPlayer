@@ -124,6 +124,9 @@ pub enum Notice {
     },
     /// No decoder plugin is installed, so no file can be played.
     NoFormats,
+    /// No audio output could be opened when the player started. It runs
+    /// without sound.
+    NoAudioOutput { reason: String },
     /// The visualizer could not be started, or was stopped.
     VisualizerStopped { plugin: String, reason: String },
     /// A plugin package could not be installed.

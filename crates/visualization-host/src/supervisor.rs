@@ -62,6 +62,9 @@ pub enum StopReason {
     ValidationErrors(GpuError),
 }
 
+/// How many times its budget the GPU is waited for at the end of a frame.
+const GPU_WAIT_BUDGETS: u32 = 4;
+
 /// What became of a frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FrameOutcome {
@@ -229,6 +232,16 @@ impl Supervised {
         self.queue.on_submitted_work_done(move || {
             let micros = u64::try_from(submitted.elapsed().as_micros()).unwrap_or(u64::MAX - 1);
             finished.store(micros + 1, Relaxed);
+        });
+        // The GPU is waited for here, for no longer than a frame over
+        // budget several times could take. Left to the next frame's look at
+        // the device, every frame would seem to have taken the whole time
+        // between two frames, be judged over budget, and cost the frame
+        // after it. A frame that takes longer than this is noticed when it
+        // does finish.
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(self.budgets.gpu_per_frame * GPU_WAIT_BUDGETS),
         });
 
         let invalid = visualizer.gpu().take_error_count() > 0;

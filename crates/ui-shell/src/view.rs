@@ -91,6 +91,7 @@ pub enum NoticeKind {
     DropoutSystem,
     PluginSwitchedOff,
     NoFormats,
+    NoAudioOutput,
     VisualizerStopped,
     InstallFailed,
     RemoveFailed,
@@ -171,6 +172,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             plugin_name(state, plugin),
             reason.clone(),
             NoticeTarget::Slot(*slot),
+        ),
+        Notice::NoAudioOutput { reason } => view(
+            NoticeKind::NoAudioOutput,
+            String::new(),
+            reason.clone(),
+            NoticeTarget::Nothing,
         ),
         Notice::NoFormats => view(
             NoticeKind::NoFormats,

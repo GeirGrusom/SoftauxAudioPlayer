@@ -65,6 +65,9 @@ pub struct PluginSetup {
     pub block_frames: usize,
     /// The Visualization Host, where there is one.
     pub visualization: Option<VisualizationLink>,
+    /// Why the engine runs on an output that plays to nobody, when no
+    /// audio output could be opened.
+    pub no_output: Option<String>,
     /// How the output was set up when the engine was started.
     pub audio: AudioSettings,
     /// Reads the loudness adjustments stored with a track.
@@ -323,6 +326,9 @@ impl EngineAdapter {
             heard: None,
             visualizer_choice: Arc::default(),
         };
+        if let Some(reason) = setup.no_output {
+            adapter.reports.push(EngineReport::NoOutput { reason });
+        }
         adapter.give_tap();
         // Playback Core is told which output devices there are.
         adapter.list_devices();

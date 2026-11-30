@@ -68,6 +68,9 @@ pub enum EngineReport {
     EndOfAudio,
     /// The output devices there are to choose from.
     Devices(Vec<OutputDevice>),
+    /// No audio output could be opened at start, and why. The engine runs
+    /// on an output that plays to nobody.
+    NoOutput { reason: String },
     /// The output ran out of audio for a moment.
     Dropout(DropoutCause),
     /// Something about plugins.

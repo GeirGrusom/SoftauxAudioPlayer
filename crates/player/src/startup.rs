@@ -178,14 +178,8 @@ pub fn start(
         let tag_params = params_from(&decoder_values);
         let decoder_params = params_from(&decoder_values);
         Control::spawn(move |answers| {
-            let engine = Engine::start(EngineConfig {
-                host: if let Some(recording) = recording {
-                    recording_host(recording)
-                } else if no_sound {
-                    null_host()
-                } else {
-                    default_host()
-                },
+            let engine_config = |host| EngineConfig {
+                host,
                 device: audio
                     .device
                     .clone()
@@ -193,10 +187,24 @@ pub fn start(
                 idle_close: IDLE_CLOSE,
                 runtime: Arc::clone(&runtime),
                 decoders: Arc::clone(&decoders),
-                decoder_params,
+                decoder_params: Arc::clone(&decoder_params),
                 volume: 1.0,
                 rendered_buffer: Duration::from_millis(u64::from(audio.buffer_ms)),
                 block_frames: DEFAULT_BLOCK_FRAMES,
+            };
+            let host = if let Some(recording) = recording {
+                recording_host(recording)
+            } else if no_sound {
+                null_host()
+            } else {
+                default_host()
+            };
+            // A machine without an audio output still gets its player: it
+            // runs without sound and says so.
+            let mut no_output = None;
+            let engine = Engine::start(engine_config(host)).or_else(|error| {
+                no_output = Some(error.to_string());
+                Engine::start(engine_config(null_host()))
             });
             let engine = match engine {
                 Ok(engine) => engine,
@@ -227,6 +235,7 @@ pub fn start(
                 plugins: found,
                 block_frames: DEFAULT_BLOCK_FRAMES,
                 visualization: link,
+                no_output,
                 audio,
                 tags,
                 scan_pending: discovery == Discovery::InBackground,

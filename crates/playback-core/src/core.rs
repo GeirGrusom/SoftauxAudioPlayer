@@ -1131,6 +1131,12 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             EngineReport::Dropout(cause) => {
                 self.publish(Change::Notice(Notice::Dropout(cause)));
             }
+            EngineReport::NoOutput { reason } => {
+                // Whoever starts listening later is told as well.
+                let notice = Notice::NoAudioOutput { reason };
+                self.startup_notices.push(notice.clone());
+                self.publish(Change::Notice(notice));
+            }
             EngineReport::Devices(devices) => {
                 if devices != self.state.devices {
                     self.state.devices.clone_from(&devices);
@@ -1921,6 +1927,22 @@ mod tests {
         }));
 
         assert_eq!(rig.core.state().audio.preamp_db, 15.0);
+    }
+
+    #[test]
+    fn player_started_without_an_audio_output_announces_it_with_the_reason() {
+        let mut rig = rig(0);
+
+        rig.core.report(EngineReport::NoOutput {
+            reason: "there is no audio output device".into(),
+        });
+
+        assert_eq!(
+            rig.published(),
+            [Change::Notice(Notice::NoAudioOutput {
+                reason: "there is no audio output device".into()
+            })]
+        );
     }
 
     #[test]

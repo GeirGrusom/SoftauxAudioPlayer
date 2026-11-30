@@ -467,3 +467,32 @@ fn playlist_named_on_the_command_line_is_played_entry_by_entry() {
         ]
     );
 }
+
+#[test]
+fn version_names_the_commit_the_player_was_built_from() {
+    // The commit as the build was told it, or as git has it here.
+    let commit = option_env!("SOFTAUX_BUILD_COMMIT")
+        .map(str::to_owned)
+        .or_else(|| {
+            let output = Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .ok()?;
+            output
+                .status
+                .success()
+                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_softaux-player"))
+        .arg("--version")
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        format!("softaux-player {} ({commit})", env!("CARGO_PKG_VERSION"))
+    );
+}

@@ -135,6 +135,9 @@ pub struct Player {
     pub frames_drawn: u64,
     /// Tracks whose tags the Library has read.
     pub tags_read: u64,
+    /// The visualizer draws on the processor, with no GPU: as on the
+    /// machines the tests are run on for every change.
+    pub software_gpu: bool,
     /// The sizes the visualization area is given in turn.
     pub resizes: u32,
     resized: Instant,
@@ -174,6 +177,7 @@ impl Player {
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .expect("a GPU, or a software one, is there to test with");
+        let software_gpu = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
         let gpu = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: virtual_features(),
             required_limits: virtual_limits(),
@@ -210,6 +214,7 @@ impl Player {
             recording,
             frames_drawn: 0,
             tags_read: 0,
+            software_gpu,
             resizes: 0,
             resized: Instant::now(),
             tickets: 0,

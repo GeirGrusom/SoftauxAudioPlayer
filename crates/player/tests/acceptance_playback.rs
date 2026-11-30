@@ -24,6 +24,7 @@ struct BusyRun {
     frames_drawn: u64,
     tags_read: u64,
     resizes: u32,
+    software_gpu: bool,
 }
 
 const TAGGED_FILES: u64 = 3000;
@@ -56,6 +57,7 @@ fn busy_run() -> &'static BusyRun {
             frames_drawn: player.frames_drawn,
             tags_read: player.tags_read,
             resizes: player.resizes,
+            software_gpu: player.software_gpu,
         }
     })
 }
@@ -72,14 +74,26 @@ fn every_tag_asked_for_during_the_busy_run_was_read() {
     assert_eq!(busy_run().tags_read, TAGGED_FILES);
 }
 
+/// Frames a second the visualizer is to keep up through the busy run, with
+/// its area resized five times a second: on a GPU, and where the drawing
+/// is done on the processor.
+const FRAME_RATE_ON_A_GPU: f64 = 50.0;
+const FRAME_RATE_IN_SOFTWARE: f64 = 5.0;
+
 #[test]
-fn visualizer_drew_at_more_than_thirty_frames_a_second_through_the_busy_run() {
+fn visualizer_kept_drawing_through_the_busy_run() {
     let run = busy_run();
 
     let seconds = (FILES * FRAMES) as f64 / 48_000.0;
     let rate = run.frames_drawn as f64 / seconds;
+    let wanted = if run.software_gpu {
+        FRAME_RATE_IN_SOFTWARE
+    } else {
+        FRAME_RATE_ON_A_GPU
+    };
+    eprintln!("measured: {rate:.1} frames a second");
     assert!(
-        rate > 30.0,
+        rate > wanted,
         "{} frames in {seconds} s, with {} resizes",
         run.frames_drawn,
         run.resizes

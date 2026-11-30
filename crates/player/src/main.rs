@@ -57,7 +57,12 @@ fn main() -> ExitCode {
             "--snapshot" => snapshot = directory("--snapshot"),
             "--instance-socket" => instance_socket = directory("--instance-socket"),
             "--version" => {
-                println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+                println!(
+                    "{} {} ({})",
+                    env!("CARGO_PKG_NAME"),
+                    env!("CARGO_PKG_VERSION"),
+                    env!("SOFTAUX_COMMIT")
+                );
                 return ExitCode::SUCCESS;
             }
             file => files.push(PathBuf::from(file)),
