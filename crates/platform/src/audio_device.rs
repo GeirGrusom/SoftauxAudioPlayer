@@ -168,5 +168,15 @@ pub fn default_host() -> Box<dyn AudioHost> {
 /// An audio system with one device that takes audio at a device's pace and
 /// plays it to nobody: 48 kHz, stereo.
 pub fn null_host() -> Box<dyn AudioHost> {
-    Box::new(null_host::NullHost)
+    Box::new(null_host::NullHost { record: None })
+}
+
+pub use null_host::{RECORDING_FORMAT, Recording};
+
+/// An audio system as [`null_host`], whose device keeps what it takes in
+/// `recording`.
+pub fn recording_host(recording: Recording) -> Box<dyn AudioHost> {
+    Box::new(null_host::NullHost {
+        record: Some(recording),
+    })
 }

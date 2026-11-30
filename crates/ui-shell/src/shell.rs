@@ -425,6 +425,7 @@ impl Inner {
                 NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
                 NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
                 NoticeKind::VisualizerStopped => ui::NoticeKind::VisualizerStopped,
+                NoticeKind::NoFormats => ui::NoticeKind::NoFormats,
                 NoticeKind::InstallFailed => ui::NoticeKind::InstallFailed,
                 NoticeKind::RemoveFailed => ui::NoticeKind::RemoveFailed,
                 NoticeKind::StateUnreadable => ui::NoticeKind::StateUnreadable,

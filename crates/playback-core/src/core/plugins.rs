@@ -349,6 +349,23 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.publish(Change::Plugins(self.state.plugins.clone()));
         }
 
+        // Without a decoder nothing can be played, and the listener is
+        // told so: now, and whoever starts listening later.
+        let has_decoder = self
+            .state
+            .plugins
+            .installed
+            .iter()
+            .any(|plugin| plugin.kind == PluginKind::Decoder);
+        let told = self.startup_notices.contains(&Notice::NoFormats);
+        if has_decoder {
+            self.startup_notices
+                .retain(|notice| *notice != Notice::NoFormats);
+        } else if !told {
+            self.startup_notices.push(Notice::NoFormats);
+            self.publish(Change::Notice(Notice::NoFormats));
+        }
+
         // Decoders: one that is new is enabled, with its defaults. The
         // settings of one that is gone are kept for when it returns.
         let before = self.state.decoders.clone();

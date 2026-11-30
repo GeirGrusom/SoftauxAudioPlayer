@@ -8,12 +8,7 @@ use softaux_platform::desktop_entry;
 use softaux_platform::media_integration::Identity;
 use softaux_playback_core::state::{Change, PluginKind, State};
 
-/// The name the player goes by where a short one is needed: its desktop
-/// entry, its socket, its name on the message bus.
-pub const APP_ID: &str = "softaux-player";
-
-/// The name shown to people.
-pub const APP_TITLE: &str = "Softaux Audio Player";
+pub use softaux_platform::desktop_entry::{APP_ID, APP_TITLE};
 
 /// The media types the player can open: those of the decoders that are
 /// installed and enabled.

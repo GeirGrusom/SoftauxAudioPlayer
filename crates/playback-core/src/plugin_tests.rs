@@ -1180,6 +1180,70 @@ fn package_that_cannot_be_installed_is_announced_with_the_reason() {
     );
 }
 
+/// What a scan finds on a machine with effects and no decoder.
+fn effects_only() -> Plugins {
+    Plugins {
+        installed: vec![plugin("eq", PluginKind::Dsp, Vec::new())],
+        rejected: Vec::new(),
+    }
+}
+
+fn notices(changes: Vec<Change>) -> Vec<Notice> {
+    changes
+        .into_iter()
+        .filter_map(|change| match change {
+            Change::Notice(notice) => Some(notice),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn scan_that_finds_no_decoder_announces_that_no_formats_are_available() {
+    let mut rig = rig(0);
+
+    report(&mut rig, PluginReport::Scanned(effects_only()));
+
+    assert_eq!(notices(rig.published()), [Notice::NoFormats]);
+}
+
+#[test]
+fn second_scan_that_finds_no_decoder_leaves_the_one_announcement_standing() {
+    let mut rig = rig(0);
+    report(&mut rig, PluginReport::Scanned(effects_only()));
+
+    report(&mut rig, PluginReport::Scanned(Plugins::default()));
+
+    assert_eq!(notices(rig.published()), [Notice::NoFormats]);
+}
+
+#[test]
+fn subscriber_that_joins_after_a_scan_without_decoders_is_told_no_formats_are_available() {
+    let mut rig = rig(0);
+    report(&mut rig, PluginReport::Scanned(effects_only()));
+    let (sender, joined) = std::sync::mpsc::channel();
+
+    rig.core.subscribe(sender);
+
+    assert_eq!(notices(joined.try_iter().collect()), [Notice::NoFormats]);
+}
+
+#[test]
+fn subscriber_that_joins_once_a_decoder_was_installed_is_sent_the_state_alone() {
+    let mut rig = rig(0);
+    report(&mut rig, PluginReport::Scanned(effects_only()));
+    report(&mut rig, PluginReport::Scanned(installed()));
+    let (sender, joined) = std::sync::mpsc::channel();
+
+    rig.core.subscribe(sender);
+
+    let received: Vec<Change> = joined.try_iter().collect();
+    assert!(
+        matches!(received.as_slice(), [Change::Everything(_)]),
+        "what the subscriber was sent: {received:?}"
+    );
+}
+
 #[test]
 fn visualizer_that_was_stopped_is_announced_by_its_id_with_the_reason() {
     let mut rig = rig_with_plugins();

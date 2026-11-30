@@ -22,6 +22,7 @@ use softaux_player::desktop::APP_ID;
 use softaux_player::headless;
 use softaux_player::plugins::PluginPaths;
 use softaux_player::startup::Options;
+use softaux_plugin_host::layout::bundled_plugins_for;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
@@ -113,6 +114,15 @@ fn main() -> ExitCode {
         }
     };
 
+    // An installed player has its bundled plugins in the tree it is part
+    // of, wherever that tree is.
+    let bundled = bundled.or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|executable| bundled_plugins_for(&executable))
+            .filter(|directory| directory.is_dir())
+    });
+
     let options = Options {
         plugins: PluginPaths {
             bundled,
@@ -122,6 +132,7 @@ fn main() -> ExitCode {
         config,
         playlists,
         no_sound,
+        recording: None,
         desktop,
         instance,
         files,

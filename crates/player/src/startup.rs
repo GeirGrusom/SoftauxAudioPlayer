@@ -11,7 +11,9 @@ use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_library::service::{Library, LibraryEvent};
 use softaux_library::tags::{DecoderParams, DecoderTags, TagSource};
-use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
+use softaux_platform::audio_device::{
+    DeviceChoice, Recording, default_host, null_host, recording_host,
+};
 use softaux_platform::single_instance::{InstanceListener, Listening};
 use softaux_platform::{desktop_entry, media_integration};
 use softaux_playback_core::control::{Control, Message, Parts};
@@ -19,6 +21,7 @@ use softaux_playback_core::core::{Command, Place};
 use softaux_playback_core::media::MediaBridge;
 use softaux_playback_core::persist::{self, FileStore};
 use softaux_playback_core::state::Plugins;
+use softaux_plugin_host::compile::CompileWorkers;
 use softaux_plugin_host::decoders::Decoders;
 use softaux_plugin_host::engine as wasm_engine;
 use softaux_plugin_host::sandbox::PluginRuntime;
@@ -39,6 +42,9 @@ pub struct Options {
     pub playlists: PathBuf,
     /// Play to nobody, at a device's pace.
     pub no_sound: bool,
+    /// Play to a device that keeps what it takes, for tests of the whole
+    /// player to read what would have been heard.
+    pub recording: Option<Recording>,
     /// Take part in the desktop: media keys and now-playing panel, and the
     /// desktop entry.
     pub desktop: bool,
@@ -62,6 +68,9 @@ pub enum Discovery {
 /// The running player, without a user interface. Dropping it closes the
 /// player: playback pauses and the state is saved.
 pub struct Started {
+    /// The workers that load plugins' code, for their counts of where the
+    /// code came from.
+    pub code: Arc<CompileWorkers>,
     /// The Visualization Host and what comes out of it, where the player
     /// has a GPU device.
     pub visualization: Option<Visualization>,
@@ -98,6 +107,7 @@ pub fn start(
         .map_err(text)?,
     );
     let workers = plugins::compile_workers(&runtime, &options.plugins);
+    let code = Arc::clone(&workers);
     // Visualizers draw on the device the window is drawn with.
     let (visualization, link) = match gpu {
         Some((device, queue)) => {
@@ -164,11 +174,14 @@ pub fn start(
         let config = options.config.clone();
         let playlists = options.playlists.clone();
         let no_sound = options.no_sound;
+        let recording = options.recording.take();
         let tag_params = params_from(&decoder_values);
         let decoder_params = params_from(&decoder_values);
         Control::spawn(move |answers| {
             let engine = Engine::start(EngineConfig {
-                host: if no_sound {
+                host: if let Some(recording) = recording {
+                    recording_host(recording)
+                } else if no_sound {
                     null_host()
                 } else {
                     default_host()
@@ -271,6 +284,7 @@ pub fn start(
     });
 
     Ok(Started {
+        code,
         visualization,
         control,
         library,

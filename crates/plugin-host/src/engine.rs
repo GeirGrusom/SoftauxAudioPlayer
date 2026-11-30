@@ -17,6 +17,17 @@ pub fn config() -> Config {
     config
 }
 
+/// Creates an engine that compiles for another machine than this one, named
+/// by its target triple. Its code cannot be run here; it is for precompiling
+/// the plugins a package of the player carries. Code compiled for a target
+/// uses only what every processor of that architecture has, so it loads on
+/// any of them. It needs Wasmtime built with the architecture's compiler.
+pub fn for_target(triple: &str) -> wasmtime::Result<Engine> {
+    let mut config = config();
+    config.target(triple)?;
+    Engine::new(&config)
+}
+
 /// Creates the engine. One is created at start-up and shared.
 pub fn new() -> wasmtime::Result<Engine> {
     Engine::new(&config())

@@ -112,6 +112,15 @@ fn decode<'a>(file: &'a [u8], component: &Digest256) -> Option<&'a [u8]> {
     (magic == MAGIC && for_component == component && checksum == sha256(code)).then_some(code)
 }
 
+/// The native code in a stored file, when the file is intact: an object
+/// file for the machine it was compiled for.
+pub fn code_of(file: &[u8]) -> Option<&[u8]> {
+    let (header, code) = file.split_at_checked(HEADER_BYTES)?;
+    let (magic, digests) = header.split_at(MAGIC.len());
+    let (_, checksum) = digests.split_at(DIGEST_BYTES);
+    (magic == MAGIC && checksum == sha256(code)).then_some(code)
+}
+
 /// Compiles `component` to native code in the form stored beside a bundled
 /// plugin. This is what the player's packaging step calls.
 pub fn precompile(engine: &Engine, component: &[u8]) -> wasmtime::Result<Vec<u8>> {

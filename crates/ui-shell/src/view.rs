@@ -90,6 +90,7 @@ pub enum NoticeKind {
     DropoutDecoder,
     DropoutSystem,
     PluginSwitchedOff,
+    NoFormats,
     VisualizerStopped,
     InstallFailed,
     RemoveFailed,
@@ -170,6 +171,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             plugin_name(state, plugin),
             reason.clone(),
             NoticeTarget::Slot(*slot),
+        ),
+        Notice::NoFormats => view(
+            NoticeKind::NoFormats,
+            String::new(),
+            String::new(),
+            NoticeTarget::Plugins,
         ),
         Notice::VisualizerStopped { plugin, reason } => view(
             NoticeKind::VisualizerStopped,

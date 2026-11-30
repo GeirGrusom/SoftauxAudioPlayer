@@ -24,6 +24,7 @@ wasmtime.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+softaux-package-tool.workspace = true
 softaux-test-fixtures.workspace = true
 tempfile.workspace = true
 

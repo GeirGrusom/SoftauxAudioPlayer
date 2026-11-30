@@ -1,0 +1,28 @@
+[package]
+name = "softaux-package-tool"
+description = "Builds the tree an installed Softaux Audio Player consists of"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "softaux-package"
+path = "src/main.rs"
+
+[dependencies]
+softaux-platform.workspace = true
+softaux-plugin-host.workspace = true
+thiserror.workspace = true
+# The bundled plugins are compiled for the machine the package is for, which
+# need not be the one it is built on.
+wasmtime = { workspace = true, features = ["all-arch"] }
+
+[dev-dependencies]
+softaux-test-fixtures.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

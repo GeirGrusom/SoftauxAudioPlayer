@@ -1,0 +1,157 @@
+//! A fresh install: the player run from an install tree, with nothing of
+//! the listener's own yet.
+
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use softaux_package_tool::{Arch, Stage, stage};
+use softaux_plugin_host::package::PACKAGE_EXTENSION;
+use softaux_test_fixtures::Fixture;
+use softaux_test_fixtures::model::sxpcm;
+use tempfile::TempDir;
+
+/// An install tree built with the player under test and these bundled
+/// plugins, beside empty directories for what the listener will come to
+/// have, and a short file to play.
+struct Install {
+    directory: TempDir,
+}
+
+impl Install {
+    fn new(bundled: &[(&str, Fixture)]) -> Self {
+        let directory = TempDir::new().unwrap();
+        let at = |name: &str| directory.path().join(name);
+        std::fs::write(at("icon.svg"), b"<svg/>").unwrap();
+        let plugins: Vec<PathBuf> = bundled
+            .iter()
+            .map(|(name, fixture)| {
+                let path = at(&format!("{name}.{PACKAGE_EXTENSION}"));
+                std::fs::write(&path, fixture.package()).unwrap();
+                path
+            })
+            .collect();
+        stage(&Stage {
+            prefix: at("tree"),
+            executable: env!("CARGO_BIN_EXE_softaux-player").into(),
+            arch: Arch::of_host().expect("the tests run on x86-64 or ARM64"),
+            plugins,
+            icon: at("icon.svg"),
+        })
+        .unwrap();
+        // Half a second of stereo at the device's rate.
+        let header = sxpcm::Header {
+            sample_rate: 48_000,
+            channels: 2,
+            bits_per_sample: 16,
+            frames: 24_000,
+            tags: Vec::new(),
+            picture: None,
+        };
+        std::fs::write(
+            at("half-second.sxpcm"),
+            sxpcm::write_file(&header, &vec![0; 48_000]),
+        )
+        .unwrap();
+        Self { directory }
+    }
+
+    /// Runs the installed player, which is told nothing of where its
+    /// bundled plugins are, gives it `commands`, and returns the lines it
+    /// printed up to and including the first that `done` accepts.
+    fn run(&self, commands: &str, done: impl Fn(&str) -> bool) -> Vec<String> {
+        let at = |name: &str| self.directory.path().join(name);
+        let mut player = Command::new(at("tree/bin/softaux-player"))
+            .arg("--headless")
+            .arg("--no-sound")
+            .arg("--no-desktop")
+            .arg("--plugins")
+            .arg(at("plugins"))
+            .arg("--cache")
+            .arg(at("cache"))
+            .arg("--config")
+            .arg(at("config"))
+            .arg("--playlists")
+            .arg(at("playlists"))
+            .arg(at("half-second.sxpcm"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = player.stdin.take().unwrap();
+        let stdout = BufReader::new(player.stdout.take().unwrap());
+        let (lines_in, lines_out) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if lines_in.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        stdin.write_all(commands.as_bytes()).unwrap();
+        let mut lines = Vec::new();
+        while let Ok(line) = lines_out.recv_timeout(Duration::from_secs(30)) {
+            let last = done(&line);
+            lines.push(line);
+            if last {
+                break;
+            }
+        }
+        stdin.write_all(b"quit\n").unwrap();
+        drop(stdin);
+        player.wait().unwrap();
+        lines
+    }
+}
+
+fn with_decoders() -> Install {
+    Install::new(&[("pcm", Fixture::PcmDecoder), ("tone", Fixture::ToneDecoder)])
+}
+
+#[test]
+fn fresh_install_finds_its_bundled_plugins_from_where_it_is_installed() {
+    let install = with_decoders();
+
+    let lines = install.run("", |line| line.starts_with("plugins:"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("plugins: org.softaux.fixture.pcm-decoder org.softaux.fixture.tone-decoder")
+    );
+}
+
+#[test]
+fn fresh_install_loads_every_bundled_plugin_from_its_precompiled_code() {
+    let install = with_decoders();
+
+    let lines = install.run("", |line| line.starts_with("code:"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("code: 2 precompiled, 0 from the cache, 0 compiled")
+    );
+}
+
+#[test]
+fn fresh_install_plays_a_file_with_a_bundled_decoder() {
+    let install = with_decoders();
+
+    let lines = install.run("play\n", |line| line.starts_with("transport: playing"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("transport: playing entry=1 duration=0.50 seekable=true")
+    );
+}
+
+#[test]
+fn fresh_install_without_decoders_says_that_no_formats_are_available() {
+    let install = Install::new(&[]);
+
+    let lines = install.run("", |line| line.starts_with("notice:"));
+
+    assert_eq!(lines.last().map(String::as_str), Some("notice: NoFormats"));
+}

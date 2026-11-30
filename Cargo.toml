@@ -82,6 +82,7 @@ softaux-ui-shell = { path = "crates/ui-shell" }
 softaux-playback-core = { path = "crates/playback-core" }
 softaux-plugin-host = { path = "crates/plugin-host" }
 softaux-test-fixtures = { path = "crates/test-fixtures" }
+softaux-package-tool = { path = "crates/package-tool" }
 
 [workspace.lints.rust]
 # Unsafe code is denied everywhere by default. A module that needs it opts in

@@ -8,6 +8,13 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The name the player goes by where a short one is needed: its desktop
+/// entry, its icon, its socket, its name on the message bus.
+pub const APP_ID: &str = "softaux-player";
+
+/// The name shown to people.
+pub const APP_TITLE: &str = "Softaux Audio Player";
+
 /// The text of a desktop entry for an application that plays audio files.
 /// `mime_types` may hold a type more than once and in any order.
 pub fn render(name: &str, executable: &Path, icon: &str, mime_types: &[String]) -> String {

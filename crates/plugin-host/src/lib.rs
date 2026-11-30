@@ -16,6 +16,7 @@ pub mod dsp;
 pub mod engine;
 pub mod host_state;
 pub mod io;
+pub mod layout;
 pub mod manifest;
 mod native_code;
 pub mod package;

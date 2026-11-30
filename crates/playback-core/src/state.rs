@@ -122,6 +122,8 @@ pub enum Notice {
         plugin: String,
         reason: String,
     },
+    /// No decoder plugin is installed, so no file can be played.
+    NoFormats,
     /// The visualizer could not be started, or was stopped.
     VisualizerStopped { plugin: String, reason: String },
     /// A plugin package could not be installed.

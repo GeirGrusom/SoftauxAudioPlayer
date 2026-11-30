@@ -140,6 +140,13 @@ pub fn run(
     // command given at once has the decoders it needs.
     let started = startup::start(options, Discovery::First, false, None)?;
     let control = &started.control;
+    // Where the code of the plugins found came from.
+    let counts = started.code.counts();
+    let _ = writeln!(
+        output,
+        "code: {} precompiled, {} from the cache, {} compiled",
+        counts.precompiled, counts.from_cache, counts.compiled
+    );
 
     // State changes are printed as they arrive, by a thread of their own.
     let changes = control.subscribe();
