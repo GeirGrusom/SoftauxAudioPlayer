@@ -10,11 +10,14 @@
 
 pub mod control;
 pub mod core;
+pub mod persist;
 #[cfg(test)]
 mod plugin_tests;
 pub mod ports;
 #[cfg(test)]
 mod queue_tests;
+#[cfg(test)]
+mod saving_tests;
 pub mod state;
 #[cfg(test)]
 mod testing;

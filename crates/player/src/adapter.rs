@@ -24,6 +24,10 @@ use softaux_plugin_host::sandbox::{InstanceConfig, MemoryPolicy, PluginRuntime};
 
 use crate::plugins::{self, Installed, PluginPaths, Scan, precompiled_beside};
 
+/// How long the engine is given to hand back the chain's slots when the
+/// player closes.
+const STATES_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// The current parameter values of every decoder, by plugin id, where the
 /// decode thread reads them.
 pub type DecoderValues = Arc<RwLock<HashMap<String, Vec<ParamValue>>>>;
@@ -322,7 +326,7 @@ fn request(track: EngineTrack) -> TrackRequest {
         id: track.entry.0,
         path: track.path,
         subsong: track.subsong,
-        start_frame: 0,
+        start_frame: track.start_frame,
     }
 }
 
@@ -480,6 +484,31 @@ impl PluginPort for EngineAdapter {
 
     fn carry_on(&mut self) {
         self.engine.carry_on();
+    }
+
+    fn take_states(&mut self) -> Vec<(SlotId, Vec<u8>)> {
+        // The chain is emptied, and the render thread hands the slots back
+        // when it has taken that in. It gets a moment to.
+        self.wanted_chain = Some(Vec::new());
+        self.send_chain();
+        let mut states = Vec::new();
+        let deadline = std::time::Instant::now() + STATES_WAIT;
+        let mut waiting = self.in_chain.len();
+        self.in_chain.clear();
+        loop {
+            for retired in self.engine.take_retired() {
+                if let Retired::Slot(mut slot) = retired {
+                    waiting = waiting.saturating_sub(1);
+                    if let Ok(state) = slot.instance_mut().save_state() {
+                        states.push((SlotId(slot.id), state));
+                    }
+                }
+            }
+            if waiting == 0 || std::time::Instant::now() >= deadline {
+                return states;
+            }
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }
 

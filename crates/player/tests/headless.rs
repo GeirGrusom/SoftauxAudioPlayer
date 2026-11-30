@@ -59,6 +59,8 @@ impl Setup {
             .arg(self.directory.path().join("plugins"))
             .arg("--cache")
             .arg(self.directory.path().join("cache"))
+            .arg("--config")
+            .arg(self.directory.path().join("config"))
             .args(files.iter().map(|file| self.directory.path().join(file)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -292,5 +294,79 @@ fn slot_whose_plugin_is_uninstalled_stays_in_the_chain_as_missing() {
     assert_eq!(
         lines.last().map(String::as_str),
         Some(format!("chain: 1:{gain}[gain=1]=missing").as_str())
+    );
+}
+
+// Closing the player and starting it again
+
+#[test]
+fn player_started_again_is_paused_at_the_entry_it_was_closed_on() {
+    let setup = Setup::new();
+    setup.run(
+        &["half-second.sxpcm", "half-second.sxpcm"],
+        "play\nnext\n",
+        "playing entry=2",
+    );
+
+    let transport = setup.run(&[], "", "paused");
+
+    assert_eq!(
+        transport,
+        ["paused entry=2 duration=unknown seekable=false"]
+    );
+}
+
+#[test]
+fn play_after_starting_again_plays_the_entry_it_was_closed_on() {
+    let setup = Setup::new();
+    setup.run(
+        &["half-second.sxpcm", "half-second.sxpcm"],
+        "play\nnext\n",
+        "playing entry=2",
+    );
+
+    let transport = setup.run(&[], "play\n", "playing");
+
+    assert_eq!(
+        transport.last().map(String::as_str),
+        Some("playing entry=2 duration=0.50 seekable=true")
+    );
+}
+
+#[test]
+fn chain_is_active_with_its_parameter_values_after_the_player_is_started_again() {
+    let setup = Setup::new().with_plugin(Fixture::Gain);
+    let gain = Fixture::Gain.id();
+    setup.run_lines(
+        &[],
+        &format!("slot add {gain}\nparam 1 gain 2.5\n"),
+        |line| line.ends_with("[gain=2.5]=active"),
+    );
+
+    let lines = setup.run_lines(&[], "", |line| line.ends_with("=active"));
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("chain: 1:{gain}[gain=2.5]=active").as_str())
+    );
+}
+
+#[test]
+fn saved_file_that_cannot_be_read_is_announced_when_the_player_starts() {
+    let setup = Setup::new();
+    let config = setup.directory.path().join("config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(config.join("queue.toml"), "this is not a queue").unwrap();
+
+    let lines = setup.run_lines(&[], "", |line| line.starts_with("notice: "));
+
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .starts_with("notice: SavedStateUnreadable")
+            && lines.last().unwrap().contains("queue.toml.unreadable"),
+        "the last line was {:?}",
+        lines.last()
     );
 }

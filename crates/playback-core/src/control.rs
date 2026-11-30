@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::core::{Command, Core};
+use crate::persist::{NoStore, Saved, StorePort, Unreadable};
 use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, PluginPort, Resolved};
 use crate::state::Change;
 
@@ -37,21 +38,47 @@ pub trait PolledEngine: EnginePort + PluginPort {
     fn reports(&mut self) -> Vec<EngineReport>;
 }
 
-/// A handle to the control thread. Dropping it ends the thread.
+/// What Playback Core is made of when the player starts.
+pub struct Parts<E, L> {
+    pub engine: E,
+    pub library: L,
+    /// Where the state is saved.
+    pub store: Box<dyn StorePort>,
+    /// The state as it was saved, to start from.
+    pub saved: Saved,
+    /// The saved files that could not be read.
+    pub unreadable: Vec<Unreadable>,
+}
+
+impl<E, L> Parts<E, L> {
+    /// Parts for a core that starts empty and saves nothing.
+    pub fn new(engine: E, library: L) -> Self {
+        Self {
+            engine,
+            library,
+            store: Box::new(NoStore),
+            saved: Saved::default(),
+            unreadable: Vec::new(),
+        }
+    }
+}
+
+/// A handle to the control thread. Dropping it ends the thread and saves
+/// the state.
 pub struct Control {
     messages: Sender<Message>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Control {
-    /// Starts the control thread. The engine and the library port are made
-    /// on the thread itself by `make`, because an engine holds its audio
-    /// device and stays on the thread it was made on. `make` is given the
-    /// sender for messages to this thread, which a library port needs for
-    /// its answers. When `make` returns `None` (the engine could not be
-    /// started) the thread ends at once.
+    /// Starts the control thread. What the core is made of is made on the
+    /// thread itself by `make`, because an engine holds its audio device and
+    /// stays on the thread it was made on. `make` is given the sender for
+    /// messages to this thread, which a library port needs for its answers.
+    /// When `make` returns `None` (the engine could not be started) the
+    /// thread ends at once.
     pub fn spawn<E, L>(
-        make: impl FnOnce(Sender<Message>) -> Option<(E, L)> + Send + 'static,
+        make: impl FnOnce(Sender<Message>) -> Option<Parts<E, L>> + Send + 'static,
     ) -> Self
     where
         E: PolledEngine + 'static,
@@ -62,8 +89,11 @@ impl Control {
         let thread = thread::Builder::new()
             .name(THREAD_NAME.into())
             .spawn(move || {
-                if let Some((engine, library)) = make(to_self) {
-                    run(Core::new(engine, library), &inbox);
+                if let Some(parts) = make(to_self) {
+                    let mut core = Core::new(parts.engine, parts.library);
+                    core.set_store(parts.store);
+                    core.restore(parts.saved, parts.unreadable);
+                    run(core, &inbox);
                 }
             })
             .expect("the control thread starts");
@@ -106,7 +136,10 @@ fn run<E: PolledEngine, L: LibraryPort>(mut core: Core<E, L>, inbox: &Receiver<M
             Ok(Message::Subscribe(subscriber)) => core.subscribe(subscriber),
             Ok(Message::Resolved(resolved)) => core.resolved(resolved),
             Ok(Message::Expanded(expanded)) => core.expanded(expanded),
-            Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
+            Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                core.shutdown();
+                return;
+            }
             Err(RecvTimeoutError::Timeout) => {}
         }
         for report in core.engine_mut().reports() {
@@ -187,6 +220,9 @@ mod tests {
         fn install(&mut self, _package: &std::path::Path) {}
         fn remove(&mut self, _plugin: &str) {}
         fn carry_on(&mut self) {}
+        fn take_states(&mut self) -> Vec<(SlotId, Vec<u8>)> {
+            Vec::new()
+        }
     }
 
     impl PolledEngine for ThreadedEngine {
@@ -224,7 +260,10 @@ mod tests {
         let seen = Arc::clone(seen);
         Control::spawn(move |answers| {
             seen.lock().unwrap().made_on_thread = thread::current().name().map(str::to_owned);
-            Some((ThreadedEngine { seen }, AnsweringLibrary { answers }))
+            Some(Parts::new(
+                ThreadedEngine { seen },
+                AnsweringLibrary { answers },
+            ))
         })
     }
 

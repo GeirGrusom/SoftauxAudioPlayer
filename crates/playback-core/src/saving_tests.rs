@@ -1,0 +1,462 @@
+//! Tests of when the state is saved and how it is put back at start.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::core::{Command, POSITION_INTERVAL, PluginCommand, SAVE_DELAY};
+use crate::persist::{
+    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSlot, Unreadable,
+    plugins_from_text, queue_from_text, session_from_text, settings_from_text,
+};
+use crate::ports::{EngineReport, PluginReport};
+use crate::state::{
+    ChainSlot, Change, EntryId, Notice, Origin, Output, ParamValue, PlayState, PluginInfo,
+    PluginKind, Plugins, Repeat, SlotId, SlotStatus, Transport,
+};
+use crate::testing::{Call, Rig, bare, rig, rig_of, track};
+
+const SHORT: Duration = Duration::from_millis(100);
+
+/// The text written last to a file.
+fn last_text(rig: &Rig, file: SavedFile) -> String {
+    rig.shared
+        .borrow()
+        .saves
+        .iter()
+        .rev()
+        .find(|(saved, _)| *saved == file)
+        .map(|(_, text)| text.clone())
+        .expect("the file was written")
+}
+
+fn eq_plugin() -> Plugins {
+    Plugins {
+        installed: vec![PluginInfo {
+            id: "eq".into(),
+            name: "EQ".into(),
+            version: "1.0.0".into(),
+            kind: PluginKind::Dsp,
+            origin: Origin::Installed,
+            author: None,
+            description: None,
+            params: Vec::new(),
+            presets: Vec::new(),
+            extensions: Vec::new(),
+            media_types: Vec::new(),
+        }],
+        rejected: Vec::new(),
+    }
+}
+
+// When things are written
+
+#[test]
+fn change_is_written_once_it_has_stood_for_the_save_delay() {
+    let mut rig = rig(1);
+    rig.core.command(Command::SetVolume(0.5));
+
+    rig.advance(SAVE_DELAY);
+
+    assert_eq!(rig.saved(), [SavedFile::Settings]);
+}
+
+#[test]
+fn burst_of_changes_is_written_once_holding_the_last_value() {
+    let mut rig = rig(1);
+    for step in 1..=20u8 {
+        rig.core
+            .command(Command::SetVolume(f32::from(step) / 100.0));
+        rig.advance(SHORT);
+    }
+
+    rig.advance(SAVE_DELAY);
+
+    let written: Vec<Output> = rig
+        .shared
+        .borrow()
+        .saves
+        .iter()
+        .map(|(_, text)| settings_from_text(text).unwrap())
+        .collect();
+    assert_eq!(
+        written,
+        [Output {
+            volume: 0.2,
+            muted: false
+        }]
+    );
+}
+
+#[test]
+fn queue_change_is_written_to_the_queue_file_with_its_tracks() {
+    let mut rig = rig(1);
+    rig.core.command(Command::Enqueue(vec![track(2)]));
+    rig.core.command(Command::SetRepeat(Repeat::All));
+
+    rig.advance(SAVE_DELAY);
+
+    assert_eq!(
+        queue_from_text(&last_text(&rig, SavedFile::Queue)),
+        Ok(SavedQueue {
+            tracks: vec![track(1), track(2)],
+            shuffle: false,
+            repeat: Repeat::All,
+            order: Vec::new(),
+        })
+    );
+}
+
+#[test]
+fn shuffle_order_is_written_as_places_in_the_queue() {
+    let mut rig = rig(5);
+    rig.core.command(Command::SetShuffle(true));
+    let order: Vec<usize> = rig
+        .core
+        .play_order()
+        .iter()
+        .map(|id| (id.0 - 1) as usize)
+        .collect();
+
+    rig.advance(SAVE_DELAY);
+
+    assert_eq!(
+        queue_from_text(&last_text(&rig, SavedFile::Queue))
+            .unwrap()
+            .order,
+        order
+    );
+}
+
+#[test]
+fn chain_change_is_written_to_the_plugins_file() {
+    let mut rig = rig(0);
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+    rig.core.command(Command::Plugin(PluginCommand::AddSlot {
+        plugin: "eq".into(),
+        at: None,
+    }));
+
+    rig.advance(SAVE_DELAY);
+
+    let chain = plugins_from_text(&last_text(&rig, SavedFile::Plugins))
+        .unwrap()
+        .chain;
+    assert_eq!(
+        chain
+            .iter()
+            .map(|saved| saved.slot.plugin.as_str())
+            .collect::<Vec<_>>(),
+        ["eq"]
+    );
+}
+
+#[test]
+fn entry_becoming_current_is_written_to_the_session_file() {
+    let mut rig = rig(3);
+    rig.core.command(Command::PlayEntry(EntryId(2)));
+
+    rig.advance(SAVE_DELAY);
+
+    assert_eq!(
+        session_from_text(&last_text(&rig, SavedFile::Session))
+            .unwrap()
+            .current,
+        Some(1)
+    );
+}
+
+#[test]
+fn position_is_written_every_interval_while_a_track_plays() {
+    let mut rig = rig(1);
+    rig.playing();
+    rig.advance(SAVE_DELAY);
+    rig.saved();
+    rig.shared.borrow_mut().position = Some((EntryId(1), 5 * 48_000));
+
+    rig.advance(POSITION_INTERVAL);
+
+    assert_eq!(
+        session_from_text(&last_text(&rig, SavedFile::Session)),
+        Ok(SavedSession {
+            current: Some(0),
+            position: Duration::from_secs(5),
+        })
+    );
+}
+
+// Closing
+
+#[test]
+fn shutdown_writes_every_file_and_waits_for_the_store() {
+    let mut rig = rig(1);
+
+    rig.core.shutdown();
+
+    assert_eq!(
+        (rig.saved(), rig.shared.borrow().flushes),
+        (SavedFile::ALL.to_vec(), 1)
+    );
+}
+
+#[test]
+fn shutdown_while_playing_pauses_the_engine() {
+    let mut rig = rig(1);
+    rig.playing();
+    let mark = rig.call_count();
+
+    rig.core.shutdown();
+
+    assert_eq!(rig.calls_since(mark), [Call::Pause]);
+}
+
+#[test]
+fn shutdown_writes_the_state_the_chains_plugins_want_kept() {
+    let mut rig = rig(0);
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+    rig.core.command(Command::Plugin(PluginCommand::AddSlot {
+        plugin: "eq".into(),
+        at: None,
+    }));
+    rig.shared.borrow_mut().states_at_shutdown = vec![(SlotId(1), vec![9, 8, 7])];
+
+    rig.core.shutdown();
+
+    let chain = plugins_from_text(&last_text(&rig, SavedFile::Plugins))
+        .unwrap()
+        .chain;
+    assert_eq!(chain[0].state, Some(vec![9, 8, 7]));
+}
+
+// Starting
+
+fn saved_queue() -> Saved {
+    Saved {
+        queue: Some(SavedQueue {
+            tracks: vec![track(1), track(2), track(3)],
+            shuffle: false,
+            repeat: Repeat::One,
+            order: Vec::new(),
+        }),
+        session: Some(SavedSession {
+            current: Some(1),
+            position: Duration::from_secs(30),
+        }),
+        ..Saved::default()
+    }
+}
+
+fn restored(saved: Saved, unreadable: Vec<Unreadable>) -> Rig {
+    let (mut core, shared, now) = bare();
+    core.restore(saved, unreadable);
+    rig_of(core, shared, now)
+}
+
+#[test]
+fn restored_queue_holds_the_saved_tracks_and_repeat_setting() {
+    let rig = restored(saved_queue(), Vec::new());
+
+    let queue = &rig.core.state().queue;
+    assert_eq!(
+        (
+            queue
+                .entries
+                .iter()
+                .map(|entry| entry.track.clone())
+                .collect::<Vec<_>>(),
+            queue.repeat
+        ),
+        (vec![track(1), track(2), track(3)], Repeat::One)
+    );
+}
+
+#[test]
+fn restored_player_is_paused_at_the_saved_entry_and_position() {
+    let rig = restored(saved_queue(), Vec::new());
+
+    assert_eq!(
+        rig.core.state().transport,
+        Transport {
+            state: PlayState::Paused,
+            current: Some(EntryId(2)),
+            position: Duration::from_secs(30),
+            ..Transport::default()
+        }
+    );
+}
+
+#[test]
+fn play_after_a_restore_plays_the_entry_from_the_saved_position() {
+    let mut rig = restored(saved_queue(), Vec::new());
+    rig.core.command(Command::Play);
+
+    rig.found();
+
+    assert_eq!(
+        rig.calls().last(),
+        Some(&Call::PlayFrom(EntryId(2), 30 * 48_000))
+    );
+}
+
+#[test]
+fn seek_after_a_restore_moves_where_play_starts_from() {
+    let mut rig = restored(saved_queue(), Vec::new());
+    rig.core.command(Command::Seek(Duration::from_secs(10)));
+    rig.core.command(Command::Play);
+
+    rig.found();
+
+    assert_eq!(
+        rig.calls().last(),
+        Some(&Call::PlayFrom(EntryId(2), 10 * 48_000))
+    );
+}
+
+#[test]
+fn restored_shuffle_order_is_the_saved_one() {
+    let mut saved = saved_queue();
+    let queue = saved.queue.as_mut().unwrap();
+    queue.shuffle = true;
+    queue.order = vec![2, 0, 1];
+
+    let rig = restored(saved, Vec::new());
+
+    assert_eq!(rig.core.play_order(), [EntryId(3), EntryId(1), EntryId(2)]);
+}
+
+#[test]
+fn restored_shuffle_order_that_does_not_fit_the_queue_is_replaced_by_one_of_every_entry() {
+    let mut saved = saved_queue();
+    let queue = saved.queue.as_mut().unwrap();
+    queue.shuffle = true;
+    queue.order = vec![0, 0, 7];
+
+    let rig = restored(saved, Vec::new());
+
+    let mut order = rig.core.play_order();
+    order.sort();
+    assert_eq!(order, [EntryId(1), EntryId(2), EntryId(3)]);
+}
+
+#[test]
+fn restored_volume_is_given_to_the_engine() {
+    let (mut core, shared, _) = bare();
+    shared.borrow_mut().calls.clear();
+
+    core.restore(
+        Saved {
+            output: Some(Output {
+                volume: 0.25,
+                muted: true,
+            }),
+            ..Saved::default()
+        },
+        Vec::new(),
+    );
+
+    assert_eq!(
+        shared.borrow().calls,
+        [Call::SetVolume(0.25), Call::SetMuted(true)]
+    );
+}
+
+fn slot(id: u64, status: SlotStatus) -> SavedSlot {
+    SavedSlot {
+        slot: ChainSlot {
+            id: SlotId(id),
+            plugin: "eq".into(),
+            version: "1.0.0".into(),
+            params: Vec::new(),
+            bypassed: false,
+            status,
+        },
+        state: Some(vec![id as u8]),
+    }
+}
+
+fn saved_chain() -> Saved {
+    Saved {
+        plugins: Some(SavedPlugins {
+            chain: vec![
+                slot(4, SlotStatus::Preparing),
+                slot(6, SlotStatus::SwitchedOff("it trapped".into())),
+            ],
+            ..SavedPlugins::default()
+        }),
+        ..Saved::default()
+    }
+}
+
+#[test]
+fn restored_slot_is_made_ready_with_its_saved_state_when_the_plugins_are_found() {
+    let mut rig = restored(saved_chain(), Vec::new());
+
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+
+    let prepares: Vec<Call> = rig
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::Prepare { .. }))
+        .collect();
+    assert_eq!(
+        prepares,
+        [Call::Prepare {
+            slot: 4,
+            plugin: "eq".into(),
+            params: Vec::<ParamValue>::new(),
+            state: Some(vec![4]),
+        }]
+    );
+}
+
+#[test]
+fn slot_switched_off_before_the_restart_is_still_switched_off_with_its_reason() {
+    let mut rig = restored(saved_chain(), Vec::new());
+
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+
+    assert_eq!(
+        rig.core.state().chain[1].status,
+        SlotStatus::SwitchedOff("it trapped".into())
+    );
+}
+
+#[test]
+fn slot_added_after_a_restore_gets_an_id_above_the_restored_ones() {
+    let mut rig = restored(saved_chain(), Vec::new());
+    rig.core
+        .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
+
+    rig.core.command(Command::Plugin(PluginCommand::AddSlot {
+        plugin: "eq".into(),
+        at: None,
+    }));
+
+    assert_eq!(rig.core.state().chain.last().unwrap().id, SlotId(7));
+}
+
+#[test]
+fn file_that_could_not_be_read_is_announced_to_a_subscriber() {
+    let unreadable = Unreadable {
+        file: PathBuf::from("/config/queue.toml"),
+        moved_to: Some(PathBuf::from("/config/queue.toml.unreadable")),
+        reason: "it is not valid TOML".into(),
+    };
+    let (mut core, _, _) = bare();
+    core.restore(Saved::default(), vec![unreadable]);
+    let (subscriber, changes) = std::sync::mpsc::channel();
+
+    core.subscribe(subscriber);
+
+    assert_eq!(
+        changes.try_iter().nth(1),
+        Some(Change::Notice(Notice::SavedStateUnreadable {
+            file: PathBuf::from("/config/queue.toml"),
+            moved_to: Some(PathBuf::from("/config/queue.toml.unreadable")),
+            reason: "it is not valid TOML".into(),
+        }))
+    );
+}

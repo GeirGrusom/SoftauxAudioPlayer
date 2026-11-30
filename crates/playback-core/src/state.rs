@@ -128,6 +128,13 @@ pub enum Notice {
     PluginInstallFailed { package: PathBuf, reason: String },
     /// A plugin could not be removed.
     PluginRemoveFailed { plugin: String, reason: String },
+    /// A file of saved state could not be read. It was moved aside and the
+    /// player started without what it held.
+    SavedStateUnreadable {
+        file: PathBuf,
+        moved_to: Option<PathBuf>,
+        reason: String,
+    },
 }
 
 /// Identifies a slot of the DSP chain for as long as the slot exists,

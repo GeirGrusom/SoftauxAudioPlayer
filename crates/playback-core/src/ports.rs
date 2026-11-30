@@ -14,6 +14,8 @@ pub struct EngineTrack {
     pub entry: EntryId,
     pub path: PathBuf,
     pub subsong: u32,
+    /// Where in the track to start, in frames at the pipeline's rate.
+    pub start_frame: u64,
 }
 
 /// The instructions Playback Core gives the Audio Engine. None of them waits.
@@ -107,6 +109,10 @@ pub trait PluginPort {
     fn remove(&mut self, plugin: &str);
     /// Resumes what was playing when the output device was reopened.
     fn carry_on(&mut self);
+    /// Takes the instances out of the chain and returns the state each
+    /// plugin wants kept. Used when the player closes; it may wait a moment
+    /// for the engine to let go of them.
+    fn take_states(&mut self) -> Vec<(SlotId, Vec<u8>)>;
 }
 
 /// What the Plugin Host, and the engine about plugins, report.

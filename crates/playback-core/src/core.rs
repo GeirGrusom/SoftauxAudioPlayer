@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::persist::{NoStore, SavedFile, StorePort};
 use crate::ports::{
     EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
@@ -14,8 +15,10 @@ use crate::state::{
 };
 
 mod plugins;
+mod saving;
 
 pub use plugins::{PluginCommand, Target, default_values};
+pub use saving::{POSITION_INTERVAL, SAVE_DELAY};
 
 /// How many tracks in a row may fail to play before playback stops instead
 /// of going on through the queue.
@@ -175,6 +178,19 @@ pub struct Core<E, L> {
     slot_states: HashMap<SlotId, Vec<u8>>,
     /// Playback is on hold until the chain has been given to the engine.
     resume_pending: bool,
+    store: Box<dyn StorePort>,
+    clock: Box<dyn Fn() -> Instant>,
+    /// The saved files that are out of date, with when each last changed.
+    dirty: Vec<(SavedFile, Instant)>,
+    /// When the position was last saved.
+    position_saved: Instant,
+    /// Where the current entry is to be picked up: the position restored
+    /// when the player started, until something is played.
+    resume_at: Option<Duration>,
+    /// Where in the track being loaded playback is to start.
+    pending_start: Option<Duration>,
+    /// What every subscriber is told about how the player started.
+    startup_notices: Vec<Notice>,
 }
 
 impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
@@ -210,6 +226,13 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             requested_values: HashMap::new(),
             slot_states: HashMap::new(),
             resume_pending: false,
+            store: Box::new(NoStore),
+            clock: Box::new(Instant::now),
+            dirty: Vec::new(),
+            position_saved: Instant::now(),
+            resume_at: None,
+            pending_start: None,
+            startup_notices: Vec::new(),
         }
     }
 
@@ -251,11 +274,26 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             .send(Change::Everything(Box::new(self.state.clone())))
             .is_ok()
         {
+            for notice in &self.startup_notices {
+                let _ = subscriber.send(Change::Notice(notice.clone()));
+            }
             self.subscribers.push(subscriber);
         }
     }
 
     fn publish(&mut self, change: Change) {
+        // What is published is what is saved.
+        match &change {
+            Change::Output(_) => self.mark_dirty(SavedFile::Settings),
+            Change::Queue(_) => self.mark_dirty(SavedFile::Queue),
+            Change::Chain(_) | Change::Visualizer(_) | Change::Decoders(_) | Change::Presets(_) => {
+                self.mark_dirty(SavedFile::Plugins)
+            }
+            Change::Everything(_)
+            | Change::Transport(_)
+            | Change::Plugins(_)
+            | Change::Notice(_) => {}
+        }
         // A subscriber that has gone is dropped.
         self.subscribers
             .retain(|subscriber| subscriber.send(change.clone()).is_ok());
@@ -266,6 +304,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         let before = self.state.transport.clone();
         update(&mut self.state.transport);
         if self.state.transport != before {
+            if self.state.transport.current != before.current {
+                self.mark_dirty(SavedFile::Session);
+            }
             self.publish(Change::Transport(self.state.transport.clone()));
         }
     }
@@ -323,6 +364,8 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
 
     /// Starts loading `entry` to play it now.
     fn load(&mut self, entry: EntryId) {
+        self.resume_at = None;
+        self.pending_start = None;
         self.awaited
             .retain(|awaited| awaited.purpose != Purpose::Next);
         self.planned_next = None;
@@ -368,6 +411,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         self.awaited.clear();
         self.planned_next = None;
         self.failures = 0;
+        self.resume_at = None;
         if stop_engine {
             self.engine.stop();
         }
@@ -637,10 +681,19 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                         }
                     }
                 }
-                PlayState::Paused => {
-                    self.engine.resume();
-                    self.update_transport(|transport| transport.state = PlayState::Playing);
-                }
+                PlayState::Paused => match (self.resume_at.take(), transport.current) {
+                    // Paused since the player started: nothing is loaded
+                    // yet. The entry is played from where it was left.
+                    (Some(position), Some(entry)) => {
+                        self.engine.resume();
+                        self.load(entry);
+                        self.pending_start = Some(position);
+                    }
+                    _ => {
+                        self.engine.resume();
+                        self.update_transport(|transport| transport.state = PlayState::Playing);
+                    }
+                },
                 PlayState::Loading | PlayState::Playing => {}
             },
             Command::Pause => {
@@ -663,7 +716,13 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 }
             }
             Command::Seek(position) => {
-                if self.is_active() && transport.seekable {
+                if self.resume_at.is_some() {
+                    // Nothing is loaded yet: the entry will be picked up at
+                    // the new position.
+                    self.resume_at = Some(position);
+                    self.update_transport(|transport| transport.position = position);
+                    self.mark_dirty(SavedFile::Session);
+                } else if self.is_active() && transport.seekable {
                     let position = transport
                         .duration
                         .map_or(position, |duration| position.min(duration));
@@ -688,6 +747,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     self.order.retain(|id| *id != entry);
                     let index = self.order.iter().position(|id| *id == current).unwrap_or(0);
                     self.order.insert(index + 1, entry);
+                    self.mark_dirty(SavedFile::Queue);
                 }
                 self.engine.resume();
                 self.load(entry);
@@ -837,11 +897,16 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         };
         let awaited = self.awaited.remove(index);
         match (awaited.purpose, resolved.result) {
-            (Purpose::Play, Ok(track)) => self.engine.play(EngineTrack {
-                entry: awaited.entry,
-                path: track.path,
-                subsong: track.subsong,
-            }),
+            (Purpose::Play, Ok(track)) => {
+                let rate = u128::from(self.engine.sample_rate().unwrap_or(48_000));
+                let start = self.pending_start.take().unwrap_or_default();
+                self.engine.play(EngineTrack {
+                    entry: awaited.entry,
+                    path: track.path,
+                    subsong: track.subsong,
+                    start_frame: (start.as_micros() * rate / 1_000_000) as u64,
+                });
+            }
             (Purpose::Play, Err(reason)) => {
                 self.mark_unplayable(awaited.entry, reason);
                 self.skip_unplayable(awaited.entry);
@@ -850,6 +915,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 entry: awaited.entry,
                 path: track.path,
                 subsong: track.subsong,
+                start_frame: 0,
             })),
             // The entry after it is prepared in its place.
             (Purpose::Next, Err(reason)) => {
@@ -1001,16 +1067,14 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     /// Brings the published position up to date with the engine's. Called a
     /// few times a second while the control thread is otherwise idle.
     pub fn tick(&mut self) {
-        if self.state.transport.state != PlayState::Playing {
-            return;
-        }
-        let Some((entry, frames)) = self.engine.position() else {
-            return;
-        };
-        if self.state.transport.current == Some(entry) {
+        if self.state.transport.state == PlayState::Playing
+            && let Some((entry, frames)) = self.engine.position()
+            && self.state.transport.current == Some(entry)
+        {
             let position = self.frames_to_duration(frames);
             self.update_transport(|transport| transport.position = position);
         }
+        self.save_due();
     }
 }
 

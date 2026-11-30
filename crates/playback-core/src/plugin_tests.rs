@@ -794,6 +794,20 @@ fn slot_whose_plugin_is_no_longer_installed_is_kept_as_missing() {
 }
 
 #[test]
+fn switched_off_slot_whose_plugin_is_no_longer_installed_becomes_missing() {
+    let mut rig = rig_with_plugins();
+    add(&mut rig, "gain");
+    prepared(&mut rig, Err("the package could not be opened"));
+
+    report(
+        &mut rig,
+        PluginReport::Scanned(without(&installed(), "gain")),
+    );
+
+    assert_eq!(statuses(&rig), [SlotStatus::Missing]);
+}
+
+#[test]
 fn slot_whose_plugin_is_no_longer_installed_is_left_out_of_the_chain_given_to_the_engine() {
     let mut rig = rig_with_chain();
 

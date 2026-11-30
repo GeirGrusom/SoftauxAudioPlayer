@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use softaux_plugin_host::params::{default_of, fit, in_order};
 
 use super::Core;
+use crate::persist::SavedFile;
 use crate::ports::{ChainEntry, EnginePort, LibraryPort, PluginPort, PluginReport};
 use crate::state::{
     ChainSlot, Change, DecoderConfig, Notice, ParamValue, ParamValues, PluginInfo, PluginKind,
@@ -151,20 +152,20 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         self.engine.set_chain(&chain);
     }
 
-    /// Sets a slot's status from what is known about it. A slot that is
-    /// switched off stays so.
+    /// Sets a slot's status from what is known about it. A slot whose
+    /// plugin is not installed is missing, whatever else was true of it. A
+    /// slot that is switched off stays so.
     fn refresh_status(&mut self, slot: SlotId) {
         let Some(current) = self.slot(slot) else {
             return;
         };
-        if matches!(current.status, SlotStatus::SwitchedOff(_)) {
-            return;
-        }
-        let status = if self
+        let installed = self
             .plugin_of_kind(&current.plugin, PluginKind::Dsp)
-            .is_none()
-        {
+            .is_some();
+        let status = if !installed {
             SlotStatus::Missing
+        } else if matches!(current.status, SlotStatus::SwitchedOff(_)) {
+            return;
         } else if !self.ready.contains(&slot) {
             SlotStatus::Preparing
         } else if current.bypassed {
@@ -394,6 +395,16 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         for slot in self.state.chain.clone() {
             let installed = self.plugin_of_kind(&slot.plugin, PluginKind::Dsp).is_some();
             let switched_off = matches!(slot.status, SlotStatus::SwitchedOff(_));
+            // The slot holds a value for every parameter the plugin has
+            // now, in the plugin's order.
+            if let Some((plugin, stored)) = self.target_values(&Target::Slot(slot.id)) {
+                let values = all_values(plugin, &stored);
+                self.update_chain(|chain| {
+                    if let Some(slot) = chain.iter_mut().find(|candidate| candidate.id == slot.id) {
+                        slot.params = values;
+                    }
+                });
+            }
             if !installed {
                 if self.ready.contains(&slot.id) {
                     self.ready.retain(|ready| *ready != slot.id);
@@ -488,6 +499,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             PluginReport::SlotState { slot, state } => {
                 if self.slot(slot).is_some() {
                     self.slot_states.insert(slot, state);
+                    self.mark_dirty(SavedFile::Plugins);
                 }
             }
             PluginReport::OutputReopened { format_changed } => {

@@ -1,11 +1,13 @@
 //! Stand-ins for the Audio Engine and the Library, for tests.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use crate::core::{Command, Core};
+use crate::persist::{SavedFile, StorePort};
 use crate::ports::{
     ChainEntry, EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
@@ -15,6 +17,8 @@ use crate::state::{Change, EntryId, ParamValue, SlotId, TrackRef};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     Play(EntryId),
+    /// Play from a number of frames into the track.
+    PlayFrom(EntryId, u64),
     SetNext(Option<EntryId>),
     Pause,
     Resume,
@@ -56,6 +60,27 @@ pub struct Shared {
     pub cancelled: Vec<u64>,
     /// The tickets of the requests to make a slot's instance ready.
     pub prepares: Vec<(u64, SlotId)>,
+    /// What the plugins in the chain want kept when the player closes.
+    pub states_at_shutdown: Vec<(SlotId, Vec<u8>)>,
+    /// The texts handed to the store, in order.
+    pub saves: Vec<(SavedFile, String)>,
+    /// How many times the store was asked to finish writing.
+    pub flushes: u32,
+}
+
+/// A store that keeps what it is given where a test can see it.
+pub struct FakeStore {
+    pub shared: Rc<RefCell<Shared>>,
+}
+
+impl StorePort for FakeStore {
+    fn save(&mut self, file: SavedFile, text: String) {
+        self.shared.borrow_mut().saves.push((file, text));
+    }
+
+    fn flush(&mut self) {
+        self.shared.borrow_mut().flushes += 1;
+    }
 }
 
 #[derive(Clone, Default)]
@@ -71,7 +96,10 @@ impl FakeEngine {
 
 impl EnginePort for FakeEngine {
     fn play(&mut self, track: EngineTrack) {
-        self.call(Call::Play(track.entry));
+        self.call(match track.start_frame {
+            0 => Call::Play(track.entry),
+            start => Call::PlayFrom(track.entry, start),
+        });
     }
 
     fn set_next(&mut self, track: Option<EngineTrack>) {
@@ -180,6 +208,10 @@ impl PluginPort for FakeEngine {
     fn carry_on(&mut self) {
         self.call(Call::CarryOn);
     }
+
+    fn take_states(&mut self) -> Vec<(SlotId, Vec<u8>)> {
+        std::mem::take(&mut self.shared.borrow_mut().states_at_shutdown)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -212,14 +244,20 @@ pub struct Rig {
     pub core: Core<FakeEngine, FakeLibrary>,
     pub shared: Rc<RefCell<Shared>>,
     pub changes: Receiver<Change>,
+    /// The time the core's clock shows.
+    pub now: Rc<Cell<Instant>>,
 }
 
-pub fn track(number: u32) -> TrackRef {
-    TrackRef::file(format!("/music/{number}.flac"))
-}
+/// A core over the fakes, what a test sees of the fakes, and its clock.
+pub type Bare = (
+    Core<FakeEngine, FakeLibrary>,
+    Rc<RefCell<Shared>>,
+    Rc<Cell<Instant>>,
+);
 
-/// A core whose queue holds `tracks` tracks, as entries 1, 2, 3 and so on.
-pub fn rig(tracks: u32) -> Rig {
+/// A core over the fakes with nothing in it, before anything has been done
+/// with it. Its clock stands still until a test moves it.
+pub fn bare() -> Bare {
     let shared = Rc::new(RefCell::new(Shared::default()));
     let mut core = Core::with_seed(
         FakeEngine {
@@ -230,20 +268,65 @@ pub fn rig(tracks: u32) -> Rig {
         },
         7,
     );
-    core.command(Command::Enqueue((1..=tracks).map(track).collect()));
+    core.set_store(Box::new(FakeStore {
+        shared: Rc::clone(&shared),
+    }));
+    let now = Rc::new(Cell::new(Instant::now()));
+    let clock = Rc::clone(&now);
+    core.set_clock(Box::new(move || clock.get()));
+    (core, shared, now)
+}
+
+/// Subscribes to a core and makes a rig of it. The test sees what happens
+/// from here on.
+pub fn rig_of(
+    mut core: Core<FakeEngine, FakeLibrary>,
+    shared: Rc<RefCell<Shared>>,
+    now: Rc<Cell<Instant>>,
+) -> Rig {
     let (subscriber, changes) = mpsc::channel();
     core.subscribe(subscriber);
-    // The test sees what happens from here on.
     let _everything = changes.recv();
-    shared.borrow_mut().calls.clear();
-    Rig {
+    let rig = Rig {
         core,
         shared,
         changes,
-    }
+        now,
+    };
+    rig.shared.borrow_mut().calls.clear();
+    rig
+}
+
+pub fn track(number: u32) -> TrackRef {
+    TrackRef::file(format!("/music/{number}.flac"))
+}
+
+/// A core whose queue holds `tracks` tracks, as entries 1, 2, 3 and so on.
+pub fn rig(tracks: u32) -> Rig {
+    let (mut core, shared, now) = bare();
+    core.command(Command::Enqueue((1..=tracks).map(track).collect()));
+    let mut rig = rig_of(core, shared, now);
+    // What setting up changed is written and out of the way.
+    rig.advance(Duration::from_secs(1));
+    rig.shared.borrow_mut().saves.clear();
+    rig
 }
 
 impl Rig {
+    /// Moves the clock on and lets the core do what is due.
+    pub fn advance(&mut self, by: Duration) {
+        self.now.set(self.now.get() + by);
+        self.core.tick();
+    }
+
+    /// The files written since the last time this was asked.
+    pub fn saved(&self) -> Vec<SavedFile> {
+        std::mem::take(&mut self.shared.borrow_mut().saves)
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect()
+    }
+
     /// Answers the library request made last: the track is there.
     pub fn found(&mut self) {
         let (ticket, track) = self

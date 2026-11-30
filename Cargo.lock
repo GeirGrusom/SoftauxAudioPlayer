@@ -4961,7 +4961,11 @@ dependencies = [
 name = "softaux-playback-core"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "softaux-plugin-host",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

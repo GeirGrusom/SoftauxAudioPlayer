@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! softaux-player --headless [--no-sound] [--bundled-plugins DIR]
-//!                [--plugins DIR] [--cache DIR] FILE...
+//!                [--plugins DIR] [--cache DIR] [--config DIR] FILE...
 //! ```
 //!
 //! and takes commands on standard input; see the `headless` module.
@@ -23,6 +23,7 @@ fn main() -> ExitCode {
     let mut bundled = None;
     let mut installed = None;
     let mut cache = None;
+    let mut config = None;
     let mut files = Vec::new();
     while let Some(argument) = arguments.next() {
         let mut directory = |name: &str| -> Option<PathBuf> {
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
             "--bundled-plugins" => bundled = directory("--bundled-plugins"),
             "--plugins" => installed = directory("--plugins"),
             "--cache" => cache = directory("--cache"),
+            "--config" => config = directory("--config"),
             "--version" => {
                 println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
@@ -66,9 +68,10 @@ fn main() -> ExitCode {
     let installed =
         installed.map_or_else(|| from_directories(|dirs| dirs.data.join("plugins")), Ok);
     let cache = cache.map_or_else(|| from_directories(|dirs| dirs.cache.join("plugins")), Ok);
-    let (installed, cache) = match (installed, cache) {
-        (Ok(installed), Ok(cache)) => (installed, cache),
-        (Err(error), _) | (_, Err(error)) => {
+    let config = config.map_or_else(|| from_directories(|dirs| dirs.config.clone()), Ok);
+    let (installed, cache, config) = match (installed, cache, config) {
+        (Ok(installed), Ok(cache), Ok(config)) => (installed, cache, config),
+        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
@@ -80,6 +83,7 @@ fn main() -> ExitCode {
             installed,
             cache,
         },
+        config,
         no_sound,
         files,
     };

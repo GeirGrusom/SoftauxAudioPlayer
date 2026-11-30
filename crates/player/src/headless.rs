@@ -1,5 +1,6 @@
 //! The player without a user interface: commands in on standard input, state
-//! out on standard output. It exists to drive playback end to end from a
+//! out on standard output. The state is saved when it closes and restored
+//! when it starts, as with a user interface. It exists to drive playback end to end from a
 //! terminal or a script.
 //!
 //! Commands, one per line: `play`, `pause`, `toggle`, `stop`, `next`,
@@ -19,8 +20,9 @@ use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
-use softaux_playback_core::control::Control;
+use softaux_playback_core::control::{Control, Parts};
 use softaux_playback_core::core::{Command, Place, PluginCommand, Target};
+use softaux_playback_core::persist::{self, FileStore};
 use softaux_playback_core::state::{
     ChainSlot, Change, EntryId, ParamValue, Repeat, SlotId, SlotStatus, Transport,
 };
@@ -33,6 +35,8 @@ use crate::resolver::FileResolver;
 
 pub struct Options {
     pub plugins: PluginPaths,
+    /// Where the state is saved, and loaded from at start.
+    pub config: PathBuf,
     /// Play to nobody, at a device's pace.
     pub no_sound: bool,
     pub files: Vec<PathBuf>,
@@ -170,6 +174,8 @@ pub fn run(
     let decoder_values: DecoderValues = Arc::default();
     let no_sound = options.no_sound;
     let paths = options.plugins.clone();
+    let config = options.config.clone();
+    let (saved, unreadable) = persist::load(&config);
 
     let (started, start_result) = std::sync::mpsc::channel();
     let control = Control::spawn(move |answers| {
@@ -208,10 +214,13 @@ pub fn run(
                     plugins: found,
                     block_frames: DEFAULT_BLOCK_FRAMES,
                 };
-                Some((
-                    EngineAdapter::new(engine, setup),
-                    FileResolver::start(answers),
-                ))
+                Some(Parts {
+                    engine: EngineAdapter::new(engine, setup),
+                    library: FileResolver::start(answers),
+                    store: Box::new(FileStore::start(config)),
+                    saved,
+                    unreadable,
+                })
             }
             Err(error) => {
                 let _ = started.send(Err(error.to_string()));
