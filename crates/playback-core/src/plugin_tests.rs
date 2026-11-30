@@ -779,6 +779,27 @@ fn state_a_slots_plugin_saved_is_given_to_the_slots_next_instance() {
     );
 }
 
+#[test]
+fn chain_load_is_published_to_the_nearest_hundredth() {
+    let mut rig = rig_with_chain();
+
+    report(
+        &mut rig,
+        PluginReport::ChainLoad(crate::state::ChainLoad {
+            total: 0.1234,
+            slowest: Some((SlotId(2), 0.0871)),
+        }),
+    );
+
+    assert_eq!(
+        rig.published(),
+        [Change::ChainLoad(crate::state::ChainLoad {
+            total: 0.12,
+            slowest: Some((SlotId(2), 0.09)),
+        })]
+    );
+}
+
 // Plugins that are not installed
 
 #[test]

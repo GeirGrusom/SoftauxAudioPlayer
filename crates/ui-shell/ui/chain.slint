@@ -1,0 +1,203 @@
+// The effects: the chain's slots in the order the audio passes through
+// them, and the settings of the one picked.
+
+import { ComboBox, ListView, Palette } from "std-widgets.slint";
+import { ToolButton } from "common.slint";
+import { ParamPanel } from "panel.slint";
+
+export enum SlotState { preparing, active, bypassed, switched-off, missing }
+
+export struct SlotRow {
+    name: string,
+    state: SlotState,
+    // Why the slot is switched off, when it is.
+    reason: string,
+    bypassed: bool,
+    // The share of real time the plugin takes, when it is the one taking
+    // the most. Empty otherwise.
+    load: string,
+}
+
+export global ChainView {
+    in property <[SlotRow]> slots;
+    in-out property <int> selected: -1;
+    // The effects that are installed, by name, for adding one.
+    in property <[string]> available;
+    // The share of real time the whole chain takes.
+    in property <string> load;
+
+    // Adds the effect at this place among the available ones.
+    callback add(int);
+    callback remove(int);
+    // Moves the slot in the first row to the place of the second.
+    callback move(int, int);
+    callback set-bypassed(int, bool);
+    // Tries a slot again that was switched off.
+    callback enable(int);
+    callback picked(int);
+
+    pure public function state-text(row: SlotRow) -> string {
+        row.state == SlotState.preparing ? @tr("Getting ready")
+            : row.state == SlotState.active ? @tr("Active")
+            : row.state == SlotState.bypassed ? @tr("Bypassed")
+            : row.state == SlotState.missing ? @tr("Not installed")
+            : @tr("Switched off: {}", row.reason)
+    }
+}
+
+export component ChainPane inherits Rectangle {
+    HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 4px;
+                choice := ComboBox {
+                    horizontal-stretch: 1;
+                    accessible-label: @tr("Effect to add");
+                    model: ChainView.available;
+                }
+
+                ToolButton {
+                    label: @tr("Add effect");
+                    text: @tr("Add");
+                    enabled: ChainView.available.length > 0;
+                    clicked => {
+                        ChainView.add(choice.current-index);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-bottom: 6px;
+                spacing: 4px;
+                alignment: start;
+                ToolButton {
+                    label: @tr("Remove effect");
+                    text: @tr("Remove");
+                    enabled: ChainView.selected >= 0;
+                    clicked => {
+                        ChainView.remove(ChainView.selected);
+                    }
+                }
+
+                ToolButton {
+                    label: @tr("Move effect earlier");
+                    text: @tr("Earlier");
+                    enabled: ChainView.selected > 0;
+                    clicked => {
+                        ChainView.move(ChainView.selected, ChainView.selected - 1);
+                        ChainView.selected -= 1;
+                    }
+                }
+
+                ToolButton {
+                    label: @tr("Move effect later");
+                    text: @tr("Later");
+                    enabled: ChainView.selected >= 0 && ChainView.selected < ChainView.slots.length - 1;
+                    clicked => {
+                        ChainView.move(ChainView.selected, ChainView.selected + 1);
+                        ChainView.selected += 1;
+                    }
+                }
+
+                Text {
+                    text: ChainView.load == "" ? "" : @tr("The effects take {} of real time", ChainView.load);
+                    vertical-alignment: center;
+                    color: Palette.foreground.transparentize(40%);
+                    accessible-role: text;
+                    accessible-label: @tr("Effects load");
+                    accessible-value: ChainView.load;
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                if ChainView.slots.length == 0: Text {
+                    text: @tr("No effects. Add one from the list above.");
+                    color: Palette.foreground.transparentize(40%);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                ListView {
+                    accessible-role: AccessibleRole.list;
+                    accessible-label: @tr("Effects");
+                    for row[index] in ChainView.slots: Rectangle {
+                        height: 44px;
+                        background: index == ChainView.selected ? Palette.accent-background.transparentize(55%)
+                            : touch.has-hover ? Palette.control-background
+                            : transparent;
+
+                        accessible-role: list-item;
+                        accessible-label: row.name;
+                        accessible-description: ChainView.state-text(row);
+                        accessible-item-index: index;
+                        accessible-item-selected: index == ChainView.selected;
+                        accessible-action-default => {
+                            ChainView.selected = index;
+                            ChainView.picked(index);
+                        }
+
+                        touch := TouchArea {
+                            clicked => {
+                                ChainView.selected = index;
+                                ChainView.picked(index);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: row.name;
+                                    overflow: elide;
+                                    font-weight: 600;
+                                }
+
+                                Text {
+                                    text: row.load == "" ? ChainView.state-text(row) : @tr("{} · takes {}", ChainView.state-text(row), row.load);
+                                    overflow: elide;
+                                    color: Palette.foreground.transparentize(40%);
+                                }
+                            }
+
+                            if row.state == SlotState.switched-off: VerticalLayout {
+                                alignment: center;
+                                ToolButton {
+                                    label: @tr("Try {} again", row.name);
+                                    text: @tr("Try again");
+                                    clicked => {
+                                        ChainView.enable(index);
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                ToolButton {
+                                    label: row.bypassed ? @tr("Stop bypassing {}", row.name) : @tr("Bypass {}", row.name);
+                                    text: @tr("Bypass");
+                                    checked: row.bypassed;
+                                    clicked => {
+                                        ChainView.set-bypassed(index, !row.bypassed);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ParamPanel {
+            width: 420px;
+        }
+    }
+}

@@ -14,7 +14,7 @@ use softaux_playback_core::control::PolledEngine;
 use softaux_playback_core::ports::{
     ChainEntry, EnginePort, EngineReport, EngineTrack, PluginPort, PluginReport,
 };
-use softaux_playback_core::state::{DropoutCause, EntryId, ParamValue, SlotId};
+use softaux_playback_core::state::{ChainLoad, DropoutCause, EntryId, ParamValue, SlotId};
 use softaux_plugin_host::catalog::{Origin, load_package};
 use softaux_plugin_host::compile::CompileWorkers;
 use softaux_plugin_host::decoders::Decoders;
@@ -24,6 +24,9 @@ use softaux_plugin_host::package::PackageLimits;
 use softaux_plugin_host::sandbox::{InstanceConfig, MemoryPolicy, PluginRuntime};
 
 use crate::plugins::{self, Installed, PluginPaths, Scan, precompiled_beside};
+
+/// How often the chain's load is reported.
+const LOAD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How long the engine is given to hand back the chain's slots when the
 /// player closes.
@@ -154,6 +157,8 @@ pub struct EngineAdapter {
     in_chain: HashSet<u64>,
     /// The chain as last asked for, kept while the engine has not taken it.
     wanted_chain: Option<Vec<ChainEntry>>,
+    /// When the chain's load was last reported.
+    load_reported: std::time::Instant,
 }
 
 impl EngineAdapter {
@@ -206,6 +211,7 @@ impl EngineAdapter {
             prepared: HashMap::new(),
             in_chain: HashSet::new(),
             wanted_chain: None,
+            load_reported: std::time::Instant::now(),
         };
         if scan_pending {
             adapter.rescan_after(|| Ok(()));
@@ -601,6 +607,16 @@ impl PolledEngine for EngineAdapter {
                 | EngineEvent::Device(_)
                 | EngineEvent::DeviceUnavailable { .. } => {}
             }
+        }
+        if self.load_reported.elapsed() >= LOAD_INTERVAL
+            && let Some(status) = self.engine.render_status()
+        {
+            let load = status.chain_load();
+            self.load_reported = std::time::Instant::now();
+            self.report(PluginReport::ChainLoad(ChainLoad {
+                total: load.total,
+                slowest: load.slowest.map(|(slot, share)| (SlotId(slot), share)),
+            }));
         }
         self.collect_retired(false);
         self.worker_results();

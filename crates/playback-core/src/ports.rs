@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::state::{DropoutCause, EntryId, ParamValue, Plugins, SlotId, TrackRef};
+use crate::state::{ChainLoad, DropoutCause, EntryId, ParamValue, Plugins, SlotId, TrackRef};
 
 /// A track as the engine is asked to play it. The engine identifies it by
 /// the queue entry it is.
@@ -146,6 +146,8 @@ pub enum PluginReport {
     OutputReopened {
         format_changed: bool,
     },
+    /// How hard the chain is working. Reported about once a second.
+    ChainLoad(ChainLoad),
     InstallFailed {
         package: PathBuf,
         reason: String,

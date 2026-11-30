@@ -311,6 +311,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             Change::Everything(_)
             | Change::Transport(_)
             | Change::Plugins(_)
+            | Change::ChainLoad(_)
             | Change::Notice(_) => {}
         }
         // A subscriber that has gone is dropped.

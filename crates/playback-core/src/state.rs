@@ -157,6 +157,14 @@ pub enum SlotStatus {
     Missing,
 }
 
+/// How hard the chain is working: the time it takes as a share of real
+/// time, 1 being all of it, and the slot that takes the most.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ChainLoad {
+    pub total: f32,
+    pub slowest: Option<(SlotId, f32)>,
+}
+
 /// Parameter values by parameter id.
 pub type ParamValues = Vec<(String, ParamValue)>;
 
@@ -279,6 +287,8 @@ pub struct State {
     /// The listener's presets.
     pub presets: Vec<PluginPresets>,
     pub settings: Settings,
+    /// How hard the chain is working, as last reported.
+    pub chain_load: ChainLoad,
 }
 
 impl State {
@@ -296,6 +306,7 @@ impl State {
             Change::Plugins(plugins) => self.plugins = plugins.clone(),
             Change::Presets(presets) => self.presets.clone_from(presets),
             Change::Settings(settings) => self.settings = settings.clone(),
+            Change::ChainLoad(load) => self.chain_load = *load,
             Change::Notice(_) => {}
         }
     }
@@ -315,5 +326,6 @@ pub enum Change {
     Plugins(Plugins),
     Presets(Vec<PluginPresets>),
     Settings(Settings),
+    ChainLoad(ChainLoad),
     Notice(Notice),
 }

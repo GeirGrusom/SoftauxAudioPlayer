@@ -7,8 +7,10 @@ import { QueueView, QueuePane } from "queue.slint";
 import { Notices, NoticeList } from "notices.slint";
 import { FilesView, FilesPane } from "files.slint";
 import { PlaylistsView, PlaylistsPane } from "playlists.slint";
+import { ChainView, ChainPane, SlotRow, SlotState } from "chain.slint";
+import { Panel, ControlRow, ControlType, PresetRow } from "panel.slint";
 
-export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView }
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow }
 
 export global Shell {
     // The pane that is open, by name.
@@ -96,6 +98,7 @@ export component AppWindow inherits Window {
                 if Shell.pane == "queue": QueuePane { }
                 if Shell.pane == "files": FilesPane { }
                 if Shell.pane == "playlists": PlaylistsPane { }
+                if Shell.pane == "chain": ChainPane { }
             }
         }
 

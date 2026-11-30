@@ -183,7 +183,8 @@ pub fn run(
                 | Change::Visualizer(_)
                 | Change::Decoders(_)
                 | Change::Presets(_)
-                | Change::Settings(_) => None,
+                | Change::Settings(_)
+                | Change::ChainLoad(_) => None,
             };
             // The position moves all the time; only a change of state is news.
             if let Some(line) = line

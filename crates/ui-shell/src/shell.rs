@@ -25,6 +25,7 @@ use softaux_library::service::{Library, LibraryEvent, PlaylistRequest};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntry, Repeat, State};
 
+mod chain;
 mod lists;
 
 use crate::ui;
@@ -265,6 +266,12 @@ struct Inner {
     playlists_folder: PathBuf,
     /// The folder the files view starts in.
     music_folder: PathBuf,
+    slot_rows: Rc<VecModel<ui::SlotRow>>,
+    effect_names: Rc<VecModel<slint::SharedString>>,
+    /// The plugin the parameter panel is for.
+    panel_target: RefCell<Option<softaux_playback_core::core::Target>>,
+    control_rows: Rc<VecModel<ui::ControlRow>>,
+    preset_rows: Rc<VecModel<ui::PresetRow>>,
 }
 
 impl Inner {
@@ -490,6 +497,10 @@ impl Shell {
         let file_rows = Rc::new(VecModel::default());
         let playlist_names = Rc::new(VecModel::default());
         let playlist_rows = Rc::new(VecModel::default());
+        let slot_rows = Rc::new(VecModel::default());
+        let effect_names = Rc::new(VecModel::default());
+        let control_rows = Rc::new(VecModel::default());
+        let preset_rows = Rc::new(VecModel::default());
         let inner = Rc::new(Inner {
             window: window.as_weak(),
             commands: parts.commands,
@@ -514,7 +525,19 @@ impl Shell {
             playlist_rows: Rc::clone(&playlist_rows),
             playlists_folder: parts.playlists_folder,
             music_folder: parts.music_folder,
+            slot_rows: Rc::clone(&slot_rows),
+            effect_names: Rc::clone(&effect_names),
+            panel_target: RefCell::new(None),
+            control_rows: Rc::clone(&control_rows),
+            preset_rows: Rc::clone(&preset_rows),
         });
+        let chain_view = window.global::<ui::ChainView>();
+        chain_view.set_slots(ModelRc::from(slot_rows));
+        chain_view.set_available(ModelRc::from(effect_names));
+        let panel = window.global::<ui::Panel>();
+        panel.set_controls(ModelRc::from(control_rows));
+        panel.set_presets(ModelRc::from(preset_rows));
+        inner.connect_chain(&window);
         window
             .global::<ui::QueueView>()
             .set_details(ModelRc::from(detail_rows));
@@ -672,6 +695,8 @@ impl Shell {
                 inner.show_queue();
                 inner.show_transport();
                 inner.show_output();
+                inner.show_chain();
+                inner.show_panel();
             }
             Change::Transport(_) => inner.show_transport(),
             Change::Queue(_) => {
@@ -681,13 +706,12 @@ impl Shell {
             }
             Change::Output(_) => inner.show_output(),
             Change::Notice(notice) => inner.show_notice(notice),
-            // Shown by views that come with later work.
-            Change::Chain(_)
-            | Change::Visualizer(_)
-            | Change::Decoders(_)
-            | Change::Plugins(_)
-            | Change::Presets(_)
-            | Change::Settings(_) => {}
+            Change::Chain(_) | Change::Plugins(_) | Change::ChainLoad(_) => {
+                inner.show_chain();
+                inner.show_panel();
+            }
+            Change::Visualizer(_) | Change::Decoders(_) | Change::Presets(_) => inner.show_panel(),
+            Change::Settings(_) => {}
         }
     }
 

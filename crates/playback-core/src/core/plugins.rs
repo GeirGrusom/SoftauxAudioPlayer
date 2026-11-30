@@ -523,6 +523,19 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 self.resume_pending = true;
                 self.chain_progressed();
             }
+            PluginReport::ChainLoad(load) => {
+                // To the nearest hundredth, so that a steady load is not
+                // published over and over.
+                let rounded = |share: f32| (share * 100.0).round() / 100.0;
+                let load = crate::state::ChainLoad {
+                    total: rounded(load.total),
+                    slowest: load.slowest.map(|(slot, share)| (slot, rounded(share))),
+                };
+                if self.state.chain_load != load {
+                    self.state.chain_load = load;
+                    self.publish(Change::ChainLoad(load));
+                }
+            }
             PluginReport::InstallFailed { package, reason } => {
                 self.publish(Change::Notice(Notice::PluginInstallFailed {
                     package,
