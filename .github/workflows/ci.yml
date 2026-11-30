@@ -80,6 +80,16 @@ jobs:
       - run: >-
           cargo test --manifest-path fixtures/Cargo.toml
           --package softaux-fixture-model --package softaux-fixture-support --locked
+      # Also when the tests failed: those are the results most worth having.
+      # The uploader is an x86-64 binary, so the ARM64 run does not report.
+      - name: Upload test results to Nornheim
+        if: ${{ !cancelled() && matrix.arch == 'x86-64' }}
+        env:
+          NORNHEIM_URL: https://nornheim.dev
+          NORNHEIM_CI_TOKEN: ${{ secrets.NORNHEIM_CI_TOKEN }}
+        run: |
+          curl --fail-with-body -sS -H "Authorization: Bearer $NORNHEIM_CI_TOKEN" -o nornheim-upload "$NORNHEIM_URL/ci/uploader/linux-x64"
+          chmod +x nornheim-upload && ./nornheim-upload
 
   # The player is implemented for Linux first. Compiling everything for the
   # other two targets keeps Linux-only code from spreading outside the platform
