@@ -4960,6 +4960,9 @@ dependencies = [
 [[package]]
 name = "softaux-playback-core"
 version = "0.1.0"
+dependencies = [
+ "softaux-plugin-host",
+]
 
 [[package]]
 name = "softaux-player"

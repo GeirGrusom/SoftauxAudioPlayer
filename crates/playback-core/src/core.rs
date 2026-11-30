@@ -1,14 +1,21 @@
 //! The state machine: one message in, the state updated, changes published.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use crate::ports::{EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, Resolved};
-use crate::state::{
-    Change, EntryId, Notice, Output, PlayState, Queue, QueueEntry, Repeat, State, TrackRef,
-    Transport,
+use crate::ports::{
+    EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
+use crate::state::{
+    Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry, Repeat, SlotId,
+    State, TrackRef, Transport,
+};
+
+mod plugins;
+
+pub use plugins::{PluginCommand, Target, default_values};
 
 /// How many tracks in a row may fail to play before playback stops instead
 /// of going on through the queue.
@@ -69,6 +76,8 @@ pub enum Command {
     SetRepeat(Repeat),
     SetVolume(f32),
     SetMuted(bool),
+    /// Something about plugins.
+    Plugin(PluginCommand),
 }
 
 /// A request to the Library that has not been answered yet.
@@ -154,9 +163,21 @@ pub struct Core<E, L> {
     /// How many tracks in a row could not be played.
     failures: u32,
     random: Random,
+    next_slot_id: u64,
+    /// The chain slots that have an instance, ready or in the chain.
+    ready: Vec<SlotId>,
+    /// The chain slots an instance is being made ready for, by ticket.
+    preparing: Vec<(u64, SlotId)>,
+    /// The parameter values each instance being made ready was asked for
+    /// with.
+    requested_values: HashMap<SlotId, Vec<ParamValue>>,
+    /// The state each slot's plugin saved last.
+    slot_states: HashMap<SlotId, Vec<u8>>,
+    /// Playback is on hold until the chain has been given to the engine.
+    resume_pending: bool,
 }
 
-impl<E: EnginePort, L: LibraryPort> Core<E, L> {
+impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     pub fn new(engine: E, library: L) -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -183,6 +204,12 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
             expansions: Vec::new(),
             failures: 0,
             random: Random(seed),
+            next_slot_id: 1,
+            ready: Vec::new(),
+            preparing: Vec::new(),
+            requested_values: HashMap::new(),
+            slot_states: HashMap::new(),
+            resume_pending: false,
         }
     }
 
@@ -221,7 +248,7 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
     /// from now on.
     pub fn subscribe(&mut self, subscriber: Sender<Change>) {
         if subscriber
-            .send(Change::Everything(self.state.clone()))
+            .send(Change::Everything(Box::new(self.state.clone())))
             .is_ok()
         {
             self.subscribers.push(subscriber);
@@ -794,6 +821,7 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                 self.engine.set_muted(muted);
                 self.update_output(|output| output.muted = muted);
             }
+            Command::Plugin(command) => self.plugin_command(command),
         }
     }
 
@@ -947,6 +975,7 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                     self.mark_unplayable(entry, reason);
                 }
             }
+            EngineReport::Plugin(report) => self.plugin_report(report),
             EngineReport::EndOfAudio => {
                 // While a track is being loaded, the end of the audio before
                 // it is not the end of playback.
@@ -982,6 +1011,13 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
             let position = self.frames_to_duration(frames);
             self.update_transport(|transport| transport.position = position);
         }
+    }
+}
+
+impl<E, L> Core<E, L> {
+    /// The state the plugin in a chain slot saved last, if it has saved any.
+    pub fn slot_state(&self, slot: SlotId) -> Option<&[u8]> {
+        self.slot_states.get(&slot).map(Vec::as_slice)
     }
 }
 
@@ -1586,7 +1622,7 @@ mod tests {
 
         assert_eq!(
             changes.try_recv(),
-            Ok(Change::Everything(rig.core.state().clone()))
+            Ok(Change::Everything(Box::new(rig.core.state().clone())))
         );
     }
 

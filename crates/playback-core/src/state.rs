@@ -3,6 +3,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use softaux_plugin_host::catalog::Origin;
+pub use softaux_plugin_host::manifest::{Param, ParamKind, PluginKind, Scale};
+pub use softaux_plugin_host::params::ParamValue;
+pub use softaux_plugin_host::presets::Preset;
+
 /// Where a track is: a file and, for files that hold several pieces, which
 /// one. This is the identity of a track everywhere in the player.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -113,6 +118,126 @@ pub enum Notice {
     /// Playback stopped because this many entries in a row could not be
     /// played.
     StoppedAfterFailures { failures: u32 },
+    /// A plugin in the chain was switched off.
+    PluginSwitchedOff {
+        slot: SlotId,
+        plugin: String,
+        reason: String,
+    },
+    /// A plugin package could not be installed.
+    PluginInstallFailed { package: PathBuf, reason: String },
+    /// A plugin could not be removed.
+    PluginRemoveFailed { plugin: String, reason: String },
+}
+
+/// Identifies a slot of the DSP chain for as long as the slot exists,
+/// across restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SlotId(pub u64);
+
+/// What a chain slot is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotStatus {
+    /// An instance of the plugin is being made ready.
+    Preparing,
+    /// The plugin processes the audio.
+    Active,
+    /// The listener has bypassed the plugin.
+    Bypassed,
+    /// The plugin could not be made ready, or was switched off for how it
+    /// behaved. It stays off until the listener enables it again.
+    SwitchedOff(String),
+    /// The plugin is not installed. The slot keeps its settings for when it
+    /// is.
+    Missing,
+}
+
+/// Parameter values by parameter id.
+pub type ParamValues = Vec<(String, ParamValue)>;
+
+/// One slot of the DSP chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainSlot {
+    pub id: SlotId,
+    /// The plugin's id.
+    pub plugin: String,
+    /// The version of the plugin the slot was last made ready with.
+    pub version: String,
+    pub params: ParamValues,
+    /// The listener's bypass switch.
+    pub bypassed: bool,
+    pub status: SlotStatus,
+}
+
+/// An installed plugin, as much of it as the rest of the player needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: PluginKind,
+    pub origin: Origin,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub params: Vec<Param>,
+    /// The presets that ship with the plugin.
+    pub presets: Vec<Preset>,
+    /// For a decoder, the file name extensions it reads.
+    pub extensions: Vec<String>,
+    /// For a decoder, the media types it reads.
+    pub media_types: Vec<String>,
+}
+
+/// A package in a plugin directory that could not be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedPackage {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// What the Plugin Host found in the plugin directories.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plugins {
+    pub installed: Vec<PluginInfo>,
+    pub rejected: Vec<RejectedPackage>,
+}
+
+impl Plugins {
+    pub fn get(&self, id: &str) -> Option<&PluginInfo> {
+        self.installed.iter().find(|plugin| plugin.id == id)
+    }
+}
+
+/// The listener's settings for one plugin that is not in the chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginSettings {
+    pub plugin: String,
+    pub params: ParamValues,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Visualizer {
+    /// The id of the visualizer plugin that draws, if one is chosen.
+    pub selected: Option<String>,
+    /// Whether the visualization is shown.
+    pub shown: bool,
+    /// Parameter values of every visualizer the listener has set any for.
+    pub settings: Vec<PluginSettings>,
+}
+
+/// The listener's settings for one decoder plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecoderConfig {
+    pub plugin: String,
+    pub enabled: bool,
+    pub params: ParamValues,
+}
+
+/// The presets the listener has saved for one plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginPresets {
+    pub plugin: String,
+    pub presets: Vec<Preset>,
 }
 
 /// Everything Playback Core owns.
@@ -121,15 +246,29 @@ pub struct State {
     pub transport: Transport,
     pub queue: Queue,
     pub output: Output,
+    /// The DSP chain's slots, in the order the audio passes through them.
+    pub chain: Vec<ChainSlot>,
+    pub visualizer: Visualizer,
+    /// The decoders in the listener's order of preference, where two read
+    /// the same format.
+    pub decoders: Vec<DecoderConfig>,
+    pub plugins: Plugins,
+    /// The listener's presets.
+    pub presets: Vec<PluginPresets>,
 }
 
 /// What a subscriber is sent: all of the state when it subscribes, and from
 /// then on the part that changed, whole.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
-    Everything(State),
+    Everything(Box<State>),
     Transport(Transport),
     Queue(Queue),
     Output(Output),
+    Chain(Vec<ChainSlot>),
+    Visualizer(Visualizer),
+    Decoders(Vec<DecoderConfig>),
+    Plugins(Plugins),
+    Presets(Vec<PluginPresets>),
     Notice(Notice),
 }

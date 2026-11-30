@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::core::{Command, Core};
-use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, Resolved};
+use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, PluginPort, Resolved};
 use crate::state::Change;
 
 /// The name of the control thread.
@@ -32,7 +32,7 @@ pub enum Message {
 }
 
 /// An engine the control thread can ask for what has happened.
-pub trait PolledEngine: EnginePort {
+pub trait PolledEngine: EnginePort + PluginPort {
     /// What the engine has to report since it was last asked.
     fn reports(&mut self) -> Vec<EngineReport>;
 }
@@ -123,8 +123,8 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::ports::EngineTrack;
-    use crate::state::{EntryId, PlayState, TrackRef};
+    use crate::ports::{ChainEntry, EngineTrack};
+    use crate::state::{EntryId, ParamValue, PlayState, SlotId, TrackRef};
 
     /// What the fakes on the control thread record, shared with the test.
     #[derive(Default)]
@@ -164,6 +164,29 @@ mod tests {
         fn position(&self) -> Option<(EntryId, u64)> {
             None
         }
+    }
+
+    impl PluginPort for ThreadedEngine {
+        fn prepare(
+            &mut self,
+            _ticket: u64,
+            _slot: SlotId,
+            _plugin: &str,
+            _params: &[ParamValue],
+            _state: Option<&[u8]>,
+        ) {
+        }
+        fn discard(&mut self, _slot: SlotId) {}
+        fn set_chain(&mut self, _chain: &[ChainEntry]) {}
+        fn set_slot_param(&mut self, _slot: SlotId, _index: u32, _value: ParamValue) {}
+        fn set_visualizer(&mut self, _plugin: Option<&str>, _params: &[ParamValue]) {}
+        fn set_visualizer_param(&mut self, _index: u32, _value: ParamValue) {}
+        fn set_decoder_params(&mut self, _plugin: &str, _params: &[ParamValue]) {}
+        fn set_decoder_enabled(&mut self, _plugin: &str, _enabled: bool) {}
+        fn set_decoder_preference(&mut self, _plugins: &[String]) {}
+        fn install(&mut self, _package: &std::path::Path) {}
+        fn remove(&mut self, _plugin: &str) {}
+        fn carry_on(&mut self) {}
     }
 
     impl PolledEngine for ThreadedEngine {

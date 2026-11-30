@@ -3,9 +3,9 @@
 //! The core never does slow work itself. It asks through these ports, the
 //! call returns at once, and the answer arrives later as a message.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::state::{EntryId, TrackRef};
+use crate::state::{EntryId, ParamValue, Plugins, SlotId, TrackRef};
 
 /// A track as the engine is asked to play it. The engine identifies it by
 /// the queue entry it is.
@@ -56,6 +56,96 @@ pub enum EngineReport {
     TrackFailed { entry: EntryId, reason: String },
     /// The last audio has been heard.
     EndOfAudio,
+    /// Something about plugins.
+    Plugin(PluginReport),
+}
+
+/// One slot of the chain as the engine is to run it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainEntry {
+    pub slot: SlotId,
+    pub bypassed: bool,
+}
+
+/// The instructions Playback Core gives about plugins: to the Plugin Host,
+/// and through it to the Audio Engine and the Visualization Host. None of
+/// them waits; what takes time is answered with a [`PluginReport`].
+///
+/// Parameter values are given in the order of the plugin's parameters.
+pub trait PluginPort {
+    /// Makes an instance of a DSP plugin ready for the current output
+    /// format, for a chain slot. Answered with [`PluginReport::Prepared`].
+    /// The instance is kept until it is put in the chain or discarded.
+    fn prepare(
+        &mut self,
+        ticket: u64,
+        slot: SlotId,
+        plugin: &str,
+        params: &[ParamValue],
+        state: Option<&[u8]>,
+    );
+    /// An instance made ready for `slot`, or being made ready, is not
+    /// wanted.
+    fn discard(&mut self, slot: SlotId);
+    /// Gives the engine the complete chain: its slots in order. Every slot
+    /// named has an instance, from `prepare` or already in the chain.
+    fn set_chain(&mut self, chain: &[ChainEntry]);
+    fn set_slot_param(&mut self, slot: SlotId, index: u32, value: ParamValue);
+    /// Chooses the visualizer that draws, or none.
+    fn set_visualizer(&mut self, plugin: Option<&str>, params: &[ParamValue]);
+    /// Changes a parameter of the visualizer that draws.
+    fn set_visualizer_param(&mut self, index: u32, value: ParamValue);
+    fn set_decoder_params(&mut self, plugin: &str, params: &[ParamValue]);
+    fn set_decoder_enabled(&mut self, plugin: &str, enabled: bool);
+    /// The decoders in the listener's order of preference.
+    fn set_decoder_preference(&mut self, plugins: &[String]);
+    /// Installs a plugin from a package file. Answered with
+    /// [`PluginReport::Scanned`] or [`PluginReport::InstallFailed`].
+    fn install(&mut self, package: &Path);
+    /// Removes an installed plugin. Answered with [`PluginReport::Scanned`]
+    /// or [`PluginReport::RemoveFailed`].
+    fn remove(&mut self, plugin: &str);
+    /// Resumes what was playing when the output device was reopened.
+    fn carry_on(&mut self);
+}
+
+/// What the Plugin Host, and the engine about plugins, report.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginReport {
+    /// The plugin directories have been looked through: at start, and after
+    /// a plugin was installed or removed.
+    Scanned(Plugins),
+    /// The answer to a `prepare`.
+    Prepared {
+        ticket: u64,
+        slot: SlotId,
+        result: Result<(), String>,
+    },
+    /// The engine took a slot's plugin out of service for how it behaved.
+    SlotFault {
+        slot: SlotId,
+        reason: String,
+    },
+    /// The state a slot's plugin saved, taken when its instance left the
+    /// chain.
+    SlotState {
+        slot: SlotId,
+        state: Vec<u8>,
+    },
+    /// The output device was opened again. The chain is empty and playback
+    /// is on hold until `carry_on`. When the format changed, every instance
+    /// made ready before is gone.
+    OutputReopened {
+        format_changed: bool,
+    },
+    InstallFailed {
+        package: PathBuf,
+        reason: String,
+    },
+    RemoveFailed {
+        plugin: String,
+        reason: String,
+    },
 }
 
 /// Requests to the Library, answered later with messages.

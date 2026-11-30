@@ -1,13 +1,15 @@
 //! Stand-ins for the Audio Engine and the Library, for tests.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
 use crate::core::{Command, Core};
-use crate::ports::{EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, Resolved};
-use crate::state::{Change, EntryId, TrackRef};
+use crate::ports::{
+    ChainEntry, EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
+};
+use crate::state::{Change, EntryId, ParamValue, SlotId, TrackRef};
 
 /// An instruction the fake engine was given.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +22,24 @@ pub enum Call {
     Stop,
     SetVolume(f32),
     SetMuted(bool),
+    Prepare {
+        slot: u64,
+        plugin: String,
+        params: Vec<ParamValue>,
+        state: Option<Vec<u8>>,
+    },
+    Discard(u64),
+    /// The chain's slots in order, each with its bypass switch.
+    SetChain(Vec<(u64, bool)>),
+    SetSlotParam(u64, u32, ParamValue),
+    SetVisualizer(Option<String>, Vec<ParamValue>),
+    SetVisualizerParam(u32, ParamValue),
+    SetDecoderParams(String, Vec<ParamValue>),
+    SetDecoderEnabled(String, bool),
+    SetDecoderPreference(Vec<String>),
+    Install(PathBuf),
+    Remove(String),
+    CarryOn,
 }
 
 /// What a test can see of the fakes and set on them.
@@ -34,6 +54,8 @@ pub struct Shared {
     pub expansions: Vec<(u64, Vec<PathBuf>)>,
     /// The expand requests the library was told are no longer wanted.
     pub cancelled: Vec<u64>,
+    /// The tickets of the requests to make a slot's instance ready.
+    pub prepares: Vec<(u64, SlotId)>,
 }
 
 #[derive(Clone, Default)]
@@ -86,6 +108,77 @@ impl EnginePort for FakeEngine {
 
     fn position(&self) -> Option<(EntryId, u64)> {
         self.shared.borrow().position
+    }
+}
+
+impl PluginPort for FakeEngine {
+    fn prepare(
+        &mut self,
+        ticket: u64,
+        slot: SlotId,
+        plugin: &str,
+        params: &[ParamValue],
+        state: Option<&[u8]>,
+    ) {
+        self.shared.borrow_mut().prepares.push((ticket, slot));
+        self.call(Call::Prepare {
+            slot: slot.0,
+            plugin: plugin.to_owned(),
+            params: params.to_vec(),
+            state: state.map(<[u8]>::to_vec),
+        });
+    }
+
+    fn discard(&mut self, slot: SlotId) {
+        self.call(Call::Discard(slot.0));
+    }
+
+    fn set_chain(&mut self, chain: &[ChainEntry]) {
+        self.call(Call::SetChain(
+            chain
+                .iter()
+                .map(|entry| (entry.slot.0, entry.bypassed))
+                .collect(),
+        ));
+    }
+
+    fn set_slot_param(&mut self, slot: SlotId, index: u32, value: ParamValue) {
+        self.call(Call::SetSlotParam(slot.0, index, value));
+    }
+
+    fn set_visualizer(&mut self, plugin: Option<&str>, params: &[ParamValue]) {
+        self.call(Call::SetVisualizer(
+            plugin.map(str::to_owned),
+            params.to_vec(),
+        ));
+    }
+
+    fn set_visualizer_param(&mut self, index: u32, value: ParamValue) {
+        self.call(Call::SetVisualizerParam(index, value));
+    }
+
+    fn set_decoder_params(&mut self, plugin: &str, params: &[ParamValue]) {
+        self.call(Call::SetDecoderParams(plugin.to_owned(), params.to_vec()));
+    }
+
+    fn set_decoder_enabled(&mut self, plugin: &str, enabled: bool) {
+        self.call(Call::SetDecoderEnabled(plugin.to_owned(), enabled));
+    }
+
+    fn set_decoder_preference(&mut self, plugins: &[String]) {
+        self.call(Call::SetDecoderPreference(plugins.to_vec()));
+    }
+
+    fn install(&mut self, package: &Path) {
+        self.call(Call::Install(package.to_owned()));
+    }
+
+    fn remove(&mut self, plugin: &str) {
+        self.call(Call::Remove(plugin.to_owned()));
+    }
+
+    fn carry_on(&mut self) {
+        self.call(Call::CarryOn);
     }
 }
 

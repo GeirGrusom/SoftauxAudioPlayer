@@ -10,6 +10,8 @@
 
 pub mod control;
 pub mod core;
+#[cfg(test)]
+mod plugin_tests;
 pub mod ports;
 #[cfg(test)]
 mod queue_tests;

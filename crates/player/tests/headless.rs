@@ -44,9 +44,14 @@ impl Setup {
     }
 
     /// Runs the player on `files`, gives it `commands` and then waits until
-    /// it has printed `until` before telling it to quit. Returns the lines
-    /// it printed about the transport.
-    fn run(&self, files: &[&str], commands: &str, until: &str) -> Vec<String> {
+    /// it has printed a line `done` accepts before telling it to quit.
+    /// Returns the lines it printed.
+    fn run_lines(
+        &self,
+        files: &[&str],
+        commands: &str,
+        done: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
         let mut player = Command::new(env!("CARGO_BIN_EXE_softaux-player"))
             .arg("--headless")
             .arg("--no-sound")
@@ -71,19 +76,41 @@ impl Setup {
                 }
             }
         });
-        let mut transport = Vec::new();
+        let mut lines = Vec::new();
         while let Ok(line) = lines_out.recv_timeout(Duration::from_secs(30)) {
-            if let Some(state) = line.strip_prefix("transport: ") {
-                transport.push(state.to_owned());
-                if state.starts_with(until) {
-                    break;
-                }
+            let last = done(&line);
+            lines.push(line);
+            if last {
+                break;
             }
         }
         stdin.write_all(b"quit\n").unwrap();
         drop(stdin);
         player.wait().unwrap();
-        transport
+        lines
+    }
+
+    /// As `run_lines`, for the lines about the transport: waits for one that
+    /// starts with `until`.
+    fn run(&self, files: &[&str], commands: &str, until: &str) -> Vec<String> {
+        let wanted = format!("transport: {until}");
+        self.run_lines(files, commands, |line| line.starts_with(&wanted))
+            .into_iter()
+            .filter_map(|line| line.strip_prefix("transport: ").map(str::to_owned))
+            .collect()
+    }
+
+    /// Puts a fixture plugin's package in the plugin directory.
+    fn with_plugin(self, fixture: Fixture) -> Self {
+        std::fs::write(
+            self.directory
+                .path()
+                .join("plugins")
+                .join(format!("{}.{PACKAGE_EXTENSION}", fixture.id())),
+            fixture.package(),
+        )
+        .unwrap();
+        self
     }
 }
 
@@ -179,5 +206,91 @@ fn next_command_moves_playback_to_the_second_file() {
     assert_eq!(
         transport.last().map(String::as_str),
         Some("playing entry=2 duration=0.50 seekable=true")
+    );
+}
+
+#[test]
+fn plugin_added_to_the_chain_becomes_active_with_its_default_values() {
+    let setup = Setup::new().with_plugin(Fixture::Gain);
+    let gain = Fixture::Gain.id();
+
+    let lines = setup.run_lines(&[], &format!("slot add {gain}\n"), |line| {
+        line.ends_with("=active")
+    });
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("chain: 1:{gain}[gain=1]=active").as_str())
+    );
+}
+
+#[test]
+fn parameter_set_from_the_command_line_is_brought_into_the_plugins_range() {
+    let setup = Setup::new().with_plugin(Fixture::Gain);
+    let gain = Fixture::Gain.id();
+
+    let lines = setup.run_lines(
+        &[],
+        &format!("slot add {gain}\nparam 1 gain 9.5\n"),
+        |line| line.ends_with("[gain=4]=active"),
+    );
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("chain: 1:{gain}[gain=4]=active").as_str())
+    );
+}
+
+#[test]
+fn package_installed_from_a_file_is_listed_among_the_plugins() {
+    let setup = Setup::new();
+    let package = setup.directory.path().join("downloaded.softaux-plugin");
+    std::fs::write(&package, Fixture::Gain.package()).unwrap();
+    let gain = Fixture::Gain.id();
+
+    let lines = setup.run_lines(&[], &format!("install {}\n", package.display()), |line| {
+        line.starts_with("plugins: ") && line.contains(gain)
+    });
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("plugins: {gain} {}", Fixture::PcmDecoder.id()).as_str())
+    );
+}
+
+#[test]
+fn file_that_is_not_a_package_is_refused_with_a_notice_naming_it() {
+    let setup = Setup::new();
+    let file = setup.directory.path().join("half-second.sxpcm");
+
+    let lines = setup.run_lines(&[], &format!("install {}\n", file.display()), |line| {
+        line.starts_with("notice: ")
+    });
+
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .starts_with("notice: PluginInstallFailed")
+            && lines.last().unwrap().contains("half-second.sxpcm"),
+        "the last line was {:?}",
+        lines.last()
+    );
+}
+
+#[test]
+fn slot_whose_plugin_is_uninstalled_stays_in_the_chain_as_missing() {
+    let setup = Setup::new().with_plugin(Fixture::Gain);
+    let gain = Fixture::Gain.id();
+
+    let lines = setup.run_lines(
+        &[],
+        &format!("slot add {gain}\nuninstall {gain}\n"),
+        |line| line.ends_with("=missing"),
+    );
+
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(format!("chain: 1:{gain}[gain=1]=missing").as_str())
     );
 }

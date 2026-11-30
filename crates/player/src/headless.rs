@@ -5,7 +5,9 @@
 //! Commands, one per line: `play`, `pause`, `toggle`, `stop`, `next`,
 //! `previous`, `seek SECONDS`, `entry NUMBER`, `remove NUMBER`, `clear`,
 //! `shuffle on|off`, `repeat off|all|one`, `volume 0..1`, `mute`, `unmute`,
-//! `quit`.
+//! `slot add PLUGIN`, `slot remove SLOT`, `slot bypass SLOT on|off`,
+//! `slot enable SLOT`, `param SLOT PARAM VALUE`, `install PACKAGE`,
+//! `uninstall PLUGIN`, `quit`.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -18,14 +20,15 @@ use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
 use softaux_playback_core::control::Control;
-use softaux_playback_core::core::{Command, Place};
-use softaux_playback_core::state::{Change, EntryId, Repeat, Transport};
+use softaux_playback_core::core::{Command, Place, PluginCommand, Target};
+use softaux_playback_core::state::{
+    ChainSlot, Change, EntryId, ParamValue, Repeat, SlotId, SlotStatus, Transport,
+};
 use softaux_plugin_host::engine as wasm_engine;
-use softaux_plugin_host::params;
 use softaux_plugin_host::sandbox::PluginRuntime;
 
-use crate::engine_adapter::EngineAdapter;
-use crate::plugins::{self, PluginPaths};
+use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup};
+use crate::plugins::{self, PluginPaths, Scan};
 use crate::resolver::FileResolver;
 
 pub struct Options {
@@ -66,6 +69,39 @@ fn parse(line: &str) -> Option<Command> {
         ("repeat", Some("all")) => Command::SetRepeat(Repeat::All),
         ("repeat", Some("one")) => Command::SetRepeat(Repeat::One),
         ("remove", Some(number)) => Command::Remove(vec![EntryId(number.parse().ok()?)]),
+        ("slot", Some("add")) => Command::Plugin(PluginCommand::AddSlot {
+            plugin: words.next()?.to_owned(),
+            at: None,
+        }),
+        ("slot", Some("remove")) => Command::Plugin(PluginCommand::RemoveSlot(SlotId(
+            words.next()?.parse().ok()?,
+        ))),
+        ("slot", Some("enable")) => Command::Plugin(PluginCommand::EnableSlot(SlotId(
+            words.next()?.parse().ok()?,
+        ))),
+        ("slot", Some("bypass")) => Command::Plugin(PluginCommand::SetBypassed {
+            slot: SlotId(words.next()?.parse().ok()?),
+            bypassed: words.next()? == "on",
+        }),
+        ("param", Some(slot)) => {
+            let param = words.next()?.to_owned();
+            let text = words.next()?;
+            // A number with a point is a float, one without an integer.
+            let value = if let Ok(toggle) = text.parse::<bool>() {
+                ParamValue::Toggle(toggle)
+            } else if text.contains('.') {
+                ParamValue::Number(text.parse().ok()?)
+            } else {
+                ParamValue::Integer(text.parse().ok()?)
+            };
+            Command::Plugin(PluginCommand::SetParam {
+                target: Target::Slot(SlotId(slot.parse().ok()?)),
+                param,
+                value,
+            })
+        }
+        ("install", Some(package)) => Command::Plugin(PluginCommand::Install(package.into())),
+        ("uninstall", Some(plugin)) => Command::Plugin(PluginCommand::Remove(plugin.to_owned())),
         ("mute", None) => Command::SetMuted(true),
         ("unmute", None) => Command::SetMuted(false),
         ("seek", Some(seconds)) => {
@@ -76,6 +112,39 @@ fn parse(line: &str) -> Option<Command> {
         _ => return None,
     };
     Some(command)
+}
+
+/// One line saying what the chain holds.
+fn describe_chain(chain: &[ChainSlot]) -> String {
+    let slots: Vec<String> = chain
+        .iter()
+        .map(|slot| {
+            let status = match &slot.status {
+                SlotStatus::Preparing => "preparing".to_owned(),
+                SlotStatus::Active => "active".to_owned(),
+                SlotStatus::Bypassed => "bypassed".to_owned(),
+                SlotStatus::SwitchedOff(reason) => format!("off({reason})"),
+                SlotStatus::Missing => "missing".to_owned(),
+            };
+            let params: Vec<String> = slot
+                .params
+                .iter()
+                .map(|(id, value)| match value {
+                    ParamValue::Number(number) => format!("{id}={number}"),
+                    ParamValue::Integer(integer) => format!("{id}={integer}"),
+                    ParamValue::Toggle(toggle) => format!("{id}={toggle}"),
+                    ParamValue::Choice(choice) => format!("{id}=#{choice}"),
+                })
+                .collect();
+            format!(
+                "{}:{}[{}]={status}",
+                slot.id.0,
+                slot.plugin,
+                params.join(",")
+            )
+        })
+        .collect();
+    slots.join(" ")
 }
 
 /// Runs until standard input ends or says `quit`. Returns an error message
@@ -89,33 +158,22 @@ pub fn run(
         PluginRuntime::new(wasm_engine::new().map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?,
     );
-    let loaded = plugins::load(&runtime, &options.plugins);
-    let extensions: Vec<String> = loaded
-        .decoders
-        .registry
-        .supported_extensions()
-        .into_keys()
-        .collect();
-    let _ = writeln!(output, "formats: {}", extensions.join(" "));
-
-    // A decoder's parameters are at their defaults until plugin configuration
-    // exists (SOFT-21).
-    let defaults: std::collections::HashMap<String, _> = loaded
-        .catalog
-        .iter()
-        .filter_map(|entry| match &entry.state {
-            softaux_plugin_host::catalog::EntryState::Validated(plugin) => Some((
-                plugin.manifest.id.clone(),
-                params::defaults(&plugin.manifest),
-            )),
-            softaux_plugin_host::catalog::EntryState::Failed(_) => None,
-        })
-        .collect();
-    let decoders = Arc::new(RwLock::new(loaded.decoders));
+    let workers = plugins::compile_workers(&runtime, &options.plugins);
+    // The plugins are found before anything can be played, so that the
+    // decoders are there for the first track.
+    let Scan {
+        plugins: found,
+        installed,
+        decoders,
+    } = plugins::scan(&options.plugins, &workers);
+    let decoders = Arc::new(RwLock::new(decoders));
+    let decoder_values: DecoderValues = Arc::default();
     let no_sound = options.no_sound;
+    let paths = options.plugins.clone();
 
     let (started, start_result) = std::sync::mpsc::channel();
     let control = Control::spawn(move |answers| {
+        let values = Arc::clone(&decoder_values);
         let engine = Engine::start(EngineConfig {
             host: if no_sound {
                 null_host()
@@ -124,9 +182,15 @@ pub fn run(
             },
             device: DeviceChoice::Default,
             idle_close: IDLE_CLOSE,
-            runtime,
-            decoders,
-            decoder_params: Arc::new(move |id| defaults.get(id).cloned().unwrap_or_default()),
+            runtime: Arc::clone(&runtime),
+            decoders: Arc::clone(&decoders),
+            decoder_params: Arc::new(move |id| {
+                values
+                    .read()
+                    .ok()
+                    .and_then(|values| values.get(id).cloned())
+                    .unwrap_or_default()
+            }),
             volume: 1.0,
             rendered_buffer: DEFAULT_BUFFER,
             block_frames: DEFAULT_BLOCK_FRAMES,
@@ -134,7 +198,20 @@ pub fn run(
         match engine {
             Ok(engine) => {
                 let _ = started.send(Ok(()));
-                Some((EngineAdapter::new(engine), FileResolver::start(answers)))
+                let setup = PluginSetup {
+                    runtime,
+                    paths,
+                    workers,
+                    decoders,
+                    decoder_values,
+                    installed,
+                    plugins: found,
+                    block_frames: DEFAULT_BLOCK_FRAMES,
+                };
+                Some((
+                    EngineAdapter::new(engine, setup),
+                    FileResolver::start(answers),
+                ))
             }
             Err(error) => {
                 let _ = started.send(Err(error.to_string()));
@@ -152,13 +229,42 @@ pub fn run(
         let mut last = None;
         for change in changes {
             let line = match change {
-                Change::Everything(state) => Some(describe(&state.transport)),
+                Change::Everything(state) => {
+                    let ids: Vec<&str> = state
+                        .plugins
+                        .installed
+                        .iter()
+                        .map(|plugin| plugin.id.as_str())
+                        .collect();
+                    let _ = writeln!(output, "plugins: {}", ids.join(" "));
+                    Some(describe(&state.transport))
+                }
                 Change::Transport(transport) => Some(describe(&transport)),
                 Change::Notice(notice) => {
                     let _ = writeln!(output, "notice: {notice:?}");
+                    let _ = output.flush();
                     None
                 }
-                Change::Queue(_) | Change::Output(_) => None,
+                Change::Chain(chain) => {
+                    let _ = writeln!(output, "chain: {}", describe_chain(&chain));
+                    let _ = output.flush();
+                    None
+                }
+                Change::Plugins(plugins) => {
+                    let ids: Vec<&str> = plugins
+                        .installed
+                        .iter()
+                        .map(|plugin| plugin.id.as_str())
+                        .collect();
+                    let _ = writeln!(output, "plugins: {}", ids.join(" "));
+                    let _ = output.flush();
+                    None
+                }
+                Change::Queue(_)
+                | Change::Output(_)
+                | Change::Visualizer(_)
+                | Change::Decoders(_)
+                | Change::Presets(_) => None,
             };
             // The position moves all the time; only a change of state is news.
             if let Some(line) = line

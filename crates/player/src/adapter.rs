@@ -1,0 +1,562 @@
+//! The Audio Engine and the Plugin Host as Playback Core sees them.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, RwLock};
+use std::thread;
+
+use softaux_audio_engine::chain::{ChainEvent, ChainUpdate, PreparedSlot, Retired, UpdateEntry};
+use softaux_audio_engine::decode::TrackRequest;
+use softaux_audio_engine::engine::{Engine, EngineEvent};
+use softaux_playback_core::control::PolledEngine;
+use softaux_playback_core::ports::{
+    ChainEntry, EnginePort, EngineReport, EngineTrack, PluginPort, PluginReport,
+};
+use softaux_playback_core::state::{EntryId, ParamValue, SlotId};
+use softaux_plugin_host::catalog::{Origin, load_package};
+use softaux_plugin_host::compile::CompileWorkers;
+use softaux_plugin_host::decoders::Decoders;
+use softaux_plugin_host::dsp::{DspInstance, DspTimeLimits, ParamChange, StreamConfig};
+use softaux_plugin_host::manifest::PluginKind;
+use softaux_plugin_host::package::PackageLimits;
+use softaux_plugin_host::sandbox::{InstanceConfig, MemoryPolicy, PluginRuntime};
+
+use crate::plugins::{self, Installed, PluginPaths, Scan, precompiled_beside};
+
+/// The current parameter values of every decoder, by plugin id, where the
+/// decode thread reads them.
+pub type DecoderValues = Arc<RwLock<HashMap<String, Vec<ParamValue>>>>;
+
+/// What the plugin side of the adapter is made of.
+pub struct PluginSetup {
+    pub runtime: Arc<PluginRuntime>,
+    pub paths: PluginPaths,
+    pub workers: Arc<CompileWorkers>,
+    /// The decoders the engine opens files with.
+    pub decoders: Arc<RwLock<Decoders>>,
+    pub decoder_values: DecoderValues,
+    /// What the scan at start found, apart from the decoders, which the
+    /// engine already has.
+    pub installed: HashMap<String, Installed>,
+    pub plugins: softaux_playback_core::state::Plugins,
+    /// The most frames the render thread passes a plugin at a time.
+    pub block_frames: usize,
+}
+
+/// A request to make an instance of a DSP plugin ready.
+struct PrepareRequest {
+    ticket: u64,
+    slot: SlotId,
+    /// Which output format the instance is for, counted in formats seen.
+    generation: u64,
+    installed: Installed,
+    stream: StreamConfig,
+    params: Vec<ParamValue>,
+    state: Option<Vec<u8>>,
+}
+
+/// What the workers send back to the control thread.
+enum Done {
+    Prepared {
+        ticket: u64,
+        slot: SlotId,
+        generation: u64,
+        result: Result<Box<PreparedSlot>, String>,
+    },
+    Scanned(Box<Scan>),
+    InstallFailed {
+        package: PathBuf,
+        reason: String,
+    },
+    RemoveFailed {
+        plugin: String,
+        reason: String,
+    },
+}
+
+/// Makes the instance a request asks for. Runs on the prepare worker.
+fn prepare(
+    request: &PrepareRequest,
+    runtime: &PluginRuntime,
+    workers: &CompileWorkers,
+    block_frames: usize,
+) -> Result<Box<PreparedSlot>, String> {
+    let limits = PackageLimits::default();
+    let installed = &request.installed;
+    let (plugin, component) =
+        load_package(&installed.package, &limits).map_err(|rejection| rejection.to_string())?;
+    let precompiled =
+        (installed.origin == Origin::Bundled).then(|| precompiled_beside(&installed.package));
+    let loaded = workers
+        .load(component, precompiled)
+        .recv()
+        .map_err(|_| "the compile workers have stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+    let config = InstanceConfig::for_plugin(
+        &plugin,
+        installed.package.clone(),
+        &MemoryPolicy::default(),
+        &limits,
+    );
+    let mut instance = DspInstance::prepare(
+        runtime,
+        &loaded.component,
+        config,
+        request.stream,
+        &request.params,
+        DspTimeLimits::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    if let Some(state) = &request.state {
+        // State the plugin no longer accepts is not a reason to do without
+        // the plugin: it starts from its parameter values.
+        let _ = instance.load_state(state);
+    }
+    Ok(Box::new(PreparedSlot::new(
+        request.slot.0,
+        instance,
+        request.stream.channels as usize,
+        block_frames,
+    )))
+}
+
+/// Passes Playback Core's instructions to the engine and the plugin host,
+/// and their events back as reports. A track is identified to the engine by
+/// the id of the queue entry it is, a chain slot by its slot id.
+pub struct EngineAdapter {
+    engine: Engine,
+    paths: PluginPaths,
+    workers: Arc<CompileWorkers>,
+    decoders: Arc<RwLock<Decoders>>,
+    decoder_values: DecoderValues,
+    installed: HashMap<String, Installed>,
+    /// Reports that are ready to be handed over.
+    reports: Vec<EngineReport>,
+    prepare_requests: Sender<PrepareRequest>,
+    done_sender: Sender<Done>,
+    done: Receiver<Done>,
+    /// Counts the output formats seen, so that an instance made for an
+    /// earlier one is recognised.
+    generation: u64,
+    /// Instances that are ready and not in the chain yet, by slot.
+    prepared: HashMap<u64, Box<PreparedSlot>>,
+    /// The slots the engine's chain holds, or has been sent.
+    in_chain: HashSet<u64>,
+    /// The chain as last asked for, kept while the engine has not taken it.
+    wanted_chain: Option<Vec<ChainEntry>>,
+}
+
+impl EngineAdapter {
+    pub fn new(engine: Engine, setup: PluginSetup) -> Self {
+        let (prepare_requests, requests) = mpsc::channel::<PrepareRequest>();
+        let (done_sender, done) = mpsc::channel();
+        {
+            let done = done_sender.clone();
+            let runtime = Arc::clone(&setup.runtime);
+            let workers = Arc::clone(&setup.workers);
+            let block_frames = setup.block_frames;
+            // The worker ends when the adapter, and with it the sender, is
+            // dropped.
+            let _worker = thread::Builder::new()
+                .name("prepare".into())
+                .spawn(move || {
+                    for request in requests {
+                        let result = prepare(&request, &runtime, &workers, block_frames);
+                        let sent = done.send(Done::Prepared {
+                            ticket: request.ticket,
+                            slot: request.slot,
+                            generation: request.generation,
+                            result,
+                        });
+                        if sent.is_err() {
+                            return;
+                        }
+                    }
+                });
+        }
+        Self {
+            engine,
+            paths: setup.paths,
+            workers: setup.workers,
+            decoders: setup.decoders,
+            decoder_values: setup.decoder_values,
+            installed: setup.installed,
+            // Playback Core is first told what is installed.
+            reports: vec![EngineReport::Plugin(PluginReport::Scanned(setup.plugins))],
+            prepare_requests,
+            done_sender,
+            done,
+            generation: 0,
+            prepared: HashMap::new(),
+            in_chain: HashSet::new(),
+            wanted_chain: None,
+        }
+    }
+
+    fn report(&mut self, report: PluginReport) {
+        self.reports.push(EngineReport::Plugin(report));
+    }
+
+    /// Looks through the plugin directories again, on a thread of its own,
+    /// after `change` has been made there.
+    fn rescan_after(&self, change: impl FnOnce() -> Result<(), Done> + Send + 'static) {
+        let paths = self.paths.clone();
+        let workers = Arc::clone(&self.workers);
+        let done = self.done_sender.clone();
+        let _ = thread::Builder::new()
+            .name("plugins".into())
+            .spawn(move || {
+                let outcome = match change() {
+                    Ok(()) => Done::Scanned(Box::new(plugins::scan(&paths, &workers))),
+                    Err(failed) => failed,
+                };
+                let _ = done.send(outcome);
+            });
+    }
+
+    /// Gives the engine the chain that is wanted, if it has not got it yet.
+    fn send_chain(&mut self) {
+        let Some(chain) = self.wanted_chain.take() else {
+            return;
+        };
+        let mut entries = Vec::with_capacity(chain.len());
+        for entry in &chain {
+            let id = entry.slot.0;
+            let slot = self.prepared.remove(&id);
+            // Every slot named has an instance: one made ready, or the one
+            // the chain already holds.
+            if slot.is_some() || self.in_chain.contains(&id) {
+                entries.push(UpdateEntry {
+                    id,
+                    bypassed: entry.bypassed,
+                    slot,
+                });
+            }
+        }
+        let ids: HashSet<u64> = entries.iter().map(|entry| entry.id).collect();
+        match self.engine.set_chain(Box::new(ChainUpdate { entries })) {
+            Ok(()) => self.in_chain = ids,
+            // The engine could not take it now. The instances are kept and
+            // the chain is sent again later.
+            Err(update) => {
+                for entry in update.entries {
+                    if let Some(slot) = entry.slot {
+                        self.prepared.insert(entry.id, slot);
+                    }
+                }
+                self.wanted_chain = Some(chain);
+            }
+        }
+    }
+
+    /// Takes back what the engine's chain has let go of. A slot that left
+    /// the chain is asked for the state its plugin wants kept.
+    fn collect_retired(&mut self, keep: bool) {
+        for retired in self.engine.take_retired() {
+            match retired {
+                Retired::Slot(slot) if keep => {
+                    self.prepared.insert(slot.id, slot);
+                }
+                Retired::Slot(mut slot) => {
+                    if let Ok(state) = slot.instance_mut().save_state() {
+                        self.report(PluginReport::SlotState {
+                            slot: SlotId(slot.id),
+                            state,
+                        });
+                    }
+                }
+                Retired::Update(_) => {}
+            }
+        }
+    }
+
+    fn worker_results(&mut self) {
+        while let Ok(done) = self.done.try_recv() {
+            match done {
+                Done::Prepared {
+                    ticket,
+                    slot,
+                    generation,
+                    result,
+                } => {
+                    // An instance for a format that is no longer the
+                    // output's is of no use, and nobody waits for it.
+                    if generation != self.generation {
+                        continue;
+                    }
+                    let result = result.map(|prepared| {
+                        self.prepared.insert(slot.0, prepared);
+                    });
+                    self.report(PluginReport::Prepared {
+                        ticket,
+                        slot,
+                        result,
+                    });
+                }
+                Done::Scanned(scan) => {
+                    let Scan {
+                        plugins,
+                        installed,
+                        decoders,
+                    } = *scan;
+                    if let Ok(mut current) = self.decoders.write() {
+                        *current = decoders;
+                    }
+                    self.installed = installed;
+                    self.report(PluginReport::Scanned(plugins));
+                }
+                Done::InstallFailed { package, reason } => {
+                    self.report(PluginReport::InstallFailed { package, reason });
+                }
+                Done::RemoveFailed { plugin, reason } => {
+                    self.report(PluginReport::RemoveFailed { plugin, reason });
+                }
+            }
+        }
+    }
+}
+
+fn request(track: EngineTrack) -> TrackRequest {
+    TrackRequest {
+        id: track.entry.0,
+        path: track.path,
+        subsong: track.subsong,
+        start_frame: 0,
+    }
+}
+
+impl EnginePort for EngineAdapter {
+    fn play(&mut self, track: EngineTrack) {
+        self.engine.play(request(track));
+    }
+
+    fn set_next(&mut self, track: Option<EngineTrack>) {
+        self.engine.set_next(track.map(request));
+    }
+
+    fn pause(&mut self) {
+        self.engine.pause();
+    }
+
+    fn resume(&mut self) {
+        self.engine.resume();
+    }
+
+    fn seek(&mut self, frames: u64) {
+        self.engine.seek(frames);
+    }
+
+    fn stop(&mut self) {
+        self.engine.stop();
+    }
+
+    fn set_volume(&mut self, volume: f32) {
+        self.engine.set_volume(volume);
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        self.engine.set_muted(muted);
+    }
+
+    fn sample_rate(&self) -> Option<u32> {
+        self.engine.format().map(|format| format.sample_rate)
+    }
+
+    fn position(&self) -> Option<(EntryId, u64)> {
+        self.engine
+            .position()
+            .map(|(track, frames)| (EntryId(track), frames))
+    }
+}
+
+impl PluginPort for EngineAdapter {
+    fn prepare(
+        &mut self,
+        ticket: u64,
+        slot: SlotId,
+        plugin: &str,
+        params: &[ParamValue],
+        state: Option<&[u8]>,
+    ) {
+        let refuse = |adapter: &mut Self, reason: &str| {
+            adapter.report(PluginReport::Prepared {
+                ticket,
+                slot,
+                result: Err(reason.to_owned()),
+            });
+        };
+        let Some(installed) = self
+            .installed
+            .get(plugin)
+            .filter(|installed| installed.plugin.manifest.kind == PluginKind::Dsp)
+            .cloned()
+        else {
+            return refuse(self, "the plugin is not installed");
+        };
+        let Some(format) = self.engine.format() else {
+            return refuse(self, "there is no output device");
+        };
+        let sent = self.prepare_requests.send(PrepareRequest {
+            ticket,
+            slot,
+            generation: self.generation,
+            installed,
+            stream: StreamConfig {
+                sample_rate: format.sample_rate,
+                channels: u32::from(format.channels),
+                max_block_frames: self.block_frames() as u32,
+            },
+            params: params.to_vec(),
+            state: state.map(<[u8]>::to_vec),
+        });
+        if sent.is_err() {
+            refuse(self, "the prepare worker has stopped");
+        }
+    }
+
+    fn discard(&mut self, slot: SlotId) {
+        self.prepared.remove(&slot.0);
+    }
+
+    fn set_chain(&mut self, chain: &[ChainEntry]) {
+        self.wanted_chain = Some(chain.to_vec());
+        self.send_chain();
+    }
+
+    fn set_slot_param(&mut self, slot: SlotId, index: u32, value: ParamValue) {
+        self.engine.set_param(
+            slot.0,
+            ParamChange {
+                param: index,
+                value,
+                offset: 0,
+            },
+        );
+    }
+
+    // The Visualization Host takes these over (SOFT-27).
+    fn set_visualizer(&mut self, _plugin: Option<&str>, _params: &[ParamValue]) {}
+
+    fn set_visualizer_param(&mut self, _index: u32, _value: ParamValue) {}
+
+    fn set_decoder_params(&mut self, plugin: &str, params: &[ParamValue]) {
+        // Read by the decode thread when it next opens a file.
+        if let Ok(mut values) = self.decoder_values.write() {
+            values.insert(plugin.to_owned(), params.to_vec());
+        }
+    }
+
+    fn set_decoder_enabled(&mut self, plugin: &str, enabled: bool) {
+        if let Ok(mut decoders) = self.decoders.write() {
+            decoders.registry.set_enabled(plugin, enabled);
+        }
+    }
+
+    fn set_decoder_preference(&mut self, plugins: &[String]) {
+        if let Ok(mut decoders) = self.decoders.write() {
+            decoders.registry.set_preference(plugins.to_vec());
+        }
+    }
+
+    fn install(&mut self, package: &Path) {
+        let paths = self.paths.clone();
+        let package = package.to_owned();
+        self.rescan_after(move || {
+            plugins::install(&paths, &package)
+                .map_err(|reason| Done::InstallFailed { package, reason })
+        });
+    }
+
+    fn remove(&mut self, plugin: &str) {
+        let Some(installed) = self.installed.get(plugin).cloned() else {
+            return;
+        };
+        let plugin = plugin.to_owned();
+        self.rescan_after(move || {
+            plugins::remove(&installed).map_err(|reason| Done::RemoveFailed { plugin, reason })
+        });
+    }
+
+    fn carry_on(&mut self) {
+        self.engine.carry_on();
+    }
+}
+
+impl EngineAdapter {
+    fn block_frames(&self) -> usize {
+        softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES
+    }
+}
+
+impl PolledEngine for EngineAdapter {
+    fn reports(&mut self) -> Vec<EngineReport> {
+        for event in self.engine.poll() {
+            match event {
+                EngineEvent::TrackOpened { track, info, .. } => {
+                    self.reports.push(EngineReport::TrackOpened {
+                        entry: EntryId(track),
+                        frames: info.frames,
+                        sample_rate: info.sample_rate,
+                        seekable: info.seekable,
+                    });
+                }
+                EngineEvent::TrackStarted { track, position } => {
+                    self.reports.push(EngineReport::TrackStarted {
+                        entry: EntryId(track),
+                        position,
+                    });
+                }
+                EngineEvent::TrackBoundary { from, to } => {
+                    self.reports.push(EngineReport::TrackBoundary {
+                        from: EntryId(from),
+                        to: EntryId(to),
+                    });
+                }
+                EngineEvent::TrackFailed { track, failure, .. } => {
+                    self.reports.push(EngineReport::TrackFailed {
+                        entry: EntryId(track),
+                        reason: failure.to_string(),
+                    });
+                }
+                EngineEvent::EndOfAudio => self.reports.push(EngineReport::EndOfAudio),
+                EngineEvent::Chain(ChainEvent::SlotFailed { id, failure }) => {
+                    self.report(PluginReport::SlotFault {
+                        slot: SlotId(id),
+                        reason: failure.to_string(),
+                    });
+                }
+                EngineEvent::Chain(ChainEvent::SlotSwitchedOff { id, reason }) => {
+                    self.report(PluginReport::SlotFault {
+                        slot: SlotId(id),
+                        reason: format!("{reason:?}"),
+                    });
+                }
+                EngineEvent::OutputReopened { format_changed, .. } => {
+                    // The new pipeline's chain is empty. With the format
+                    // unchanged the instances go back into it as they are.
+                    self.wanted_chain = None;
+                    self.in_chain.clear();
+                    if format_changed {
+                        self.generation += 1;
+                        self.prepared.clear();
+                    }
+                    self.collect_retired(!format_changed);
+                    self.report(PluginReport::OutputReopened { format_changed });
+                }
+                // Reported to the listener once the user interface shows
+                // them (SOFT-31).
+                EngineEvent::Chain(ChainEvent::BlockSilenced { .. })
+                | EngineEvent::Underrun { .. }
+                | EngineEvent::Recovered
+                | EngineEvent::Device(_)
+                | EngineEvent::DeviceUnavailable { .. } => {}
+            }
+        }
+        self.collect_retired(false);
+        self.worker_results();
+        // A chain the engine could not take before is offered again.
+        self.send_chain();
+        std::mem::take(&mut self.reports)
+    }
+}
