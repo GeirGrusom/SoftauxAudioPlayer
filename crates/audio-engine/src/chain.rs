@@ -164,6 +164,30 @@ pub enum SwitchOffReason {
     UnusableOutput(BlockOutcome),
 }
 
+/// The reason as the listener is told it.
+impl std::fmt::Display for SwitchOffReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OverBudget { load } => write!(
+                formatter,
+                "it is slower than real time: a block takes {:.0} % of the time it lasts",
+                load * 100.0
+            ),
+            Self::UnusableOutput(BlockOutcome::SilencedNonFinite { samples }) => write!(
+                formatter,
+                "it kept returning samples that are not numbers, {samples} of them in the last block"
+            ),
+            Self::UnusableOutput(BlockOutcome::SilencedWrongLength { returned }) => write!(
+                formatter,
+                "it kept returning blocks of the wrong length, the last of {returned} samples"
+            ),
+            Self::UnusableOutput(BlockOutcome::Processed) => {
+                write!(formatter, "its output could not be used")
+            }
+        }
+    }
+}
+
 /// What the chain reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChainEvent {
@@ -361,6 +385,26 @@ impl Chain {
         self.finish_update_if_faded();
     }
 
+    /// Brings every fade to its end at once, and with it the update being
+    /// applied. For when no audio is passing through the chain: a fade is
+    /// there to join what is heard before an edit to what is heard after,
+    /// and with nothing heard there is nothing to join. Without this, an
+    /// edit made while stopped would fade in over the start of the next
+    /// track.
+    pub fn settle(&mut self) {
+        // Slots fade out, the chain is rearranged, and slots fade in.
+        for _ in 0..2 {
+            for slot in &mut self.slots {
+                slot.state = match slot.state {
+                    State::FadingIn { .. } => State::Wet,
+                    State::FadingOut { .. } => State::Dry,
+                    settled => settled,
+                };
+            }
+            self.finish_update_if_faded();
+        }
+    }
+
     /// The second step of an update, once no slot is fading out any more:
     /// puts the slots in their new order, with new ones added and departed
     /// ones handed back.
@@ -472,7 +516,14 @@ impl Chain {
                     .instance
                     .process(block, &prepared.changes, call_limit);
                 let load = start.elapsed().as_secs_f32() / block_seconds;
-                prepared.load += (load - prepared.load) * LOAD_SMOOTHING;
+                // The first measurement stands as it is. Smoothed up from
+                // nothing, a plugin that is too slow from its first block
+                // would look quick for its first few.
+                prepared.load = if prepared.load == 0.0 {
+                    load
+                } else {
+                    prepared.load + (load - prepared.load) * LOAD_SMOOTHING
+                };
                 prepared.slow_blocks = if load > 1.0 {
                     prepared.slow_blocks + 1
                 } else {
@@ -812,6 +863,57 @@ mod tests {
             .map(|frame| wet[frame] * fade_in(frame) + dry[frame] * (1.0 - fade_in(frame)))
             .collect();
         assert_eq!(output, expected);
+    }
+
+    #[test]
+    fn slot_entering_a_chain_that_is_settled_outputs_what_its_plugin_produces_from_the_first_frame()
+    {
+        let mut rig = rig();
+        let slot = rig.gain_slot(1, 0.5);
+        rig.apply(vec![entry(1, false, Some(slot))]);
+
+        rig.chain.settle();
+
+        assert_eq!(rig.run(&signal(600)), gain::reference(&signal(600), 1, 0.5));
+    }
+
+    #[test]
+    fn slot_leaving_a_chain_that_is_settled_is_handed_back_at_once() {
+        let mut rig = rig();
+        let slot = rig.gain_slot(1, 0.5);
+        rig.apply(vec![entry(1, false, Some(slot))]);
+        rig.run(&signal(2000));
+        rig.apply(Vec::new());
+
+        rig.chain.settle();
+
+        assert_eq!(rig.run(&signal(600)), signal(600));
+    }
+
+    #[test]
+    fn reason_for_a_plugin_slower_than_real_time_says_how_much_of_a_blocks_time_it_takes() {
+        assert_eq!(
+            SwitchOffReason::OverBudget { load: 1.37 }.to_string(),
+            "it is slower than real time: a block takes 137 % of the time it lasts"
+        );
+    }
+
+    #[test]
+    fn reason_for_samples_that_are_not_numbers_says_how_many_the_last_block_had() {
+        assert_eq!(
+            SwitchOffReason::UnusableOutput(BlockOutcome::SilencedNonFinite { samples: 2048 })
+                .to_string(),
+            "it kept returning samples that are not numbers, 2048 of them in the last block"
+        );
+    }
+
+    #[test]
+    fn reason_for_blocks_of_the_wrong_length_says_how_long_the_last_was() {
+        assert_eq!(
+            SwitchOffReason::UnusableOutput(BlockOutcome::SilencedWrongLength { returned: 2047 })
+                .to_string(),
+            "it kept returning blocks of the wrong length, the last of 2047 samples"
+        );
     }
 
     #[test]

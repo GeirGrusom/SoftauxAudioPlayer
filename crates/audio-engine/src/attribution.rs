@@ -36,7 +36,19 @@ pub struct UnderrunEvidence<'a> {
     /// The decoder of the playing track, if it has been reported as slower
     /// than real time.
     pub slow_decoder: Option<&'a str>,
+    /// A slot that was taken out of the chain for being too slow so lately
+    /// that the buffer it emptied has not had time to fill again, with the
+    /// share of real time it took.
+    pub lately_too_slow: Option<(u64, f32)>,
 }
+
+/// The share of real time from which a chain is taken to be the cause of an
+/// underrun that happens while there is decoded audio for it to work on. A
+/// chain this heavy leaves the render thread no room: its load is measured
+/// smoothed and from inside the plugin calls, so a chain a little slower
+/// than real time can show as a little under 1 at the moment the buffer
+/// runs dry.
+pub const HEAVY_CHAIN: f32 = 0.8;
 
 /// Works out what an underrun is put down to.
 pub fn attribute(evidence: &UnderrunEvidence<'_>) -> UnderrunCause {
@@ -44,6 +56,21 @@ pub fn attribute(evidence: &UnderrunEvidence<'_>) -> UnderrunCause {
     // else is going on.
     if evidence.chain.total >= 1.0
         && let Some((slot, load)) = evidence.chain.slowest
+    {
+        return UnderrunCause::Plugin { slot, load };
+    }
+    // So is a chain that takes nearly all of real time, when audio was
+    // there for it to render.
+    if !evidence.waiting_for_decoder
+        && evidence.chain.total >= HEAVY_CHAIN
+        && let Some((slot, load)) = evidence.chain.slowest
+    {
+        return UnderrunCause::Plugin { slot, load };
+    }
+    // And a plugin that has just been switched off for being too slow
+    // still has the buffer it emptied to answer for.
+    if !evidence.waiting_for_decoder
+        && let Some((slot, load)) = evidence.lately_too_slow
     {
         return UnderrunCause::Plugin { slot, load };
     }
@@ -70,7 +97,18 @@ mod tests {
             chain: ChainLoad { total, slowest },
             waiting_for_decoder: false,
             slow_decoder: None,
+            lately_too_slow: None,
         }
+    }
+
+    #[test]
+    fn underrun_just_after_a_slot_was_switched_off_for_slowness_is_put_down_to_that_slot() {
+        let cause = attribute(&UnderrunEvidence {
+            lately_too_slow: Some((7, 1.3)),
+            ..evidence(0.0, None)
+        });
+
+        assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.3 });
     }
 
     #[test]
@@ -78,6 +116,31 @@ mod tests {
         let cause = attribute(&evidence(1.4, Some((7, 1.2))));
 
         assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.2 });
+    }
+
+    #[test]
+    fn chain_taking_nearly_all_of_real_time_with_audio_to_render_puts_the_underrun_down_to_its_slowest_slot()
+     {
+        let cause = attribute(&evidence(0.93, Some((7, 0.9))));
+
+        assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 0.9 });
+    }
+
+    #[test]
+    fn chain_taking_nearly_all_of_real_time_while_waiting_for_a_slow_decoder_puts_the_underrun_down_to_the_decoder()
+     {
+        let cause = attribute(&UnderrunEvidence {
+            waiting_for_decoder: true,
+            slow_decoder: Some("org.example.flac"),
+            ..evidence(0.93, Some((7, 0.9)))
+        });
+
+        assert_eq!(
+            cause,
+            UnderrunCause::Decoder {
+                decoder: "org.example.flac".into()
+            }
+        );
     }
 
     #[test]

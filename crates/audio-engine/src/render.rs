@@ -200,6 +200,10 @@ struct Renderer {
     /// The device callback is to be told that audio is flowing, once the
     /// first block after a track start has been written.
     announce_audio: bool,
+    /// No audio has gone through the chain since it was last empty: before
+    /// the first track, after the end of a stream, and after a flush. An
+    /// edit of the chain then takes effect at once, without fades.
+    at_rest: bool,
     /// Frames taken from the decoded-audio buffer.
     frames_consumed: u64,
     /// Frames of tail rendered so far, in total: by how much the rendered
@@ -241,6 +245,7 @@ impl Renderer {
             ahead: VecDeque::with_capacity(MARKERS_AHEAD),
             frames_discarded: 0,
             announce_audio: false,
+            at_rest: true,
             frames_consumed: 0,
             tail_frames_rendered: 0,
             ends_at: None,
@@ -283,6 +288,9 @@ impl Renderer {
         if !self.chain.is_updating() && !self.held.is_empty() {
             let update = self.held.remove(0);
             self.chain.apply(update);
+            if self.at_rest {
+                self.chain.settle();
+            }
             self.publish_latency();
         }
         true
@@ -352,6 +360,7 @@ impl Renderer {
         // Markers from before the flush refer to audio that is gone.
         self.ahead.drain(..=index);
         self.chain.reset();
+        self.rest();
         self.ends_at = None;
         self.tail_remaining = None;
         self.was_filled = false;
@@ -402,6 +411,7 @@ impl Renderer {
         self.status.decoded_frames.store(available as u64, Relaxed);
         let frames = if available > 0 {
             let frames = available.min(self.block_frames);
+            self.at_rest = false;
             self.read_decoded(frames);
             self.frames_consumed += frames as u64;
             frames
@@ -455,7 +465,16 @@ impl Renderer {
     }
 
     /// Reports the end of the stream, once.
+    /// Notes that the chain is empty of audio, and ends the fades of an
+    /// edit that was in hand.
+    fn rest(&mut self) {
+        self.at_rest = true;
+        self.chain.settle();
+        self.publish_latency();
+    }
+
     fn finish_stream(&mut self) {
+        self.rest();
         self.ends_at = None;
         self.tail_remaining = None;
         self.was_filled = false;
@@ -700,6 +719,22 @@ mod tests {
         rig.feed(&frames);
 
         assert_eq!(rig.read(2000), frames);
+    }
+
+    #[test]
+    fn slot_added_before_any_audio_processes_the_audio_from_its_first_frame() {
+        let mut rig = rig(MONO);
+        let slot = rig.gain_slot(1, 0.5);
+        rig.set_chain(vec![UpdateEntry {
+            id: 1,
+            bypassed: false,
+            slot: Some(slot),
+        }]);
+        let input = signal(2000);
+
+        rig.feed(&input);
+
+        assert_eq!(rig.read(2000), gain::reference(&input, 1, 0.5));
     }
 
     #[test]

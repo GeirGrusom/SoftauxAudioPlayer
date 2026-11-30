@@ -34,6 +34,8 @@ pub(super) struct NullHost {
 #[derive(Debug, Clone, Default)]
 pub struct Recording {
     samples: Arc<Mutex<Vec<f32>>>,
+    /// When the device took each block, in order.
+    taken: Arc<Mutex<Vec<Instant>>>,
 }
 
 impl Recording {
@@ -54,9 +56,27 @@ impl Recording {
             .unwrap_or_default()
     }
 
-    fn take_in(&self, block: &[f32]) {
+    /// When the device took the sample at this place in the recording:
+    /// when it took the block the sample is in, and the sample's place in
+    /// the block after that.
+    pub fn taken_at(&self, sample: usize) -> Option<Instant> {
+        let block_samples = BLOCK_FRAMES * usize::from(FORMAT.channels);
+        let taken = *self.taken.lock().ok()?.get(sample / block_samples)?;
+        let frames_in = (sample % block_samples) / usize::from(FORMAT.channels);
+        Some(
+            taken
+                + Duration::from_micros(
+                    frames_in as u64 * 1_000_000 / u64::from(FORMAT.sample_rate),
+                ),
+        )
+    }
+
+    fn take_in(&self, block: &[f32], at: Instant) {
         if let Ok(mut samples) = self.samples.lock() {
             samples.extend_from_slice(block);
+        }
+        if let Ok(mut taken) = self.taken.lock() {
+            taken.push(at);
         }
     }
 }
@@ -116,6 +136,7 @@ impl AudioHost for NullHost {
                     let mut buffer = vec![0.0f32; BLOCK_FRAMES * usize::from(FORMAT.channels)];
                     let mut due = Instant::now();
                     while !stop.load(Relaxed) {
+                        let taken = Instant::now();
                         render.render(
                             OutputBuffer::F32(&mut buffer),
                             CallbackTiming {
@@ -126,7 +147,7 @@ impl AudioHost for NullHost {
                         // This thread stands in for a device, and keeping
                         // what it took is the device's side of the callback.
                         if let Some(record) = &record {
-                            record.take_in(&buffer);
+                            record.take_in(&buffer, taken);
                         }
                         // Paced by the clock, not by how long a block took.
                         due += block;

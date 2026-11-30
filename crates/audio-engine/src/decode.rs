@@ -12,8 +12,9 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -143,7 +144,91 @@ pub enum StreamMarker {
 pub type DecoderParams = Arc<dyn Fn(&str) -> Vec<ParamValue> + Send + Sync>;
 
 /// What the decode thread works with.
+/// How far a decoder may fall behind the audio it has produced before it is
+/// taken to be slower than real time. A healthy decoder's first call is
+/// behind by as long as the call takes.
+const BEHIND_ALLOWED: Duration = Duration::from_millis(50);
+
+/// What the decode thread says about the decoder it is running, as it goes.
+/// It is read when the output runs dry, to say whether the decoder is why:
+/// also a decoder that has hung in a call, or has not run for long enough
+/// to be judged by [`DecodeEvent::DecoderSlow`].
+#[derive(Debug)]
+pub struct DecodeProgress {
+    /// The decoder of the track being decoded; none between tracks.
+    decoder: Mutex<Option<String>>,
+    /// Time spent in the calls made for that track that have returned, and
+    /// how long the audio they produced lasts, in microseconds.
+    decode_micros: AtomicU64,
+    audio_micros: AtomicU64,
+    /// When the call in progress began, in microseconds since `since`, plus
+    /// one. Zero when the decoder is not being called.
+    call_began: AtomicU64,
+    since: Instant,
+}
+
+impl Default for DecodeProgress {
+    fn default() -> Self {
+        Self {
+            decoder: Mutex::new(None),
+            decode_micros: AtomicU64::new(0),
+            audio_micros: AtomicU64::new(0),
+            call_began: AtomicU64::new(0),
+            since: Instant::now(),
+        }
+    }
+}
+
+impl DecodeProgress {
+    fn micros(time: Duration) -> u64 {
+        u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
+    }
+
+    fn track_opened(&self, decoder: &str) {
+        self.decode_micros.store(0, Relaxed);
+        self.audio_micros.store(0, Relaxed);
+        if let Ok(mut current) = self.decoder.lock() {
+            *current = Some(decoder.to_owned());
+        }
+    }
+
+    fn track_closed(&self) {
+        if let Ok(mut current) = self.decoder.lock() {
+            *current = None;
+        }
+    }
+
+    fn call_begins(&self) {
+        self.call_began
+            .store(Self::micros(self.since.elapsed()) + 1, Relaxed);
+    }
+
+    /// The call has returned. The times are the track's totals.
+    fn call_ended(&self, decode_time: Duration, audio_time: Duration) {
+        self.decode_micros.store(Self::micros(decode_time), Relaxed);
+        self.audio_micros.store(Self::micros(audio_time), Relaxed);
+        self.call_began.store(0, Relaxed);
+    }
+
+    /// The decoder being run, when by what is known now it is what audio is
+    /// being waited for: the call in progress has lasted longer than is
+    /// allowed for, or with that call counted the decoder has taken longer
+    /// than the audio it has produced lasts.
+    pub fn slow_decoder(&self) -> Option<String> {
+        let decoder = self.decoder.lock().ok()?.clone()?;
+        let in_call = match self.call_began.load(Relaxed) {
+            0 => 0,
+            began => (Self::micros(self.since.elapsed()) + 1).saturating_sub(began),
+        };
+        let spent = self.decode_micros.load(Relaxed) + in_call;
+        let allowed = self.audio_micros.load(Relaxed) + Self::micros(BEHIND_ALLOWED);
+        (in_call > Self::micros(BEHIND_ALLOWED) || spent > allowed).then_some(decoder)
+    }
+}
+
 pub struct DecodeSetup {
+    /// Where the thread says how the decoder it runs is doing.
+    pub progress: Arc<DecodeProgress>,
     pub runtime: Arc<PluginRuntime>,
     pub decoders: Arc<RwLock<Decoders>>,
     pub params: DecoderParams,
@@ -370,6 +455,9 @@ impl Worker {
         match &track {
             Some(open) => {
                 self.stream_ended = false;
+                // The track that follows may have been opened long before:
+                // it is from here on that its decoder is the one being run.
+                self.setup.progress.track_opened(&open.decoder);
                 self.marker(StreamMarker::TrackStart {
                     at_frame: self.frames_written,
                     track: open.track,
@@ -390,6 +478,7 @@ impl Worker {
     /// Ends the current track where the stream now stands.
     fn end_current(&mut self) {
         if let Some(ended) = self.current.take() {
+            self.setup.progress.track_closed();
             self.marker(StreamMarker::TrackEnd {
                 at_frame: self.frames_written,
                 track: ended.track,
@@ -519,8 +608,21 @@ impl Worker {
             return;
         };
         let start = Instant::now();
+        self.setup.progress.call_begins();
         let result = open.instance.decode(DECODE_FRAMES);
         open.decode_time += start.elapsed();
+        if let Ok(block) = &result {
+            let frames = block.len() as u64 / u64::from(open.source_channels.max(1));
+            let audio =
+                Duration::from_micros(frames * 1_000_000 / u64::from(open.source_rate.max(1)));
+            self.setup
+                .progress
+                .call_ended(open.decode_time, open.audio_time + audio);
+        } else {
+            self.setup
+                .progress
+                .call_ended(open.decode_time, open.audio_time);
+        }
 
         let event = match result {
             Ok(block) if block.is_empty() => Some(DecodeEvent::TrackDecoded { track: open.track }),
@@ -543,6 +645,8 @@ impl Worker {
                 // What it produced until now is kept and plays out.
                 open.converter.finish(&mut self.pending);
                 self.current_done = true;
+                // The decoder has no more to do.
+                self.setup.progress.track_closed();
                 self.event(event);
             }
             None => self.judge_speed(),
@@ -566,6 +670,55 @@ impl Worker {
             };
             self.event(event);
         }
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn decoder_that_took_longer_than_the_audio_it_produced_lasts_is_named_as_slow() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+
+        progress.call_ended(Duration::from_millis(900), Duration::from_millis(400));
+
+        assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
+    }
+
+    #[test]
+    fn decoder_that_has_been_in_one_call_for_longer_than_allowed_is_named_as_slow() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+        // It was quick until now: a second of audio in a millisecond.
+        progress.call_ended(Duration::from_millis(1), Duration::from_secs(1));
+        progress.call_begins();
+
+        thread::sleep(BEHIND_ALLOWED + Duration::from_millis(20));
+
+        assert_eq!(progress.slow_decoder().as_deref(), Some("org.example.flac"));
+    }
+
+    #[test]
+    fn decoder_that_keeps_ahead_of_the_audio_it_produces_is_named_by_nobody() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+
+        progress.call_ended(Duration::from_millis(40), Duration::from_millis(4000));
+
+        assert_eq!(progress.slow_decoder(), None);
+    }
+
+    #[test]
+    fn decoder_of_a_track_that_has_been_closed_is_named_by_nobody() {
+        let progress = DecodeProgress::default();
+        progress.track_opened("org.example.flac");
+        progress.call_ended(Duration::from_millis(900), Duration::from_millis(400));
+
+        progress.track_closed();
+
+        assert_eq!(progress.slow_decoder(), None);
     }
 }
 
@@ -664,6 +817,7 @@ mod tests {
         let (events_in, events) = mpsc::channel();
         let faulty_params = options.faulty_params;
         let thread = spawn(DecodeSetup {
+            progress: Arc::default(),
             runtime,
             decoders: Arc::new(RwLock::new(decoders)),
             params: Arc::new(move |id| {

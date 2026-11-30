@@ -853,7 +853,7 @@ impl PolledEngine for EngineAdapter {
                 EngineEvent::Chain(ChainEvent::SlotSwitchedOff { id, reason }) => {
                     self.report(PluginReport::SlotFault {
                         slot: SlotId(id),
-                        reason: format!("{reason:?}"),
+                        reason: reason.to_string(),
                     });
                 }
                 EngineEvent::OutputReopened { format_changed, .. } => {

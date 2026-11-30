@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use softaux_platform::audio_device::{
     AudioHost, DeviceChoice, DeviceError, DeviceInfo, StreamCallbacks, StreamProblem,
@@ -37,13 +37,13 @@ use softaux_platform::audio_device::{
 use softaux_plugin_host::decoder::SourceInfo;
 use softaux_plugin_host::decoders::Decoders;
 use softaux_plugin_host::dsp::ParamChange;
-use softaux_plugin_host::sandbox::PluginRuntime;
+use softaux_plugin_host::sandbox::{Failure, PluginRuntime};
 
 use crate::attribution::{UnderrunCause, UnderrunEvidence, attribute};
-use crate::chain::{ChainEvent, ChainUpdate, Retired};
+use crate::chain::{ChainEvent, ChainUpdate, Retired, SwitchOffReason};
 use crate::decode::{
-    self, DecodeCommand, DecodeEvent, DecodeSetup, DecoderParams, PipelineFormat, StreamMarker,
-    TrackFailure, TrackRequest,
+    self, DecodeCommand, DecodeEvent, DecodeProgress, DecodeSetup, DecoderParams, PipelineFormat,
+    StreamMarker, TrackFailure, TrackRequest,
 };
 use crate::output::{
     DeviceCallback, MAX_BUFFER, MIN_BUFFER, OutputControls, OutputEvent, rendered_buffer_frames,
@@ -75,6 +75,10 @@ pub struct EngineConfig {
     /// The largest block passed to plugins.
     pub block_frames: usize,
 }
+
+/// How long after a slot was taken out for being too slow an underrun is
+/// still put down to it: the time the buffer it emptied may take to fill.
+const REFILL_TIME: Duration = Duration::from_secs(1);
 
 /// What the engine reports.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,6 +154,7 @@ struct Pipeline {
     format: PipelineFormat,
     controls: Arc<OutputControls>,
     status: Arc<RenderStatus>,
+    decode_progress: Arc<DecodeProgress>,
     decode_commands: Sender<DecodeCommand>,
     decode_events: Receiver<DecodeEvent>,
     render_commands: rtrb::Producer<RenderCommand>,
@@ -206,6 +211,13 @@ pub struct Engine {
     ended: Option<(u64, u64)>,
     /// Tracks whose decoder has been reported as slower than real time.
     slow_decoders: HashMap<u64, String>,
+    /// The decoder last found slower than real time, and when its track was
+    /// done with, if it has been. The buffer it starved takes a while to
+    /// fill again.
+    lately_slow_decoder: Option<(String, Option<Instant>)>,
+    /// The slot last taken out of the chain for being too slow, with the
+    /// share of real time it took and when it was taken out.
+    too_slow: Option<(u64, f32, Instant)>,
     /// Playback on hold after the device was reopened.
     held: Option<Held>,
     /// Handed back by a pipeline that has been taken down.
@@ -235,6 +247,8 @@ impl Engine {
             audible: None,
             ended: None,
             slow_decoders: HashMap::new(),
+            lately_slow_decoder: None,
+            too_slow: None,
             held: None,
             retired_backlog: Vec::new(),
             pending_events: Vec::new(),
@@ -328,7 +342,9 @@ impl Engine {
             status: Arc::clone(&status),
             output: Arc::clone(&controls),
         });
+        let decode_progress = Arc::new(DecodeProgress::default());
         let decode_thread = decode::spawn(DecodeSetup {
+            progress: Arc::clone(&decode_progress),
             runtime: Arc::clone(&self.runtime),
             decoders: Arc::clone(&self.decoders),
             params: Arc::clone(&self.decoder_params),
@@ -343,6 +359,7 @@ impl Engine {
             format,
             controls,
             status,
+            decode_progress,
             decode_commands,
             decode_events,
             render_commands,
@@ -655,6 +672,7 @@ impl Engine {
                 }),
                 DecodeEvent::TrackDecoded { .. } => {}
                 DecodeEvent::DecoderSlow { track, decoder, .. } => {
+                    self.lately_slow_decoder = Some((decoder.clone(), None));
                     self.slow_decoders.insert(track, decoder);
                 }
             }
@@ -682,9 +700,34 @@ impl Engine {
         }
 
         while let Ok(event) = pipeline.chain_events.pop() {
+            match &event {
+                ChainEvent::SlotSwitchedOff {
+                    id,
+                    reason: SwitchOffReason::OverBudget { load },
+                } => self.too_slow = Some((*id, *load, Instant::now())),
+                // A call that ran past its limit took far longer than the
+                // block it was given lasts.
+                ChainEvent::SlotFailed {
+                    id,
+                    failure: Failure::TimeLimit { .. },
+                } => self.too_slow = Some((*id, 1.0, Instant::now())),
+                _ => {}
+            }
             events.push(EngineEvent::Chain(event));
         }
+        let lately_too_slow = self
+            .too_slow
+            .filter(|(_, _, when)| when.elapsed() < REFILL_TIME)
+            .map(|(slot, load, _)| (slot, load));
 
+        // The decoder being run may be too slow without having been
+        // reported so yet: hung in a call, or only just started.
+        let behind = pipeline.decode_progress.slow_decoder();
+        let lately_slow = self
+            .lately_slow_decoder
+            .as_ref()
+            .filter(|(_, done)| done.is_none_or(|done| done.elapsed() < REFILL_TIME))
+            .map(|(decoder, _)| decoder);
         while let Ok(event) = pipeline.output_events.pop() {
             events.push(match event {
                 OutputEvent::Underrun { .. } => EngineEvent::Underrun {
@@ -695,7 +738,10 @@ impl Engine {
                             .audible
                             .and_then(|audible| self.slow_decoders.get(&audible.track))
                             .or_else(|| self.slow_decoders.values().next())
+                            .or(lately_slow)
+                            .or(behind.as_ref())
                             .map(String::as_str),
+                        lately_too_slow,
                     }),
                 },
                 OutputEvent::Recovered { .. } => EngineEvent::Recovered,
@@ -744,7 +790,12 @@ impl Engine {
                 Timed::Marker(StreamMarker::TrackEnd { track, .. }) => {
                     self.ended = Some((track, at_frame));
                     self.requests.remove(&track);
-                    self.slow_decoders.remove(&track);
+                    if let Some(decoder) = self.slow_decoders.remove(&track)
+                        && let Some((lately, done)) = &mut self.lately_slow_decoder
+                        && *lately == decoder
+                    {
+                        *done = Some(Instant::now());
+                    }
                 }
                 Timed::Marker(StreamMarker::EndOfStream { .. } | StreamMarker::Flush { .. }) => {}
                 Timed::StreamEnded => {
