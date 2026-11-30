@@ -376,6 +376,23 @@ impl Player {
         self.started.library.expand(self.tickets, vec![folder]);
     }
 
+    /// Has the Library walk the folder of [`Player::scan_a_folder`] again
+    /// and asked for the tags of its files again, as they are: what looking
+    /// at a folder a second time does.
+    pub fn look_at_the_folder_again(&mut self, files: u64) {
+        let folder = self.directory.path().join("library");
+        for number in 0..files {
+            self.tickets += 1;
+            self.started.library.request_metadata(
+                self.tickets,
+                TrackRef::file(folder.join(format!("{number:04}.sxpcm"))),
+                Priority::Background,
+            );
+        }
+        self.tickets += 1;
+        self.started.library.expand(self.tickets, vec![folder]);
+    }
+
     /// Plays these files as the queue, from the first.
     pub fn play(&mut self, files: Vec<PathBuf>) {
         self.command(Command::Add {

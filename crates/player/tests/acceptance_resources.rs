@@ -66,7 +66,7 @@ fn player_with_playback_stopped_and_no_visualization_uses_under_two_hundredths_o
 const GROWTH_ALLOWED: f64 = 0.10;
 
 /// Plays a queue round and round for hours, through an effect and with a
-/// visualizer drawing and resized, a folder of tags read every minute, and
+/// visualizer drawing and resized, a folder looked at every minute, and
 /// the transport used now and then. Run on its own:
 ///
 /// ```text
@@ -90,9 +90,15 @@ fn memory_at_the_end_of_a_run_of_hours_is_within_a_tenth_of_what_it_was_after_te
         .map(|number| player.file(number, 240_000).0)
         .collect();
     let slot = player.add_effect(Fixture::Gain, &[("gain", ParamValue::Number(0.5))]);
-    player.show_visualizer();
+    // `SOFTAUX_SOAK_VISUALIZER=0` runs without a visualizer drawing, to
+    // tell what the player holds from what drawing on the GPU holds: see
+    // `examples/submit_memory.rs` in the Visualization Host.
+    if std::env::var("SOFTAUX_SOAK_VISUALIZER").as_deref() != Ok("0") {
+        player.show_visualizer();
+    }
     player.command(Command::SetRepeat(Repeat::All));
     player.play(queue);
+    player.scan_a_folder(200);
 
     let started = Instant::now();
     let mut settled = None;
@@ -109,7 +115,11 @@ fn memory_at_the_end_of_a_run_of_hours_is_within_a_tenth_of_what_it_was_after_te
             bypassed: minute % 2 == 0,
         });
         player.run_for(Duration::from_secs(20));
-        player.scan_a_folder(200);
+        // The folder is looked at again as it is. Rewriting its files each
+        // time, as this run first did, makes every read a new entry in the
+        // Library's cache of tags, and the run then measures that cache
+        // filling to its bound of twenty thousand entries.
+        player.look_at_the_folder_again(200);
         minute += 1;
         let held = resident_bytes();
         eprintln!(
