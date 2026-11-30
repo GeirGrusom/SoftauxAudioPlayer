@@ -132,14 +132,14 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
             ..Default::default()
         }))
         .unwrap();
-        let host = VisualizationHost::start(Arc::clone(&runtime), device, queue);
+        let (host, channels) = VisualizationHost::start(Arc::clone(&runtime), device, queue);
         host.send(Command::Audio(Some(Box::new(TapAudio(tap.clone())))));
         host.send(Command::Surface(Some(SurfaceSize {
             width: 320,
             height: 200,
             scale: 1.0,
         })));
-        host
+        (host, channels)
     });
 
     engine.play(TrackRequest {
@@ -163,7 +163,7 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
         if ended.is_none() && engine.poll().contains(&EngineEvent::EndOfAudio) {
             ended = Some(Instant::now());
         }
-        if let Some(host) = &visualization {
+        if let Some((host, channels)) = &visualization {
             // Another visualizer every third of a second.
             if started.elapsed() >= Duration::from_millis(330) * next_mode as u32 {
                 let mode = MODES[next_mode % MODES.len()];
@@ -172,8 +172,8 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
             }
             // The user interface's part: frames are taken and their
             // textures handed back.
-            for frame in host.frames.try_iter() {
-                let _ = host.returns.send(frame.texture);
+            for frame in channels.frames.try_iter() {
+                let _ = channels.returns.send(frame.texture);
             }
         }
         let written = tap.frames_written();

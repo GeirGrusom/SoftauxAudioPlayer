@@ -1180,6 +1180,31 @@ fn package_that_cannot_be_installed_is_announced_with_the_reason() {
 }
 
 #[test]
+fn visualizer_that_was_stopped_is_announced_by_its_id_with_the_reason() {
+    let mut rig = rig_with_plugins();
+    command(
+        &mut rig,
+        PluginCommand::SelectVisualizer(Some("scope".into())),
+    );
+    rig.published();
+
+    report(
+        &mut rig,
+        PluginReport::VisualizerStopped {
+            reason: "it trapped".into(),
+        },
+    );
+
+    assert_eq!(
+        rig.published(),
+        [Change::Notice(Notice::VisualizerStopped {
+            plugin: "scope".into(),
+            reason: "it trapped".into(),
+        })]
+    );
+}
+
+#[test]
 fn remove_passes_the_plugins_id_on_to_the_plugin_host() {
     let mut rig = rig_with_plugins();
 

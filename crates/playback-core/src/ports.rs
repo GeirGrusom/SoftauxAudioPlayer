@@ -146,6 +146,10 @@ pub enum PluginReport {
     OutputReopened {
         format_changed: bool,
     },
+    /// The visualizer that draws could not be started, or was stopped.
+    VisualizerStopped {
+        reason: String,
+    },
     /// How hard the chain is working. Reported about once a second.
     ChainLoad(ChainLoad),
     InstallFailed {

@@ -5163,10 +5163,13 @@ name = "softaux-ui-shell"
 version = "0.1.0"
 dependencies = [
  "i-slint-backend-testing",
+ "pollster 0.4.0",
  "slint",
  "slint-build",
  "softaux-library",
  "softaux-playback-core",
+ "softaux-visualization-host",
+ "wgpu",
 ]
 
 [[package]]

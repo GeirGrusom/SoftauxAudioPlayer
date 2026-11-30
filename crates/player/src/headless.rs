@@ -138,7 +138,7 @@ pub fn run(
 ) -> Result<(), String> {
     // The plugins are found before anything can be played, so that a
     // command given at once has the decoders it needs.
-    let started = startup::start(options, Discovery::First, false)?;
+    let started = startup::start(options, Discovery::First, false, None)?;
     let control = &started.control;
 
     // State changes are printed as they arrive, by a thread of their own.

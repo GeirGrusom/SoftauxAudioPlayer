@@ -18,6 +18,7 @@ export global Notices {
             : row.kind == NoticeKind.dropout-decoder ? @tr("The sound dropped out: the decoder {} was too slow", row.subject)
             : row.kind == NoticeKind.dropout-system ? @tr("The sound dropped out: the computer was busy, or reading the file stalled")
             : row.kind == NoticeKind.plugin-switched-off ? @tr("{} was switched off: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.visualizer-stopped ? @tr("The visualizer {} was stopped: {}", row.subject, row.detail)
             : row.kind == NoticeKind.install-failed ? @tr("{} could not be installed: {}", row.subject, row.detail)
             : row.kind == NoticeKind.remove-failed ? @tr("{} could not be removed: {}", row.subject, row.detail)
             : @tr("{} could not be read and was set aside: {}", row.subject, row.detail)

@@ -2,7 +2,7 @@
 //! have in common.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 
 use softaux_audio_engine::engine::{Engine, EngineConfig};
@@ -23,8 +23,10 @@ use softaux_plugin_host::decoders::Decoders;
 use softaux_plugin_host::engine as wasm_engine;
 use softaux_plugin_host::sandbox::PluginRuntime;
 use softaux_visualization_host::gpu;
+use softaux_visualization_host::host::VisualizationHost;
+use softaux_visualization_host::target::Frame;
 
-use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup};
+use crate::adapter::{DecoderValues, EngineAdapter, PluginSetup, VisualizationLink};
 use crate::desktop;
 use crate::plugins::{self, PluginPaths, Scan};
 use crate::resolver::{self, LibraryAdapter};
@@ -60,12 +62,22 @@ pub enum Discovery {
 /// The running player, without a user interface. Dropping it closes the
 /// player: playback pauses and the state is saved.
 pub struct Started {
+    /// The Visualization Host and what comes out of it, where the player
+    /// has a GPU device.
+    pub visualization: Option<Visualization>,
     pub control: Control,
     pub library: Arc<Library>,
     /// The Library's answers that are for the user interface.
     pub library_events: Receiver<LibraryEvent>,
     pub runtime: Arc<PluginRuntime>,
     _listening: Option<Listening>,
+}
+
+/// The Visualization Host with the ends of it the window holds.
+pub struct Visualization {
+    pub host: VisualizationHost,
+    pub frames: Receiver<Frame>,
+    pub returns: Sender<wgpu::Texture>,
 }
 
 /// Starts the engine, the Library and Playback Core, and takes part in the
@@ -75,6 +87,7 @@ pub fn start(
     mut options: Options,
     discovery: Discovery,
     play_files: bool,
+    gpu: Option<(wgpu::Device, wgpu::Queue)>,
 ) -> Result<Started, String> {
     let text = |error: wasmtime::Error| error.to_string();
     let runtime = Arc::new(
@@ -85,6 +98,23 @@ pub fn start(
         .map_err(text)?,
     );
     let workers = plugins::compile_workers(&runtime, &options.plugins);
+    // Visualizers draw on the device the window is drawn with.
+    let (visualization, link) = match gpu {
+        Some((device, queue)) => {
+            let (host, channels) = VisualizationHost::start(Arc::clone(&runtime), device, queue);
+            let link = host.sender().map(|commands| VisualizationLink {
+                commands,
+                events: channels.events,
+            });
+            let visualization = Visualization {
+                host,
+                frames: channels.frames,
+                returns: channels.returns,
+            };
+            (Some(visualization), link)
+        }
+        None => (None, None),
+    };
     let (found, installed, decoders) = match discovery {
         Discovery::First => {
             let Scan {
@@ -172,6 +202,7 @@ pub fn start(
                 installed,
                 plugins: found,
                 block_frames: DEFAULT_BLOCK_FRAMES,
+                visualization: link,
                 scan_pending: discovery == Discovery::InBackground,
             };
             Some(Parts {
@@ -227,6 +258,7 @@ pub fn start(
     });
 
     Ok(Started {
+        visualization,
         control,
         library,
         library_events,

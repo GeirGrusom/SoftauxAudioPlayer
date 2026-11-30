@@ -14,7 +14,10 @@ use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{
     Change, EntryId, PlayState, Queue, QueueEntry, State, Transport,
 };
-use softaux_ui_shell::shell::{Dialog, Dialogs, LibraryRequests, Shell, ShellParts};
+use softaux_ui_shell::shell::{
+    Dialog, Dialogs, LibraryRequests, Shell, ShellParts, VisualizationPort,
+};
+use softaux_visualization_host::target::SurfaceSize;
 
 /// What the shell asked of the Library.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +75,35 @@ pub struct Rig {
     pub commands: Rc<RefCell<Vec<Command>>>,
     pub requests: Rc<RefCell<Vec<Request>>>,
     pub dialogs: Rc<RefCell<Vec<Dialog>>>,
+    pub visualization: Rc<RefCell<Vec<Told>>>,
+}
+
+/// What the Visualization Host was told.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Told {
+    Surface(Option<SurfaceSize>),
+    Visible(bool),
+    /// A texture was handed back, of this size.
+    GivenBack(u32, u32),
+}
+
+#[derive(Clone, Default)]
+pub struct FakeVisualization(pub Rc<RefCell<Vec<Told>>>);
+
+impl VisualizationPort for FakeVisualization {
+    fn surface(&self, surface: Option<SurfaceSize>) {
+        self.0.borrow_mut().push(Told::Surface(surface));
+    }
+
+    fn visible(&self, visible: bool) {
+        self.0.borrow_mut().push(Told::Visible(visible));
+    }
+
+    fn give_back(&self, texture: wgpu::Texture) {
+        self.0
+            .borrow_mut()
+            .push(Told::GivenBack(texture.width(), texture.height()));
+    }
 }
 
 pub const MUSIC: &str = "/home/listener/Music";
@@ -119,6 +151,8 @@ pub fn empty() -> Rig {
     let requests = Rc::clone(&library.0);
     let dialogs = FakeDialogs::default();
     let asked = Rc::clone(&dialogs.0);
+    let visualizations = FakeVisualization::default();
+    let told = Rc::clone(&visualizations.0);
     let shell = Shell::new(ShellParts {
         commands: Box::new({
             let commands = Rc::clone(&commands);
@@ -128,6 +162,7 @@ pub fn empty() -> Rig {
         dialogs: Box::new(dialogs),
         music_folder: MUSIC.into(),
         playlists_folder: PLAYLISTS.into(),
+        visualizations: Box::new(visualizations),
     })
     .unwrap();
     Rig {
@@ -135,6 +170,7 @@ pub fn empty() -> Rig {
         commands,
         requests,
         dialogs: asked,
+        visualization: told,
     }
 }
 

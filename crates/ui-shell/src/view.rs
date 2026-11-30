@@ -77,6 +77,8 @@ pub enum NoticeTarget {
     Slot(SlotId),
     /// The plugins view.
     Plugins,
+    /// The visualization view.
+    Visualization,
 }
 
 /// The kinds of notice, as the view tells them apart to word them.
@@ -88,6 +90,7 @@ pub enum NoticeKind {
     DropoutDecoder,
     DropoutSystem,
     PluginSwitchedOff,
+    VisualizerStopped,
     InstallFailed,
     RemoveFailed,
     StateUnreadable,
@@ -167,6 +170,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             plugin_name(state, plugin),
             reason.clone(),
             NoticeTarget::Slot(*slot),
+        ),
+        Notice::VisualizerStopped { plugin, reason } => view(
+            NoticeKind::VisualizerStopped,
+            plugin_name(state, plugin),
+            reason.clone(),
+            NoticeTarget::Visualization,
         ),
         Notice::PluginInstallFailed { package, reason } => view(
             NoticeKind::InstallFailed,

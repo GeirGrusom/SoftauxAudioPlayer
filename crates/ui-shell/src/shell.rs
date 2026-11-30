@@ -27,6 +27,9 @@ use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntr
 
 mod chain;
 mod lists;
+mod visualization;
+
+pub use visualization::{NoVisualization, Placement, SETTLE, VisualizationPort, placement};
 
 use crate::ui;
 use crate::view::{
@@ -272,6 +275,11 @@ struct Inner {
     panel_target: RefCell<Option<softaux_playback_core::core::Target>>,
     control_rows: Rc<VecModel<ui::ControlRow>>,
     preset_rows: Rc<VecModel<ui::PresetRow>>,
+    visualizations: Box<dyn VisualizationPort>,
+    visualization: RefCell<visualization::Visualization>,
+    visualizer_names: Rc<VecModel<slint::SharedString>>,
+    /// Runs out when the visualization area has kept its size for a moment.
+    settle: Timer,
 }
 
 impl Inner {
@@ -396,6 +404,7 @@ impl Inner {
                 NoticeKind::DropoutDecoder => ui::NoticeKind::DropoutDecoder,
                 NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
                 NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
+                NoticeKind::VisualizerStopped => ui::NoticeKind::VisualizerStopped,
                 NoticeKind::InstallFailed => ui::NoticeKind::InstallFailed,
                 NoticeKind::RemoveFailed => ui::NoticeKind::RemoveFailed,
                 NoticeKind::StateUnreadable => ui::NoticeKind::StateUnreadable,
@@ -405,7 +414,9 @@ impl Inner {
             link: match view.target {
                 NoticeTarget::Nothing => ui::NoticeLink::Nothing,
                 NoticeTarget::Entry(_) => ui::NoticeLink::Track,
-                NoticeTarget::Slot(_) | NoticeTarget::Plugins => ui::NoticeLink::Plugin,
+                NoticeTarget::Slot(_) | NoticeTarget::Plugins | NoticeTarget::Visualization => {
+                    ui::NoticeLink::Plugin
+                }
             },
         });
         let mut notices = self.notices.borrow_mut();
@@ -425,6 +436,7 @@ impl Inner {
             key: keys::PANE.into(),
             value: pane.into(),
         });
+        self.pane_changed(pane);
     }
 
     /// Gives the window the size and the pane it was closed with. Done
@@ -485,6 +497,7 @@ pub struct ShellParts {
     pub music_folder: PathBuf,
     /// Where the player's own playlists are kept.
     pub playlists_folder: PathBuf,
+    pub visualizations: Box<dyn VisualizationPort>,
 }
 
 impl Shell {
@@ -530,7 +543,12 @@ impl Shell {
             panel_target: RefCell::new(None),
             control_rows: Rc::clone(&control_rows),
             preset_rows: Rc::clone(&preset_rows),
+            visualizations: parts.visualizations,
+            visualization: RefCell::new(visualization::Visualization::default()),
+            visualizer_names: Rc::new(VecModel::default()),
+            settle: Timer::default(),
         });
+        inner.connect_visualization(&window);
         let chain_view = window.global::<ui::ChainView>();
         chain_view.set_slots(ModelRc::from(slot_rows));
         chain_view.set_available(ModelRc::from(effect_names));
@@ -641,6 +659,7 @@ impl Shell {
                     Some(NoticeTarget::Entry(_)) => inner.open_pane("queue"),
                     Some(NoticeTarget::Slot(_)) => inner.open_pane("chain"),
                     Some(NoticeTarget::Plugins) => inner.open_pane("plugins"),
+                    Some(NoticeTarget::Visualization) => inner.open_pane("visualization"),
                     Some(NoticeTarget::Nothing) | None => {}
                 }
             }
@@ -653,6 +672,7 @@ impl Shell {
                     key: keys::PANE.into(),
                     value: pane.as_str().into(),
                 });
+                inner.pane_changed(&pane);
             }
         });
 
@@ -671,6 +691,9 @@ impl Shell {
                 if let Some(window) = inner.window() {
                     inner.show_position(&window, Instant::now());
                 }
+                // A window that was minimized or brought back is noticed
+                // here.
+                inner.update_visualization_visibility();
             }
         });
 
@@ -696,6 +719,13 @@ impl Shell {
                 inner.show_transport();
                 inner.show_output();
                 inner.show_chain();
+                inner.show_visualizers();
+                let pane = inner
+                    .window()
+                    .map(|window| window.global::<ui::Shell>().get_pane());
+                if let Some(pane) = pane {
+                    inner.pane_changed(&pane);
+                }
                 inner.show_panel();
             }
             Change::Transport(_) => inner.show_transport(),
@@ -708,9 +738,14 @@ impl Shell {
             Change::Notice(notice) => inner.show_notice(notice),
             Change::Chain(_) | Change::Plugins(_) | Change::ChainLoad(_) => {
                 inner.show_chain();
+                inner.show_visualizers();
                 inner.show_panel();
             }
-            Change::Visualizer(_) | Change::Decoders(_) | Change::Presets(_) => inner.show_panel(),
+            Change::Visualizer(_) => {
+                inner.show_visualizers();
+                inner.show_panel();
+            }
+            Change::Decoders(_) | Change::Presets(_) => inner.show_panel(),
             Change::Settings(_) => {}
         }
     }
@@ -750,6 +785,16 @@ impl Shell {
             }
             _ => {}
         }
+    }
+
+    /// Takes a finished frame from the Visualization Host and shows it.
+    pub fn frame(&self, frame: softaux_visualization_host::target::Frame) {
+        self.inner.show_frame(frame);
+    }
+
+    /// The window the visualization is in, when it has one of its own.
+    pub fn has_visualization_window(&self) -> bool {
+        self.inner.visualization.borrow().window.is_some()
     }
 
     /// Takes in what the listener chose in one of the platform's dialogs.

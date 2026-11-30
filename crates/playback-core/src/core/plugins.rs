@@ -523,6 +523,11 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 self.resume_pending = true;
                 self.chain_progressed();
             }
+            PluginReport::VisualizerStopped { reason } => {
+                if let Some(plugin) = self.state.visualizer.selected.clone() {
+                    self.publish(Change::Notice(Notice::VisualizerStopped { plugin, reason }));
+                }
+            }
             PluginReport::ChainLoad(load) => {
                 // To the nearest hundredth, so that a steady load is not
                 // published over and over.

@@ -399,7 +399,7 @@ fn scheduler_whose_visualizer_was_stopped_draws_nothing_more() {
 fn visualizer_is_called_on_the_visualization_thread() {
     let (device, queue) = device();
     let runtime = runtime();
-    let host = VisualizationHost::start(Arc::clone(&runtime), device, queue);
+    let (host, channels) = VisualizationHost::start(Arc::clone(&runtime), device, queue);
     let audio = Level::new(0.5);
     host.send(Command::Audio(Some(Box::new(audio.clone()))));
     host.send(Command::Surface(Some(SURFACE)));
@@ -410,7 +410,10 @@ fn visualizer_is_called_on_the_visualization_thread() {
     )))));
 
     // Audio is asked for on the thread that calls the visualizer.
-    let _frame = host.frames.recv_timeout(Duration::from_secs(30)).unwrap();
+    let _frame = channels
+        .frames
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap();
 
     assert_eq!(audio.asked_on.lock().unwrap().as_deref(), Some(THREAD_NAME));
 }
@@ -419,7 +422,7 @@ fn visualizer_is_called_on_the_visualization_thread() {
 fn thread_hands_over_frames_at_the_pace_it_is_given() {
     let (device, queue) = device();
     let runtime = runtime();
-    let host = VisualizationHost::start(Arc::clone(&runtime), device, queue);
+    let (host, channels) = VisualizationHost::start(Arc::clone(&runtime), device, queue);
     host.send(Command::Pace {
         refresh_hz: 20.0,
         cap_hz: 60.0,
@@ -430,14 +433,20 @@ fn thread_hands_over_frames_at_the_pace_it_is_given() {
         Mode::Good,
         1.0,
     )))));
-    let first = host.frames.recv_timeout(Duration::from_secs(30)).unwrap();
+    let first = channels
+        .frames
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap();
     let started = Instant::now();
-    host.returns.send(first.texture).unwrap();
+    channels.returns.send(first.texture).unwrap();
 
     // Ten more frames at twenty a second take half a second.
     for _ in 0..10 {
-        let frame = host.frames.recv_timeout(Duration::from_secs(30)).unwrap();
-        host.returns.send(frame.texture).unwrap();
+        let frame = channels
+            .frames
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+        channels.returns.send(frame.texture).unwrap();
     }
 
     let taken = started.elapsed();

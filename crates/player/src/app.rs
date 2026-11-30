@@ -4,15 +4,21 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
 use slint::ComponentHandle;
 use slint::wgpu_30::WGPUConfiguration;
 use softaux_playback_core::control::Message;
-use softaux_ui_shell::shell::{Dialog, DialogResult, Dialogs, Shell, ShellParts};
+use softaux_playback_core::state::{Change, PlayState, State};
+use softaux_plugin_host::bindings::types::TrackInfo;
+use softaux_ui_shell::shell::{
+    Dialog, DialogResult, Dialogs, NoVisualization, Shell, ShellParts, VisualizationPort,
+};
 use softaux_visualization_host::gpu::{virtual_features, virtual_limits};
+use softaux_visualization_host::host;
+use softaux_visualization_host::target::SurfaceSize;
 
 use crate::startup::{self, Discovery, Options, Started};
 
@@ -98,6 +104,75 @@ impl Dialogs for PlatformDialogs {
     }
 }
 
+/// The Visualization Host as the window sees it.
+struct HostPort {
+    commands: Sender<host::Command>,
+    returns: Sender<wgpu::Texture>,
+}
+
+impl VisualizationPort for HostPort {
+    fn surface(&self, surface: Option<SurfaceSize>) {
+        let _ = self.commands.send(host::Command::Surface(surface));
+    }
+
+    fn visible(&self, visible: bool) {
+        let _ = self.commands.send(host::Command::Visible(visible));
+    }
+
+    fn give_back(&self, texture: wgpu::Texture) {
+        let _ = self.returns.send(texture);
+    }
+}
+
+/// Tells the Visualization Host what playback is doing: whether it plays,
+/// where it is, and when another track becomes current.
+fn feed_playback(changes: Receiver<Change>, commands: Sender<host::Command>) {
+    let _ = thread::Builder::new()
+        .name("to-visualizer".into())
+        .spawn(move || {
+            let mut state = State::default();
+            let mut current = None;
+            for change in changes {
+                let about_playback = matches!(change, Change::Everything(_) | Change::Transport(_));
+                state.apply(&change);
+                if !about_playback {
+                    continue;
+                }
+                let transport = &state.transport;
+                let told = commands.send(host::Command::Playback {
+                    playing: transport.state == PlayState::Playing,
+                    position: transport.position,
+                });
+                if told.is_err() {
+                    return;
+                }
+                if transport.current != current {
+                    current = transport.current;
+                    let _ = commands.send(host::Command::TrackChanged(track_info(&state)));
+                }
+            }
+        });
+}
+
+/// What a visualizer is told of the current track. Until tags reach
+/// here, a track is known by its file.
+fn track_info(state: &State) -> TrackInfo {
+    let transport = &state.transport;
+    let entry = transport.current.and_then(|entry| state.queue.entry(entry));
+    TrackInfo {
+        title: entry.and_then(|entry| {
+            entry
+                .track
+                .path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        }),
+        artist: None,
+        album: None,
+        duration_seconds: transport.duration.map(|length| length.as_secs_f64()),
+    }
+}
+
 /// Brings what arrives on another thread to the window, on the main thread.
 fn forward<T: Send + 'static>(arrivals: Receiver<T>, hand_over: fn(&Shell, T)) {
     let _ = thread::Builder::new()
@@ -125,7 +200,9 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
     let text = |error: slint::PlatformError| error.to_string();
     // Without a GPU the window is drawn another way, and there are no
     // visualizations.
+    let mut gpu = None;
     if let Some((instance, adapter, device, queue)) = shared_device() {
+        let shared = (device.clone(), queue.clone());
         let selected = slint::BackendSelector::new()
             .require_wgpu_30(WGPUConfiguration::Manual {
                 instance,
@@ -134,8 +211,11 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
                 queue,
             })
             .select();
-        if let Err(error) = selected {
-            eprintln!("the window is drawn without the shared GPU device: {error}");
+        match selected {
+            Ok(()) => gpu = Some(shared),
+            Err(error) => {
+                eprintln!("the window is drawn without the shared GPU device: {error}");
+            }
         }
     }
 
@@ -149,12 +229,27 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
         .or(home)
         .unwrap_or_else(|| "/".into());
     let Started {
+        visualization,
         control,
         library,
         library_events,
         runtime: _runtime,
         ..
-    } = startup::start(options, Discovery::InBackground, true)?;
+    } = startup::start(options, Discovery::InBackground, true, gpu)?;
+    let mut host = None;
+    let mut frames = None;
+    let mut visualizations: Box<dyn VisualizationPort> = Box::new(NoVisualization);
+    if let Some(visualization) = visualization {
+        if let Some(commands) = visualization.host.sender() {
+            feed_playback(control.subscribe(), commands.clone());
+            visualizations = Box::new(HostPort {
+                commands,
+                returns: visualization.returns,
+            });
+        }
+        frames = Some(visualization.frames);
+        host = Some(visualization.host);
+    }
 
     let commands = control.sender();
     let shell = Rc::new(
@@ -166,12 +261,16 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
             dialogs: Box::new(PlatformDialogs),
             music_folder,
             playlists_folder,
+            visualizations,
         })
         .map_err(text)?,
     );
     SHELL.set(Some(Rc::clone(&shell)));
     forward(control.subscribe(), |shell, change| shell.apply(&change));
     forward(library_events, Shell::library_event);
+    if let Some(frames) = frames {
+        forward(frames, Shell::frame);
+    }
 
     if let Some(snapshot) = snapshot {
         let window = shell.window().as_weak();
@@ -197,6 +296,8 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
     let result = shell.run().map_err(text);
     SHELL.set(None);
     drop(shell);
+    // The visualization thread ends, and its visualizer with it.
+    drop(host);
     // Closing the player: playback pauses and the state is saved.
     drop(control);
     result

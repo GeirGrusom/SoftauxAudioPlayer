@@ -122,6 +122,8 @@ pub enum Notice {
         plugin: String,
         reason: String,
     },
+    /// The visualizer could not be started, or was stopped.
+    VisualizerStopped { plugin: String, reason: String },
     /// A plugin package could not be installed.
     PluginInstallFailed { package: PathBuf, reason: String },
     /// A plugin could not be removed.

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -22,6 +23,10 @@ use softaux_plugin_host::dsp::{DspInstance, DspTimeLimits, ParamChange, StreamCo
 use softaux_plugin_host::manifest::PluginKind;
 use softaux_plugin_host::package::PackageLimits;
 use softaux_plugin_host::sandbox::{InstanceConfig, MemoryPolicy, PluginRuntime};
+
+use softaux_visualization_host::supervisor::{Budgets, StopReason};
+use softaux_visualization_host::visualizer::VisualizerTimes;
+use softaux_visualization_host::{host, scheduler};
 
 use crate::plugins::{self, Installed, PluginPaths, Scan, precompiled_beside};
 
@@ -50,10 +55,79 @@ pub struct PluginSetup {
     pub plugins: softaux_playback_core::state::Plugins,
     /// The most frames the render thread passes a plugin at a time.
     pub block_frames: usize,
+    /// The Visualization Host, where there is one.
+    pub visualization: Option<VisualizationLink>,
     /// Whether the plugin directories are still to be looked through: the
     /// adapter then does it in the background and tells Playback Core
     /// when it is done, instead of telling it at once what was found.
     pub scan_pending: bool,
+}
+
+/// The control thread's end of the Visualization Host.
+pub struct VisualizationLink {
+    pub commands: Sender<host::Command>,
+    pub events: Receiver<scheduler::Event>,
+}
+
+/// The GPU memory a visualizer may use when its manifest does not say, and
+/// the most it may ask for.
+const GPU_MEMORY_DEFAULT_MIB: u32 = 128;
+const GPU_MEMORY_CAP_MIB: u32 = 1024;
+
+/// Why a visualizer was stopped, in words.
+fn stop_text(reason: &StopReason) -> String {
+    match reason {
+        StopReason::Trapped(what) | StopReason::MemoryLimit(what) => what.clone(),
+        StopReason::TimeLimit(limit) => {
+            format!("it did not answer within {} ms", limit.as_millis())
+        }
+        StopReason::OverBudget { cpu, gpu } => format!(
+            "it stayed over its time budget (last frame: {:.1} ms of processor, {:.1} ms of GPU)",
+            cpu.as_secs_f64() * 1000.0,
+            gpu.as_secs_f64() * 1000.0
+        ),
+        StopReason::ValidationErrors(error) => format!(
+            "it kept making GPU calls that are not valid ({}: {})",
+            error.call, error.message
+        ),
+    }
+}
+
+/// Loads a visualizer's package and makes what the Visualization Host
+/// needs to start it. Runs on a thread of its own.
+fn visualizer_spec(
+    installed: &Installed,
+    workers: &CompileWorkers,
+    params: Vec<ParamValue>,
+) -> Result<scheduler::VisualizerSpec, String> {
+    let limits = PackageLimits::default();
+    let (plugin, component) =
+        load_package(&installed.package, &limits).map_err(|rejection| rejection.to_string())?;
+    let precompiled =
+        (installed.origin == Origin::Bundled).then(|| precompiled_beside(&installed.package));
+    let loaded = workers
+        .load(component, precompiled)
+        .recv()
+        .map_err(|_| "the compile workers have stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+    let megabytes = plugin
+        .manifest
+        .gpu_memory_mib
+        .unwrap_or(GPU_MEMORY_DEFAULT_MIB)
+        .min(GPU_MEMORY_CAP_MIB);
+    Ok(scheduler::VisualizerSpec {
+        component: loaded.component,
+        config: InstanceConfig::for_plugin(
+            &plugin,
+            installed.package.clone(),
+            &MemoryPolicy::default(),
+            &limits,
+        ),
+        params,
+        gpu_memory: u64::from(megabytes) * 1024 * 1024,
+        times: VisualizerTimes::default(),
+        budgets: Budgets::default(),
+    })
 }
 
 /// A request to make an instance of a DSP plugin ready.
@@ -85,6 +159,8 @@ enum Done {
         plugin: String,
         reason: String,
     },
+    /// The visualizer chosen could not be loaded.
+    VisualizerFailed(String),
 }
 
 /// Makes the instance a request asks for. Runs on the prepare worker.
@@ -159,6 +235,10 @@ pub struct EngineAdapter {
     wanted_chain: Option<Vec<ChainEntry>>,
     /// When the chain's load was last reported.
     load_reported: std::time::Instant,
+    visualization: Option<VisualizationLink>,
+    /// Counts the choices of visualizer, so that one that takes long to
+    /// compile does not arrive after a later choice.
+    visualizer_choice: Arc<AtomicU64>,
 }
 
 impl EngineAdapter {
@@ -212,11 +292,45 @@ impl EngineAdapter {
             in_chain: HashSet::new(),
             wanted_chain: None,
             load_reported: std::time::Instant::now(),
+            visualization: setup.visualization,
+            visualizer_choice: Arc::default(),
         };
+        adapter.give_tap();
         if scan_pending {
             adapter.rescan_after(|| Ok(()));
         }
         adapter
+    }
+
+    /// Gives the Visualization Host the analysis tap of the device stream
+    /// that is open now.
+    fn give_tap(&self) {
+        if let Some(link) = &self.visualization {
+            let audio = self
+                .engine
+                .tap()
+                .map(|tap| Box::new(scheduler::TapAudio(tap)) as Box<dyn scheduler::AudioSource>);
+            let _ = link.commands.send(host::Command::Audio(audio));
+        }
+    }
+
+    /// Passes on what the Visualization Host has reported.
+    fn visualization_events(&mut self) {
+        let Some(link) = &self.visualization else {
+            return;
+        };
+        let stopped: Vec<String> = link
+            .events
+            .try_iter()
+            .filter_map(|event| match event {
+                scheduler::Event::Started => None,
+                scheduler::Event::StartFailed(reason) => Some(reason),
+                scheduler::Event::Stopped(reason) => Some(stop_text(&reason)),
+            })
+            .collect();
+        for reason in stopped {
+            self.report(PluginReport::VisualizerStopped { reason });
+        }
     }
 
     fn report(&mut self, report: PluginReport) {
@@ -336,6 +450,9 @@ impl EngineAdapter {
                 }
                 Done::RemoveFailed { plugin, reason } => {
                     self.report(PluginReport::RemoveFailed { plugin, reason });
+                }
+                Done::VisualizerFailed(reason) => {
+                    self.report(PluginReport::VisualizerStopped { reason });
                 }
             }
         }
@@ -461,9 +578,51 @@ impl PluginPort for EngineAdapter {
     }
 
     // The Visualization Host takes these over (SOFT-27).
-    fn set_visualizer(&mut self, _plugin: Option<&str>, _params: &[ParamValue]) {}
+    fn set_visualizer(&mut self, plugin: Option<&str>, params: &[ParamValue]) {
+        let Some(link) = &self.visualization else {
+            return;
+        };
+        let choice = self.visualizer_choice.fetch_add(1, Ordering::SeqCst) + 1;
+        let installed = plugin
+            .and_then(|plugin| self.installed.get(plugin))
+            .filter(|installed| installed.plugin.manifest.kind == PluginKind::Visualizer)
+            .cloned();
+        let Some(installed) = installed else {
+            let _ = link.commands.send(host::Command::Select(None));
+            return;
+        };
+        // Reading the package and compiling it take time: done on a thread
+        // of their own, and handed to the host when ready.
+        let commands = link.commands.clone();
+        let latest = Arc::clone(&self.visualizer_choice);
+        let workers = Arc::clone(&self.workers);
+        let params = params.to_vec();
+        let done = self.done_sender.clone();
+        let _loader = thread::Builder::new()
+            .name("visualizer".into())
+            .spawn(move || {
+                let spec = visualizer_spec(&installed, &workers, params);
+                // A later choice has been made in the meantime.
+                if latest.load(Ordering::SeqCst) != choice {
+                    return;
+                }
+                match spec {
+                    Ok(spec) => {
+                        let _ = commands.send(host::Command::Select(Some(Box::new(spec))));
+                    }
+                    Err(reason) => {
+                        let _ = commands.send(host::Command::Select(None));
+                        let _ = done.send(Done::VisualizerFailed(reason));
+                    }
+                }
+            });
+    }
 
-    fn set_visualizer_param(&mut self, _index: u32, _value: ParamValue) {}
+    fn set_visualizer_param(&mut self, index: u32, value: ParamValue) {
+        if let Some(link) = &self.visualization {
+            let _ = link.commands.send(host::Command::SetParam(index, value));
+        }
+    }
 
     fn set_decoder_params(&mut self, plugin: &str, params: &[ParamValue]) {
         // Read by the decode thread when it next opens a file.
@@ -592,6 +751,8 @@ impl PolledEngine for EngineAdapter {
                         self.prepared.clear();
                     }
                     self.collect_retired(!format_changed);
+                    // The new device stream has a tap of its own.
+                    self.give_tap();
                     self.report(PluginReport::OutputReopened { format_changed });
                 }
                 EngineEvent::Underrun { cause } => {
@@ -620,6 +781,7 @@ impl PolledEngine for EngineAdapter {
         }
         self.collect_retired(false);
         self.worker_results();
+        self.visualization_events();
         // A chain the engine could not take before is offered again.
         self.send_chain();
         std::mem::take(&mut self.reports)
