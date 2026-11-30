@@ -3,6 +3,7 @@
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { ToolButton } from "common.slint";
+import { Panel, ParamPanel } from "panel.slint";
 
 export enum PluginType { decoder, effect, visualizer }
 
@@ -27,6 +28,8 @@ export struct PluginRow {
     // to it.
     enabled: bool,
     can-prefer: bool,
+    // Whether it is a decoder with settings of its own.
+    has-settings: bool,
 }
 
 export struct RejectedRow {
@@ -73,6 +76,8 @@ export global PluginsView {
     callback prefer(int);
     callback open-details(int);
     callback close-details();
+    // Shows a decoder's settings beside the list.
+    callback open-settings(int);
 
     pure public function heading(type: PluginType) -> string {
         type == PluginType.decoder ? @tr("Decoders")
@@ -294,6 +299,13 @@ component PluginItem inherits VerticalLayout {
                 PluginsView.set-enabled(root.index, !plugin.enabled);
             }
         }
+        if plugin.has-settings: ToolButton {
+            label: @tr("Settings of {}", plugin.name);
+            text: @tr("Settings");
+            clicked => {
+                PluginsView.open-settings(root.index);
+            }
+        }
         ToolButton {
             label: @tr("Details of {}", plugin.name);
             text: @tr("Details");
@@ -315,9 +327,11 @@ component PluginItem inherits VerticalLayout {
 export component PluginsPane inherits Rectangle {
     if PluginsView.details-open: Details { }
 
-    if !PluginsView.details-open: VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
+    if !PluginsView.details-open: HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 12px;
+            spacing: 8px;
 
         HorizontalLayout {
             alignment: start;
@@ -374,6 +388,12 @@ export component PluginsPane inherits Rectangle {
                     }
                 }
             }
+        }
+        }
+
+        // The settings of the decoder picked.
+        if Panel.title != "": ParamPanel {
+            width: 440px;
         }
     }
 }

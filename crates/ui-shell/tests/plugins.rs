@@ -332,6 +332,84 @@ fn prefer_button_puts_its_decoder_first() {
     );
 }
 
+// A decoder's settings
+
+/// The plugins of [`with_plugins`], with a setting on the bundled decoder.
+fn with_decoder_settings() -> Rig {
+    let mut state = with_plugins();
+    let flac = state
+        .plugins
+        .installed
+        .iter_mut()
+        .find(|plugin| plugin.id == "flac")
+        .unwrap();
+    flac.params = vec![softaux_playback_core::state::Param {
+        id: "dither".into(),
+        name: "Dither".into(),
+        unit: None,
+        kind: softaux_playback_core::state::ParamKind::Bool { default: false },
+    }];
+    let rig = showing(state);
+    rig.activate("Plugins");
+    rig
+}
+
+fn panel(rig: &Rig) -> ui::Panel<'_> {
+    rig.shell.window().global::<ui::Panel>()
+}
+
+#[test]
+fn settings_button_of_a_decoder_shows_its_panel() {
+    let rig = with_decoder_settings();
+
+    rig.activate("Settings of FLAC");
+
+    assert_eq!(panel(&rig).get_title(), "FLAC");
+}
+
+#[test]
+fn decoders_panel_says_that_changes_are_heard_from_the_next_file() {
+    let rig = with_decoder_settings();
+
+    rig.activate("Settings of FLAC");
+
+    assert_eq!(
+        rig.control("When changes apply")
+            .accessible_value()
+            .as_deref(),
+        Some("Changes are heard from the next file that is opened.")
+    );
+}
+
+#[test]
+fn switch_in_a_decoders_panel_sets_the_decoders_parameter() {
+    let rig = with_decoder_settings();
+    rig.activate("Settings of FLAC");
+
+    rig.activate("Dither");
+
+    assert_eq!(
+        plugin_commands(&rig),
+        [PluginCommand::SetParam {
+            target: softaux_playback_core::core::Target::Decoder("flac".into()),
+            param: "dither".into(),
+            value: softaux_playback_core::state::ParamValue::Toggle(true),
+        }]
+    );
+}
+
+#[test]
+fn decoders_with_settings_are_the_ones_listed_as_having_them() {
+    let rig = with_decoder_settings();
+
+    let with_settings: Vec<String> = rows(&rig)
+        .iter()
+        .filter(|row| row.has_settings)
+        .map(|row| row.name.to_string())
+        .collect();
+    assert_eq!(with_settings, ["FLAC"]);
+}
+
 // Plugin details
 
 fn figures() -> PluginDiagnostics {

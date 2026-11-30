@@ -21,6 +21,8 @@ export global VisualizationView {
     in property <int> selected: -1;
     // Whether the visualization is shown in a window of its own.
     in property <bool> detached;
+    // What the choice of no visualizer is called.
+    out property <string> none: @tr("None");
 
     // The listener chose a visualizer, or none with -1.
     callback select(int);

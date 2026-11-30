@@ -174,6 +174,10 @@ impl Inner {
             return;
         };
         view.set_title(plain(&plugin.name, NAME_CHARS).into());
+        view.set_applies_later(matches!(
+            *self.panel_target.borrow(),
+            Some(Target::Decoder(_))
+        ));
         let rows: Vec<ui::ControlRow> = panel::controls(&plugin.params, &values)
             .into_iter()
             .map(|control: Control| {

@@ -707,6 +707,18 @@ impl Shell {
             }
         });
 
+        window.global::<ui::Shell>().on_quit({
+            let inner = Rc::clone(&inner);
+            move || {
+                inner.save_geometry();
+                // With its windows hidden, the player's run comes to an end.
+                inner.set_detached(false);
+                if let Some(window) = inner.window() {
+                    let _ = window.hide();
+                }
+            }
+        });
+
         window.window().on_close_requested({
             let inner = Rc::clone(&inner);
             move || {

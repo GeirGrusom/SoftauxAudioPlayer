@@ -328,7 +328,7 @@ fn installed_visualizers_are_offered_after_the_choice_of_none() {
         .iter()
         .map(|name| name.to_string())
         .collect();
-    assert_eq!(offered, ["—", "Scope", "Bars"]);
+    assert_eq!(offered, ["None", "Scope", "Bars"]);
 }
 
 #[test]

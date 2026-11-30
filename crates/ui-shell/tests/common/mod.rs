@@ -198,8 +198,12 @@ impl Rig {
             .unwrap_or_else(|| panic!("there is no control named `{label}`"))
     }
 
+    /// The controls with this accessible name in the views. The menu bar
+    /// has entries with the names of some of them; those are left out.
     pub fn controls(&self, label: &str) -> Vec<ElementHandle> {
-        ElementHandle::find_by_accessible_label(self.shell.window(), label).collect()
+        ElementHandle::find_by_accessible_label(self.shell.window(), label)
+            .filter(|element| element.id().is_none_or(|id| !id.starts_with("MenuBar")))
+            .collect()
     }
 
     /// The ticket of the request made last that `pick` picks out.

@@ -34,6 +34,9 @@ export global Panel {
     in property <string> title;
     in property <[ControlRow]> controls;
     in property <[PresetRow]> presets;
+    // Whether a change is heard only from the next file that is opened,
+    // as for a decoder.
+    in property <bool> applies-later;
 
     // The slider of a parameter was put at a place from 0 to 1.
     callback moved(int, float);
@@ -128,6 +131,15 @@ export component ParamPanel inherits Rectangle {
                     Panel.reset-all();
                 }
             }
+        }
+
+        if Panel.applies-later: Text {
+            text: @tr("Changes are heard from the next file that is opened.");
+            color: Palette.foreground.transparentize(40%);
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: @tr("When changes apply");
+            accessible-value: self.text;
         }
 
         ScrollView {

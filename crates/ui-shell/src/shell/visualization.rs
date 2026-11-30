@@ -131,7 +131,10 @@ impl Inner {
         let visualizers = self.visualizers();
         let selected = self.state.borrow().visualizer.selected.clone();
         // The first choice in the list is to have none.
-        let names: Vec<SharedString> = std::iter::once(SharedString::from("—"))
+        let none = self.window().map_or_else(SharedString::new, |window| {
+            window.global::<ui::VisualizationView>().get_none()
+        });
+        let names: Vec<SharedString> = std::iter::once(none)
             .chain(
                 visualizers
                     .iter()
@@ -330,6 +333,8 @@ impl Inner {
             // The devices there are may have changed since they were last
             // looked for.
             "settings" => self.send(Command::ListDevices),
+            // A decoder's settings are shown when asked for.
+            "plugins" => self.set_panel_target(None),
             _ => {}
         }
         self.update_visualization_visibility();

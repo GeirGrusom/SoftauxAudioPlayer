@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, SharedString, TimerMode};
-use softaux_playback_core::core::{Command, PluginCommand};
+use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
     AudioSettings, PluginInfo, PluginKind, ReplayGainMode, SlotStatus, State,
 };
@@ -170,6 +170,7 @@ fn row_of(
         bundled: plugin.origin == softaux_playback_core::state::Origin::Bundled,
         enabled: decoder_enabled(state, &plugin.id),
         can_prefer,
+        has_settings: plugin.kind == PluginKind::Decoder && !plugin.params.is_empty(),
     }
 }
 
@@ -296,7 +297,7 @@ impl Inner {
         let Some(window) = self.window() else { return };
         let view = window.global::<ui::SettingsView>();
         let state = self.state.borrow();
-        let devices: Vec<SharedString> = std::iter::once(SharedString::from("System default"))
+        let devices: Vec<SharedString> = std::iter::once(view.get_system_default())
             .chain(
                 state
                     .devices
@@ -384,6 +385,14 @@ impl Inner {
                     .start(TimerMode::Repeated, DETAILS_INTERVAL, move || {
                         shown.show_plugin_details();
                     });
+            }
+        });
+        view.on_open_settings({
+            let inner = Rc::clone(self);
+            move |index| {
+                if let Some(plugin) = inner.listed_plugin(index) {
+                    inner.set_panel_target(Some(Target::Decoder(plugin.id)));
+                }
             }
         });
         view.on_close_details({
