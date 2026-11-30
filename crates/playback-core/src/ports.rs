@@ -58,11 +58,27 @@ pub enum EngineReport {
     EndOfAudio,
 }
 
-/// A request to the Library, answered later with [`Resolved`].
+/// Requests to the Library, answered later with messages.
 pub trait LibraryPort {
     /// Asks whether `track` is there and can be read. `ticket` comes back
-    /// with the answer.
+    /// with the answer, a [`Resolved`].
     fn resolve(&mut self, ticket: u64, track: &TrackRef);
+    /// Asks for the tracks in files and folders. They come back in the
+    /// order they are to be queued, as one or more [`Expanded`] carrying
+    /// `ticket`, so that a large folder can start playing before all of it
+    /// has been walked.
+    fn expand(&mut self, ticket: u64, sources: &[PathBuf]);
+    /// The tracks asked for with `ticket` are no longer wanted.
+    fn cancel(&mut self, ticket: u64);
+}
+
+/// Tracks the Library found in sources it was asked to expand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expanded {
+    pub ticket: u64,
+    pub tracks: Vec<TrackRef>,
+    /// Whether these are the last tracks for the request.
+    pub done: bool,
 }
 
 /// The Library's answer to a resolve request.

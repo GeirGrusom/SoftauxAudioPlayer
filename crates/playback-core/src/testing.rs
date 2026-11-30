@@ -1,11 +1,12 @@
 //! Stand-ins for the Audio Engine and the Library, for tests.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
 use crate::core::{Command, Core};
-use crate::ports::{EnginePort, EngineReport, EngineTrack, LibraryPort, Resolved};
+use crate::ports::{EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, Resolved};
 use crate::state::{Change, EntryId, TrackRef};
 
 /// An instruction the fake engine was given.
@@ -29,6 +30,10 @@ pub struct Shared {
     pub position: Option<(EntryId, u64)>,
     /// The resolve requests the library was given.
     pub requests: Vec<(u64, TrackRef)>,
+    /// The requests to expand sources the library was given.
+    pub expansions: Vec<(u64, Vec<PathBuf>)>,
+    /// The expand requests the library was told are no longer wanted.
+    pub cancelled: Vec<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -96,6 +101,17 @@ impl LibraryPort for FakeLibrary {
             .requests
             .push((ticket, track.clone()));
     }
+
+    fn expand(&mut self, ticket: u64, sources: &[PathBuf]) {
+        self.shared
+            .borrow_mut()
+            .expansions
+            .push((ticket, sources.to_vec()));
+    }
+
+    fn cancel(&mut self, ticket: u64) {
+        self.shared.borrow_mut().cancelled.push(ticket);
+    }
 }
 
 /// A core over the fakes, with a subscriber.
@@ -112,13 +128,14 @@ pub fn track(number: u32) -> TrackRef {
 /// A core whose queue holds `tracks` tracks, as entries 1, 2, 3 and so on.
 pub fn rig(tracks: u32) -> Rig {
     let shared = Rc::new(RefCell::new(Shared::default()));
-    let mut core = Core::new(
+    let mut core = Core::with_seed(
         FakeEngine {
             shared: Rc::clone(&shared),
         },
         FakeLibrary {
             shared: Rc::clone(&shared),
         },
+        7,
     );
     core.command(Command::Enqueue((1..=tracks).map(track).collect()));
     let (subscriber, changes) = mpsc::channel();
@@ -179,6 +196,54 @@ impl Rig {
             entry: EntryId(1),
             position: 0,
         });
+    }
+
+    /// Brings the core to playing `entry`, by way of playing that entry out
+    /// of turn. The track is 100 seconds long and can be sought in.
+    pub fn playing_entry(&mut self, entry: u64) {
+        self.core.command(Command::PlayEntry(EntryId(entry)));
+        self.found();
+        self.core.report(EngineReport::TrackOpened {
+            entry: EntryId(entry),
+            frames: Some(4_800_000),
+            sample_rate: 48_000,
+            seekable: true,
+        });
+        self.core.report(EngineReport::TrackStarted {
+            entry: EntryId(entry),
+            position: 0,
+        });
+    }
+
+    /// The library delivers tracks for the expand request made last.
+    pub fn expanded(&mut self, tracks: Vec<TrackRef>, done: bool) {
+        let ticket = self
+            .shared
+            .borrow()
+            .expansions
+            .last()
+            .expect("an expand request")
+            .0;
+        self.core.expanded(Expanded {
+            ticket,
+            tracks,
+            done,
+        });
+    }
+
+    /// The ids of the queue's entries, in list order.
+    pub fn list(&self) -> Vec<u64> {
+        self.core
+            .state()
+            .queue
+            .entries
+            .iter()
+            .map(|entry| entry.id.0)
+            .collect()
+    }
+
+    pub fn current(&self) -> Option<u64> {
+        self.core.state().transport.current.map(|entry| entry.0)
     }
 
     pub fn calls(&self) -> Vec<Call> {

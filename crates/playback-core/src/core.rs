@@ -1,12 +1,31 @@
 //! The state machine: one message in, the state updated, changes published.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use crate::ports::{EnginePort, EngineReport, EngineTrack, LibraryPort, Resolved};
+use crate::ports::{EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, Resolved};
 use crate::state::{
-    Change, EntryId, Notice, Output, PlayState, Queue, QueueEntry, State, TrackRef, Transport,
+    Change, EntryId, Notice, Output, PlayState, Queue, QueueEntry, Repeat, State, TrackRef,
+    Transport,
 };
+
+/// How many tracks in a row may fail to play before playback stops instead
+/// of going on through the queue.
+pub const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+
+/// How far into a track "previous" starts the track again instead of going
+/// to the one before it.
+pub const PREVIOUS_RESTARTS_AFTER: Duration = Duration::from_secs(3);
+
+/// Where in the queue new entries go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// After the last entry.
+    End,
+    /// Directly after the current entry, to be played next.
+    Next,
+}
 
 /// What the listener, or the operating system on the listener's behalf, asks
 /// for.
@@ -21,8 +40,33 @@ pub enum Command {
     Seek(Duration),
     /// Plays a queue entry now.
     PlayEntry(EntryId),
+    /// Goes to the entry that follows in the play order.
+    Next,
+    /// Starts the current track again when it is more than a few seconds
+    /// in, and otherwise goes to the entry before it in the play order.
+    Previous,
     /// Adds tracks to the end of the queue.
     Enqueue(Vec<TrackRef>),
+    /// Adds tracks directly after the current entry.
+    EnqueueNext(Vec<TrackRef>),
+    /// Adds what the Library finds in files and folders, as it finds it.
+    /// With `play`, the first track found is played.
+    Add {
+        sources: Vec<PathBuf>,
+        place: Place,
+        play: bool,
+    },
+    /// Empties the queue and plays what the Library finds in the sources.
+    Replace(Vec<PathBuf>),
+    Remove(Vec<EntryId>),
+    /// Moves an entry to an index in the list.
+    Move {
+        entry: EntryId,
+        to: usize,
+    },
+    Clear,
+    SetShuffle(bool),
+    SetRepeat(Repeat),
     SetVolume(f32),
     SetMuted(bool),
 }
@@ -43,6 +87,50 @@ enum Purpose {
     Next,
 }
 
+/// Sources the Library is still finding the tracks of.
+#[derive(Debug, Clone, Copy)]
+struct Expansion {
+    ticket: u64,
+    place: Place,
+    /// The entry added last, which the next tracks found go after.
+    last: Option<EntryId>,
+    /// Whether the first track found is to be played.
+    play: bool,
+}
+
+/// Where entries are put into the queue.
+#[derive(Debug, Clone, Copy)]
+enum Anchor {
+    End,
+    Front,
+    After(EntryId),
+}
+
+/// A small random number generator for the shuffle order (SplitMix64).
+/// Shuffling needs to be unpredictable to a listener, nothing more.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `bound`, which is at least one.
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound.max(1) as u64) as usize
+    }
+
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for index in (1..items.len()).rev() {
+            items.swap(index, self.below(index + 1));
+        }
+    }
+}
+
 /// Playback Core. `E` is the Audio Engine and `L` the Library, or stand-ins.
 pub struct Core<E, L> {
     state: State,
@@ -53,15 +141,31 @@ pub struct Core<E, L> {
     next_ticket: u64,
     /// The resolve requests whose answers are still wanted.
     awaited: Vec<Awaited>,
-    /// The entry the engine has been told follows the current one.
-    prepared_next: Option<EntryId>,
+    /// The entry that is to follow the current one: asked for from the
+    /// Library, or already given to the engine.
+    planned_next: Option<EntryId>,
     /// The length of an entry the engine opened ahead of its turn, and
     /// whether it can be sought in, kept until the entry becomes current.
     opened_ahead: Option<(EntryId, Option<Duration>, bool)>,
+    /// The play order while shuffle is on: every entry once. What comes
+    /// before the current entry is what was played.
+    order: Vec<EntryId>,
+    expansions: Vec<Expansion>,
+    /// How many tracks in a row could not be played.
+    failures: u32,
+    random: Random,
 }
 
 impl<E: EnginePort, L: LibraryPort> Core<E, L> {
-    pub fn new(mut engine: E, library: L) -> Self {
+    pub fn new(engine: E, library: L) -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos() as u64);
+        Self::with_seed(engine, library, seed)
+    }
+
+    /// A core whose shuffle orders follow from `seed`.
+    pub fn with_seed(mut engine: E, library: L, seed: u64) -> Self {
         let state = State::default();
         engine.set_volume(state.output.volume);
         engine.set_muted(state.output.muted);
@@ -73,8 +177,12 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
             next_entry_id: 1,
             next_ticket: 1,
             awaited: Vec::new(),
-            prepared_next: None,
+            planned_next: None,
             opened_ahead: None,
+            order: Vec::new(),
+            expansions: Vec::new(),
+            failures: 0,
+            random: Random(seed),
         }
     }
 
@@ -92,6 +200,21 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
 
     pub fn library_mut(&mut self) -> &mut L {
         &mut self.library
+    }
+
+    /// The entries in the order they play: the shuffle order while shuffle
+    /// is on, and list order otherwise.
+    pub fn play_order(&self) -> Vec<EntryId> {
+        if self.state.queue.shuffle {
+            self.order.clone()
+        } else {
+            self.state
+                .queue
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect()
+        }
     }
 
     /// Adds a subscriber. It is sent the whole state now and every change
@@ -136,6 +259,19 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
         }
     }
 
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state.transport.state,
+            PlayState::Playing | PlayState::Paused
+        )
+    }
+
+    fn ticket(&mut self) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        ticket
+    }
+
     /// Asks the Library where an entry's track is. The answer comes back
     /// through [`Core::resolved`].
     fn ask_for(&mut self, entry: EntryId, purpose: Purpose) {
@@ -147,8 +283,7 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
         else {
             return;
         };
-        let ticket = self.next_ticket;
-        self.next_ticket += 1;
+        let ticket = self.ticket();
         // An earlier request for the same purpose is no longer wanted.
         self.awaited.retain(|awaited| awaited.purpose != purpose);
         self.awaited.push(Awaited {
@@ -161,7 +296,19 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
 
     /// Starts loading `entry` to play it now.
     fn load(&mut self, entry: EntryId) {
-        self.prepared_next = None;
+        self.awaited
+            .retain(|awaited| awaited.purpose != Purpose::Next);
+        self.planned_next = None;
+        // Playing an entry is a new attempt at it.
+        self.update_queue(|queue| {
+            if let Some(entry) = queue
+                .entries
+                .iter_mut()
+                .find(|candidate| candidate.id == entry)
+            {
+                entry.unplayable = None;
+            }
+        });
         self.update_transport(|transport| {
             *transport = Transport {
                 state: PlayState::Loading,
@@ -172,44 +319,106 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
         self.ask_for(entry, Purpose::Play);
     }
 
-    /// The entry after `entry` in the queue.
-    fn entry_after(&self, entry: EntryId) -> Option<EntryId> {
-        let position = self.state.queue.position_of(entry)?;
-        self.state
-            .queue
-            .entries
-            .get(position + 1)
-            .map(|entry| entry.id)
+    /// Makes `entry` the current one: plays it, or when stopped, stays
+    /// stopped at its start.
+    fn go_to(&mut self, entry: EntryId) {
+        if self.state.transport.state == PlayState::Stopped {
+            self.update_transport(|transport| {
+                *transport = Transport {
+                    current: Some(entry),
+                    ..Transport::default()
+                };
+            });
+        } else {
+            // A pause does not outlive the track it was made in.
+            self.engine.resume();
+            self.load(entry);
+        }
     }
 
-    /// The first entry after `entry` that has not been found unplayable.
-    fn playable_after(&self, entry: EntryId) -> Option<EntryId> {
-        let position = self.state.queue.position_of(entry)?;
-        self.state.queue.entries[position + 1..]
-            .iter()
-            .find(|entry| entry.unplayable.is_none())
-            .map(|entry| entry.id)
+    /// Stops the engine and enters stopped, at the start of `current`.
+    fn enter_stopped(&mut self, current: Option<EntryId>, stop_engine: bool) {
+        self.awaited.clear();
+        self.planned_next = None;
+        self.failures = 0;
+        if stop_engine {
+            self.engine.stop();
+        }
+        // Paused in the engine would mean silence after the next play.
+        self.engine.resume();
+        self.update_transport(|transport| {
+            *transport = Transport {
+                current,
+                ..Transport::default()
+            };
+        });
     }
 
-    /// Has the engine prepare the entry that follows the current one.
-    fn prepare_next(&mut self) {
-        let following = self
-            .state
-            .transport
-            .current
-            .and_then(|current| self.entry_after(current));
-        match following {
-            Some(entry) => self.ask_for(entry, Purpose::Next),
-            None => {
-                self.awaited
-                    .retain(|awaited| awaited.purpose != Purpose::Next);
-                self.prepared_next = None;
-                self.engine.set_next(None);
+    /// The entry that follows `entry` in the play order. `automatic` is for
+    /// playback going on by itself: it repeats one track when that is asked
+    /// for, and passes over entries found unplayable.
+    fn following(&self, entry: EntryId, automatic: bool) -> Option<EntryId> {
+        let queue = &self.state.queue;
+        let playable = |id: EntryId| {
+            queue
+                .entry(id)
+                .is_some_and(|entry| entry.unplayable.is_none())
+        };
+        if automatic && queue.repeat == Repeat::One && playable(entry) {
+            return Some(entry);
+        }
+        let order = self.play_order();
+        let position = order.iter().position(|id| *id == entry)?;
+        for step in 1..=order.len() {
+            let index = position + step;
+            if index >= order.len() && queue.repeat != Repeat::All {
+                return None;
             }
+            let candidate = order[index % order.len()];
+            if !automatic || playable(candidate) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    /// The entry before `entry` in the play order.
+    fn preceding(&self, entry: EntryId) -> Option<EntryId> {
+        let order = self.play_order();
+        let position = order.iter().position(|id| *id == entry)?;
+        match position.checked_sub(1) {
+            Some(before) => Some(order[before]),
+            None if self.state.queue.repeat == Repeat::All => order.last().copied(),
+            None => None,
+        }
+    }
+
+    /// Sees to it that the engine prepares the entry that follows the
+    /// current one. With `again`, the engine is told even when the entry is
+    /// the one already planned.
+    fn prepare_next(&mut self, again: bool) {
+        let wanted = if self.is_active() && self.failures < MAX_CONSECUTIVE_FAILURES {
+            self.state
+                .transport
+                .current
+                .and_then(|current| self.following(current, true))
+        } else {
+            None
+        };
+        if !again && wanted == self.planned_next {
+            return;
+        }
+        self.awaited
+            .retain(|awaited| awaited.purpose != Purpose::Next);
+        self.planned_next = wanted;
+        match wanted {
+            Some(entry) => self.ask_for(entry, Purpose::Next),
+            None => self.engine.set_next(None),
         }
     }
 
     fn mark_unplayable(&mut self, entry: EntryId, reason: String) {
+        self.failures += 1;
         self.update_queue(|queue| {
             if let Some(entry) = queue
                 .entries
@@ -222,23 +431,152 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
         self.publish(Change::Notice(Notice::Unplayable { entry, reason }));
     }
 
+    /// Too many tracks in a row could not be played: stops and says so.
+    fn stop_after_failures(&mut self) {
+        let failures = self.failures;
+        self.enter_stopped(self.state.transport.current, true);
+        self.publish(Change::Notice(Notice::StoppedAfterFailures { failures }));
+    }
+
     /// The current entry cannot be played: moves on to the one after it, or
-    /// stops when there is none.
+    /// stops when there is none or too many have failed.
     fn skip_unplayable(&mut self, entry: EntryId) {
-        match self.entry_after(entry) {
+        if self.failures >= MAX_CONSECUTIVE_FAILURES {
+            self.stop_after_failures();
+            return;
+        }
+        match self.following(entry, true) {
             Some(following) => self.load(following),
-            None => self.update_transport(|transport| {
-                *transport = Transport {
-                    current: transport.current,
-                    ..Transport::default()
-                };
-            }),
+            None => self.enter_stopped(self.state.transport.current, false),
         }
     }
 
     fn frames_to_duration(&self, frames: u64) -> Duration {
         let rate = u64::from(self.engine.sample_rate().unwrap_or(48_000).max(1));
         Duration::from_micros(frames * 1_000_000 / rate)
+    }
+
+    /// Puts tracks into the queue as new entries and returns their ids.
+    fn insert(&mut self, tracks: Vec<TrackRef>, anchor: Anchor) -> Vec<EntryId> {
+        let ids: Vec<EntryId> = (0..tracks.len() as u64)
+            .map(|index| EntryId(self.next_entry_id + index))
+            .collect();
+        self.next_entry_id += tracks.len() as u64;
+        if ids.is_empty() {
+            return ids;
+        }
+
+        // The play order first, while the queue still is as it was.
+        if self.state.queue.shuffle {
+            let after = |order: &[EntryId], entry: EntryId| {
+                order
+                    .iter()
+                    .position(|id| *id == entry)
+                    .map(|index| index + 1)
+            };
+            match anchor {
+                // Somewhere at random among what is still to be played.
+                Anchor::End => {
+                    let played = self
+                        .state
+                        .transport
+                        .current
+                        .and_then(|current| after(&self.order, current))
+                        .unwrap_or(0);
+                    for id in &ids {
+                        let index = played + self.random.below(self.order.len() - played + 1);
+                        self.order.insert(index, *id);
+                    }
+                }
+                Anchor::Front => {
+                    self.order.splice(0..0, ids.iter().copied());
+                }
+                Anchor::After(entry) => {
+                    let index = after(&self.order, entry).unwrap_or(self.order.len());
+                    self.order.splice(index..index, ids.iter().copied());
+                }
+            }
+        }
+
+        let entries = tracks.into_iter().zip(&ids).map(|(track, id)| QueueEntry {
+            id: *id,
+            track,
+            unplayable: None,
+        });
+        self.update_queue(|queue| {
+            let index = match anchor {
+                Anchor::End => queue.entries.len(),
+                Anchor::Front => 0,
+                Anchor::After(entry) => queue
+                    .position_of(entry)
+                    .map_or(queue.entries.len(), |index| index + 1),
+            };
+            queue.entries.splice(index..index, entries);
+        });
+        self.prepare_next(false);
+        ids
+    }
+
+    /// Where entries to be played next go.
+    fn next_anchor(&self) -> Anchor {
+        self.state
+            .transport
+            .current
+            .filter(|current| self.state.queue.entry(*current).is_some())
+            .map_or(Anchor::Front, Anchor::After)
+    }
+
+    fn cancel_expansions(&mut self) {
+        for expansion in std::mem::take(&mut self.expansions) {
+            self.library.cancel(expansion.ticket);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.cancel_expansions();
+        if self.state.transport.state != PlayState::Stopped {
+            self.engine.stop();
+        }
+        self.enter_stopped(None, false);
+        self.order.clear();
+        self.update_queue(|queue| queue.entries.clear());
+    }
+
+    fn remove(&mut self, entries: &[EntryId]) {
+        let gone = |id: EntryId| entries.contains(&id);
+        let current = self.state.transport.current;
+        // What takes the current entry's place when it is removed: the next
+        // entry in the play order that stays.
+        let successor = current
+            .filter(|current| gone(*current))
+            .and_then(|current| {
+                let order = self.play_order();
+                let position = order.iter().position(|id| *id == current)?;
+                order[position + 1..].iter().copied().find(|id| !gone(*id))
+            });
+        self.order.retain(|id| !gone(*id));
+        self.awaited.retain(|awaited| !gone(awaited.entry));
+        self.update_queue(|queue| queue.entries.retain(|entry| !gone(entry.id)));
+
+        if current.is_some_and(gone) {
+            match (self.state.transport.state, successor) {
+                (PlayState::Stopped, successor) => self.enter_stopped(successor, false),
+                (_, Some(successor)) => self.go_to(successor),
+                (_, None) => self.enter_stopped(None, true),
+            }
+        } else {
+            self.prepare_next(false);
+        }
+    }
+
+    /// Starts the current track again.
+    fn restart(&mut self, current: EntryId) {
+        if self.is_active() && self.state.transport.seekable {
+            self.engine.seek(0);
+            self.update_transport(|transport| transport.position = Duration::ZERO);
+        } else {
+            self.go_to(current);
+        }
     }
 
     /// Handles a command. One that makes no sense in the current state
@@ -251,9 +589,25 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                     let entry = transport
                         .current
                         .filter(|current| self.state.queue.entry(*current).is_some())
-                        .or_else(|| self.state.queue.entries.first().map(|entry| entry.id));
-                    if let Some(entry) = entry {
-                        self.load(entry);
+                        .or_else(|| self.play_order().first().copied());
+                    match entry {
+                        Some(entry) => {
+                            // Pressing play is a new attempt at everything.
+                            self.failures = 0;
+                            self.update_queue(|queue| {
+                                for entry in &mut queue.entries {
+                                    entry.unplayable = None;
+                                }
+                            });
+                            self.load(entry);
+                        }
+                        // Nothing to play yet, but tracks are on their way:
+                        // the first to arrive is played.
+                        None => {
+                            if let Some(expansion) = self.expansions.first_mut() {
+                                expansion.play = true;
+                            }
+                        }
                     }
                 }
                 PlayState::Paused => {
@@ -278,22 +632,11 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
             }
             Command::Stop => {
                 if transport.state != PlayState::Stopped {
-                    self.awaited.clear();
-                    self.prepared_next = None;
-                    self.engine.stop();
-                    // Paused in the engine would mean silence after the next play.
-                    self.engine.resume();
-                    self.update_transport(|transport| {
-                        *transport = Transport {
-                            current: transport.current,
-                            ..Transport::default()
-                        };
-                    });
+                    self.enter_stopped(transport.current, true);
                 }
             }
             Command::Seek(position) => {
-                let playing = matches!(transport.state, PlayState::Playing | PlayState::Paused);
-                if playing && transport.seekable {
+                if self.is_active() && transport.seekable {
                     let position = transport
                         .duration
                         .map_or(position, |duration| position.min(duration));
@@ -304,40 +647,139 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                 }
             }
             Command::PlayEntry(entry) => {
-                if self.state.queue.entry(entry).is_some() {
-                    // A pause does not outlive the track it was made in.
-                    self.engine.resume();
-                    self.load(entry);
+                if self.state.queue.entry(entry).is_none() {
+                    return;
+                }
+                // Under shuffle the entry is played out of turn: it takes
+                // the place after the current one, so that what comes before
+                // the current entry stays what was played.
+                if self.state.queue.shuffle
+                    && let Some(current) = transport.current
+                    && current != entry
+                    && self.order.contains(&current)
+                {
+                    self.order.retain(|id| *id != entry);
+                    let index = self.order.iter().position(|id| *id == current).unwrap_or(0);
+                    self.order.insert(index + 1, entry);
+                }
+                self.engine.resume();
+                self.load(entry);
+            }
+            Command::Next => {
+                if let Some(following) = transport
+                    .current
+                    .and_then(|current| self.following(current, false))
+                {
+                    self.go_to(following);
+                }
+            }
+            Command::Previous => {
+                let Some(current) = transport
+                    .current
+                    .filter(|current| self.state.queue.entry(*current).is_some())
+                else {
+                    return;
+                };
+                let position = match self.engine.position() {
+                    Some((entry, frames)) if entry == current && self.is_active() => {
+                        self.frames_to_duration(frames)
+                    }
+                    _ => transport.position,
+                };
+                if position > PREVIOUS_RESTARTS_AFTER {
+                    self.restart(current);
+                } else if let Some(before) = self.preceding(current) {
+                    self.go_to(before);
+                } else if self.state.transport.state != PlayState::Stopped {
+                    self.restart(current);
                 }
             }
             Command::Enqueue(tracks) => {
-                if tracks.is_empty() {
+                self.insert(tracks, Anchor::End);
+            }
+            Command::EnqueueNext(tracks) => {
+                let anchor = self.next_anchor();
+                self.insert(tracks, anchor);
+            }
+            Command::Add {
+                sources,
+                place,
+                play,
+            } => {
+                if sources.is_empty() {
                     return;
                 }
-                let first_id = self.next_entry_id;
-                self.next_entry_id += tracks.len() as u64;
-                self.update_queue(|queue| {
-                    queue
-                        .entries
-                        .extend(
-                            tracks
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, track)| QueueEntry {
-                                    id: EntryId(first_id + index as u64),
-                                    track,
-                                    unplayable: None,
-                                }),
-                        );
+                let ticket = self.ticket();
+                self.expansions.push(Expansion {
+                    ticket,
+                    place,
+                    last: None,
+                    play,
                 });
-                // The track playing may have had nothing after it until now.
-                let playing = matches!(
-                    self.state.transport.state,
-                    PlayState::Playing | PlayState::Paused
-                );
-                if playing && self.prepared_next.is_none() {
-                    self.prepare_next();
+                self.library.expand(ticket, &sources);
+            }
+            Command::Replace(sources) => {
+                self.clear();
+                self.command(Command::Add {
+                    sources,
+                    place: Place::End,
+                    play: true,
+                });
+            }
+            Command::Remove(entries) => {
+                let entries: Vec<EntryId> = entries
+                    .into_iter()
+                    .filter(|entry| self.state.queue.entry(*entry).is_some())
+                    .collect();
+                if !entries.is_empty() {
+                    self.remove(&entries);
                 }
+            }
+            Command::Move { entry, to } => {
+                let Some(from) = self.state.queue.position_of(entry) else {
+                    return;
+                };
+                self.update_queue(|queue| {
+                    let moved = queue.entries.remove(from);
+                    let to = to.min(queue.entries.len());
+                    queue.entries.insert(to, moved);
+                });
+                self.prepare_next(false);
+            }
+            Command::Clear => {
+                if !self.state.queue.entries.is_empty() || !self.expansions.is_empty() {
+                    self.clear();
+                }
+            }
+            Command::SetShuffle(shuffle) => {
+                if self.state.queue.shuffle == shuffle {
+                    return;
+                }
+                self.order.clear();
+                if shuffle {
+                    let current = transport.current;
+                    // A new order over what is still to be played, with the
+                    // current entry first.
+                    let mut rest: Vec<EntryId> = self
+                        .state
+                        .queue
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id)
+                        .filter(|id| Some(*id) != current)
+                        .collect();
+                    self.random.shuffle(&mut rest);
+                    self.order.extend(
+                        current.filter(|current| self.state.queue.entry(*current).is_some()),
+                    );
+                    self.order.extend(rest);
+                }
+                self.update_queue(|queue| queue.shuffle = shuffle);
+                self.prepare_next(false);
+            }
+            Command::SetRepeat(repeat) => {
+                self.update_queue(|queue| queue.repeat = repeat);
+                self.prepare_next(false);
             }
             Command::SetVolume(volume) => {
                 let volume = if volume.is_finite() {
@@ -376,17 +818,50 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                 self.mark_unplayable(awaited.entry, reason);
                 self.skip_unplayable(awaited.entry);
             }
-            (Purpose::Next, Ok(track)) => {
-                self.prepared_next = Some(awaited.entry);
-                self.engine.set_next(Some(EngineTrack {
-                    entry: awaited.entry,
-                    path: track.path,
-                    subsong: track.subsong,
-                }));
+            (Purpose::Next, Ok(track)) => self.engine.set_next(Some(EngineTrack {
+                entry: awaited.entry,
+                path: track.path,
+                subsong: track.subsong,
+            })),
+            // The entry after it is prepared in its place.
+            (Purpose::Next, Err(reason)) => {
+                self.mark_unplayable(awaited.entry, reason);
+                self.prepare_next(false);
             }
-            // The entry stays in the queue, marked. When the current track
-            // ends, playback goes on to it and skips it then.
-            (Purpose::Next, Err(reason)) => self.mark_unplayable(awaited.entry, reason),
+        }
+    }
+
+    /// Handles tracks the Library found in sources it was asked to expand.
+    /// Tracks for a request that has been cancelled change nothing.
+    pub fn expanded(&mut self, expanded: Expanded) {
+        let Some(index) = self
+            .expansions
+            .iter()
+            .position(|expansion| expansion.ticket == expanded.ticket)
+        else {
+            return;
+        };
+        let expansion = self.expansions[index];
+        let anchor = match expansion.place {
+            Place::End => Anchor::End,
+            Place::Next => expansion
+                .last
+                .filter(|last| self.state.queue.entry(*last).is_some())
+                .map_or_else(|| self.next_anchor(), Anchor::After),
+        };
+        let ids = self.insert(expanded.tracks, anchor);
+        let play = expansion.play && !ids.is_empty();
+        if expanded.done {
+            self.expansions.remove(index);
+        } else {
+            let expansion = &mut self.expansions[index];
+            expansion.last = ids.last().copied().or(expansion.last);
+            expansion.play &= ids.is_empty();
+        }
+        if play {
+            self.failures = 0;
+            self.engine.resume();
+            self.load(ids[0]);
         }
     }
 
@@ -404,15 +879,15 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                 let duration = frames.map(|frames| {
                     Duration::from_micros(frames * 1_000_000 / u64::from(sample_rate.max(1)))
                 });
-                if current == Some(entry) {
+                // The entry that follows is opened while the current one
+                // still plays. With one track repeating it is the same entry.
+                if self.planned_next == Some(entry) && self.is_active() {
+                    self.opened_ahead = Some((entry, duration, seekable));
+                } else if current == Some(entry) {
                     self.update_transport(|transport| {
                         transport.duration = duration;
                         transport.seekable = seekable;
                     });
-                } else {
-                    // The entry that follows is opened while the current one
-                    // still plays.
-                    self.opened_ahead = Some((entry, duration, seekable));
                 }
             }
             EngineReport::TrackStarted { entry, position } => {
@@ -428,14 +903,15 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                     transport.position = position;
                 });
                 if was_loading {
-                    self.prepare_next();
+                    self.failures = 0;
+                    self.prepare_next(true);
                 }
             }
             EngineReport::TrackBoundary { from, to } => {
                 if current != Some(from) || self.state.queue.entry(to).is_none() {
                     return;
                 }
-                self.prepared_next = None;
+                self.failures = 0;
                 let (duration, seekable) = match self.opened_ahead.take() {
                     Some((entry, duration, seekable)) if entry == to => (duration, seekable),
                     _ => (None, false),
@@ -449,45 +925,46 @@ impl<E: EnginePort, L: LibraryPort> Core<E, L> {
                         seekable,
                     };
                 });
-                self.prepare_next();
+                self.prepare_next(true);
             }
             EngineReport::TrackFailed { entry, reason } => {
                 if self.state.queue.entry(entry).is_none() {
                     return;
                 }
-                self.mark_unplayable(entry, reason);
-                if current == Some(entry) && self.state.transport.state == PlayState::Loading {
+                let loading = self.state.transport.state == PlayState::Loading;
+                if current == Some(entry) && loading {
+                    self.mark_unplayable(entry, reason);
                     self.skip_unplayable(entry);
+                } else if self.planned_next == Some(entry) && current != Some(entry) {
+                    // The entry that was to follow cannot be opened: the one
+                    // after it is prepared in its place.
+                    self.mark_unplayable(entry, reason);
+                    self.prepare_next(false);
+                } else {
+                    // A track that fails while it is being heard plays out
+                    // what it has; the engine then reports the next track or
+                    // the end.
+                    self.mark_unplayable(entry, reason);
                 }
-                // A track that fails while it is being heard plays out what
-                // it has; the engine then reports the next track or the end.
             }
             EngineReport::EndOfAudio => {
                 // While a track is being loaded, the end of the audio before
                 // it is not the end of playback.
-                if !matches!(
-                    self.state.transport.state,
-                    PlayState::Playing | PlayState::Paused
-                ) {
+                if !self.is_active() {
+                    return;
+                }
+                if self.failures >= MAX_CONSECUTIVE_FAILURES {
+                    self.stop_after_failures();
                     return;
                 }
                 // The audio has ended although an entry was still to come:
                 // it was not prepared in time, or could not be opened. That
                 // is no reason to stop; playback goes on with the next entry
                 // that can be played, after a gap.
-                if let Some(following) = current.and_then(|current| self.playable_after(current)) {
-                    self.load(following);
-                    return;
+                match current.and_then(|current| self.following(current, true)) {
+                    Some(following) => self.load(following),
+                    None => self.enter_stopped(current, false),
                 }
-                self.awaited.clear();
-                self.prepared_next = None;
-                self.engine.resume();
-                self.update_transport(|transport| {
-                    *transport = Transport {
-                        current: transport.current,
-                        ..Transport::default()
-                    };
-                });
             }
         }
     }

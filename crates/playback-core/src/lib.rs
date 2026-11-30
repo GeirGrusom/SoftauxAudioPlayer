@@ -11,6 +11,8 @@
 pub mod control;
 pub mod core;
 pub mod ports;
+#[cfg(test)]
+mod queue_tests;
 pub mod state;
 #[cfg(test)]
 mod testing;

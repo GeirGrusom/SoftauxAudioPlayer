@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::core::{Command, Core};
-use crate::ports::{EnginePort, EngineReport, LibraryPort, Resolved};
+use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, Resolved};
 use crate::state::Change;
 
 /// The name of the control thread.
@@ -26,6 +26,8 @@ pub enum Message {
     Subscribe(Sender<Change>),
     /// The Library's answer to a resolve request.
     Resolved(Resolved),
+    /// Tracks the Library found in sources.
+    Expanded(Expanded),
     Shutdown,
 }
 
@@ -103,6 +105,7 @@ fn run<E: PolledEngine, L: LibraryPort>(mut core: Core<E, L>, inbox: &Receiver<M
             Ok(Message::Command(command)) => core.command(command),
             Ok(Message::Subscribe(subscriber)) => core.subscribe(subscriber),
             Ok(Message::Resolved(resolved)) => core.resolved(resolved),
+            Ok(Message::Expanded(expanded)) => core.expanded(expanded),
             Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -182,6 +185,16 @@ mod tests {
                 result: Ok(track.clone()),
             }));
         }
+
+        fn expand(&mut self, ticket: u64, sources: &[std::path::PathBuf]) {
+            let _ = self.answers.send(Message::Expanded(Expanded {
+                ticket,
+                tracks: sources.iter().map(TrackRef::file).collect(),
+                done: true,
+            }));
+        }
+
+        fn cancel(&mut self, _ticket: u64) {}
     }
 
     fn control(seen: &Arc<Mutex<Seen>>) -> Control {

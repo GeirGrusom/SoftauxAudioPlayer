@@ -140,3 +140,44 @@ fn file_that_is_not_there_is_passed_over_for_the_next() {
         Some("playing entry=2 duration=0.50 seekable=true")
     );
 }
+
+#[test]
+fn folder_named_on_the_command_line_is_played_file_by_file_in_name_order() {
+    let setup = Setup::new();
+    let album = setup.directory.path().join("album");
+    std::fs::create_dir(&album).unwrap();
+    for name in ["1.sxpcm", "2.sxpcm"] {
+        std::fs::copy(
+            setup.directory.path().join("half-second.sxpcm"),
+            album.join(name),
+        )
+        .unwrap();
+    }
+
+    let transport = setup.run(&["album"], "play\n", "stopped entry=2");
+
+    assert_eq!(
+        transport[3..],
+        [
+            "playing entry=1 duration=0.50 seekable=true",
+            "playing entry=2 duration=0.50 seekable=true",
+            "stopped entry=2 duration=unknown seekable=false",
+        ]
+    );
+}
+
+#[test]
+fn next_command_moves_playback_to_the_second_file() {
+    let setup = Setup::new();
+
+    let transport = setup.run(
+        &["half-second.sxpcm", "half-second.sxpcm"],
+        "play\nnext\n",
+        "playing entry=2",
+    );
+
+    assert_eq!(
+        transport.last().map(String::as_str),
+        Some("playing entry=2 duration=0.50 seekable=true")
+    );
+}

@@ -440,6 +440,28 @@ fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_on
 }
 
 #[test]
+fn track_set_to_follow_itself_is_reported_as_a_boundary_from_it_to_itself() {
+    let mut rig = rig();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(15_000)));
+
+    rig.engine.play(track.clone());
+    rig.engine.set_next(Some(track));
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 1 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+#[test]
 fn gapless_transition_is_reported_as_a_boundary_between_the_two_tracks() {
     let mut rig = rig();
     let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(15_000)));

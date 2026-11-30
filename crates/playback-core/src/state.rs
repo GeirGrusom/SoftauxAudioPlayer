@@ -33,10 +33,25 @@ pub struct QueueEntry {
     pub unplayable: Option<String>,
 }
 
-/// The queue: its entries in list order.
+/// What happens when the play order runs out, or a track ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Repeat {
+    /// Playback stops after the last entry.
+    #[default]
+    Off,
+    /// The play order starts again after the last entry.
+    All,
+    /// The current track plays again when it ends.
+    One,
+}
+
+/// The queue: its entries in list order, and how they are played.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Queue {
     pub entries: Vec<QueueEntry>,
+    /// Entries play in a random order instead of list order.
+    pub shuffle: bool,
+    pub repeat: Repeat,
 }
 
 impl Queue {
@@ -95,6 +110,9 @@ impl Default for Output {
 pub enum Notice {
     /// An entry could not be played.
     Unplayable { entry: EntryId, reason: String },
+    /// Playback stopped because this many entries in a row could not be
+    /// played.
+    StoppedAfterFailures { failures: u32 },
 }
 
 /// Everything Playback Core owns.

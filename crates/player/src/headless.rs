@@ -2,8 +2,10 @@
 //! out on standard output. It exists to drive playback end to end from a
 //! terminal or a script.
 //!
-//! Commands, one per line: `play`, `pause`, `toggle`, `stop`, `seek SECONDS`,
-//! `entry NUMBER`, `volume 0..1`, `mute`, `unmute`, `quit`.
+//! Commands, one per line: `play`, `pause`, `toggle`, `stop`, `next`,
+//! `previous`, `seek SECONDS`, `entry NUMBER`, `remove NUMBER`, `clear`,
+//! `shuffle on|off`, `repeat off|all|one`, `volume 0..1`, `mute`, `unmute`,
+//! `quit`.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -16,8 +18,8 @@ use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
 use softaux_platform::audio_device::{DeviceChoice, default_host, null_host};
 use softaux_playback_core::control::Control;
-use softaux_playback_core::core::Command;
-use softaux_playback_core::state::{Change, EntryId, TrackRef, Transport};
+use softaux_playback_core::core::{Command, Place};
+use softaux_playback_core::state::{Change, EntryId, Repeat, Transport};
 use softaux_plugin_host::engine as wasm_engine;
 use softaux_plugin_host::params;
 use softaux_plugin_host::sandbox::PluginRuntime;
@@ -55,6 +57,15 @@ fn parse(line: &str) -> Option<Command> {
         ("pause", None) => Command::Pause,
         ("toggle", None) => Command::TogglePlay,
         ("stop", None) => Command::Stop,
+        ("next", None) => Command::Next,
+        ("previous", None) => Command::Previous,
+        ("clear", None) => Command::Clear,
+        ("shuffle", Some("on")) => Command::SetShuffle(true),
+        ("shuffle", Some("off")) => Command::SetShuffle(false),
+        ("repeat", Some("off")) => Command::SetRepeat(Repeat::Off),
+        ("repeat", Some("all")) => Command::SetRepeat(Repeat::All),
+        ("repeat", Some("one")) => Command::SetRepeat(Repeat::One),
+        ("remove", Some(number)) => Command::Remove(vec![EntryId(number.parse().ok()?)]),
         ("mute", None) => Command::SetMuted(true),
         ("unmute", None) => Command::SetMuted(false),
         ("seek", Some(seconds)) => {
@@ -160,9 +171,12 @@ pub fn run(
         }
     });
 
-    control.command(Command::Enqueue(
-        options.files.into_iter().map(TrackRef::file).collect(),
-    ));
+    // Files and folders named on the command line make up the queue.
+    control.command(Command::Add {
+        sources: options.files,
+        place: Place::End,
+        play: false,
+    });
     for line in input.lines() {
         let Ok(line) = line else { break };
         let line = line.trim();
