@@ -21,6 +21,7 @@ export global Notices {
             : row.kind == NoticeKind.plugin-switched-off ? @tr("{} was switched off: {}", row.subject, row.detail)
             : row.kind == NoticeKind.no-audio-output ? @tr("No audio output is available ({}). The player runs without sound.", row.detail)
             : row.kind == NoticeKind.no-formats ? @tr("No audio formats are available: no decoder plugin is installed.")
+            : row.kind == NoticeKind.stretcher-failed ? @tr("Tempo and pitch are as the file has them: the stretcher {} failed ({})", row.subject, row.detail)
             : row.kind == NoticeKind.visualizer-stopped ? @tr("The visualizer {} was stopped: {}", row.subject, row.detail)
             : row.kind == NoticeKind.install-failed ? @tr("{} could not be installed: {}", row.subject, row.detail)
             : row.kind == NoticeKind.remove-failed ? @tr("{} could not be removed: {}", row.subject, row.detail)

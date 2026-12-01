@@ -662,12 +662,18 @@ impl Engine {
     /// Sets the stretcher plugin that changes tempo and pitch, or none.
     /// Without one, audio plays as it is whatever the rate is set to.
     pub fn set_stretcher(&mut self, source: Option<StretcherSource>) {
-        {
+        let affects_what_plays = {
             let mut settings = self.stretch_settings();
+            let stretched = settings.wanted();
             settings.source = source.map(Arc::new);
             settings.failed = false;
+            // With the rate unchanged, what plays is the same with any
+            // stretcher or none.
+            stretched || settings.wanted()
+        };
+        if affects_what_plays {
+            self.start_again_where_it_is();
         }
-        self.start_again_where_it_is();
     }
 
     /// Sets how fast audio plays and what its frequencies are multiplied
@@ -681,9 +687,14 @@ impl Engine {
             if settings.tempo == tempo && settings.pitch == pitch && !settings.failed {
                 return;
             }
+            let stretched = settings.wanted();
             settings.tempo = tempo;
             settings.pitch = pitch;
             settings.failed = false;
+            // Without a stretcher what plays is the same at any rate.
+            if !stretched && !settings.wanted() {
+                return;
+            }
         }
         self.start_again_where_it_is();
     }

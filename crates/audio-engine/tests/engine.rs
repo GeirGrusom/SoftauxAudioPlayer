@@ -2006,3 +2006,33 @@ fn underrun_while_a_slow_stretcher_is_behind_is_put_down_to_that_stretcher() {
         }
     );
 }
+
+// nornheim: SOFT-64/AC1
+#[test]
+fn stretcher_set_while_a_track_plays_at_the_files_own_rate_leaves_it_playing_as_it_is() {
+    let mut rig = rig();
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    let mut played = rig.play_frames(5_000);
+
+    rig.use_the_stretcher(0);
+    played.extend(rig.play_to_the_end());
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// nornheim: SOFT-64/AC1
+#[test]
+fn rate_set_without_a_stretcher_while_a_track_plays_leaves_it_playing_as_it_is() {
+    let mut rig = rig();
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    let mut played = rig.play_frames(5_000);
+
+    rig.engine.set_rate(2.0, 1.0);
+    played.extend(rig.play_to_the_end());
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}

@@ -26,6 +26,9 @@ pub enum Call {
     Stop,
     SetVolume(f32),
     SetMuted(bool),
+    /// The tempo and the pitch as factors.
+    SetRate(f32, f32),
+    SetStretcher(Option<String>),
     SetAudio(AudioSettings),
     ListDevices,
     Prepare {
@@ -130,6 +133,14 @@ impl EnginePort for FakeEngine {
 
     fn set_muted(&mut self, muted: bool) {
         self.call(Call::SetMuted(muted));
+    }
+
+    fn set_rate(&mut self, tempo: f32, pitch: f32) {
+        self.call(Call::SetRate(tempo, pitch));
+    }
+
+    fn set_stretcher(&mut self, plugin: Option<&str>) {
+        self.call(Call::SetStretcher(plugin.map(str::to_owned)));
     }
 
     fn set_audio(&mut self, audio: &AudioSettings) {

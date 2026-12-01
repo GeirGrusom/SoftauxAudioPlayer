@@ -426,6 +426,7 @@ impl Inner {
                 NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
                 NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
                 NoticeKind::VisualizerStopped => ui::NoticeKind::VisualizerStopped,
+                NoticeKind::StretcherFailed => ui::NoticeKind::StretcherFailed,
                 NoticeKind::NoFormats => ui::NoticeKind::NoFormats,
                 NoticeKind::NoAudioOutput => ui::NoticeKind::NoAudioOutput,
                 NoticeKind::InstallFailed => ui::NoticeKind::InstallFailed,
@@ -784,6 +785,9 @@ impl Shell {
                 inner.show_details();
             }
             Change::Output(_) => inner.show_output(),
+            // The controls for tempo and pitch come with SOFT-67. Which
+            // stretcher is in use shows in the list of plugins.
+            Change::Rate(_) => inner.show_plugins(),
             Change::Notice(notice) => inner.show_notice(notice),
             Change::Chain(_) | Change::Plugins(_) => {
                 inner.show_chain();

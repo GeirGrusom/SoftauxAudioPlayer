@@ -14,8 +14,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::state::{
-    AudioSettings, ChainSlot, DecoderConfig, Output, ParamValue, ParamValues, PluginPresets,
-    PluginSettings, Preset, Repeat, ReplayGainMode, SlotId, SlotStatus, TrackRef, Visualizer,
+    AudioSettings, ChainSlot, DecoderConfig, MAX_PITCH, MAX_TEMPO, MIN_TEMPO, Output, ParamValue,
+    ParamValues, PluginPresets, PluginSettings, Preset, Repeat, ReplayGainMode, SlotId, SlotStatus,
+    TrackRef, Visualizer,
 };
 
 /// The files the state is kept in.
@@ -177,6 +178,8 @@ struct SettingsFile {
     schema: u32,
     output: OutputFile,
     #[serde(default)]
+    rate: RateFile,
+    #[serde(default)]
     audio: AudioFile,
     /// What the user interface asked to have kept.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -187,6 +190,7 @@ struct SettingsFile {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SavedSettings {
     pub output: Output,
+    pub rate: SavedRate,
     pub audio: AudioSettings,
     pub ui: Vec<(String, String)>,
 }
@@ -195,6 +199,36 @@ pub struct SavedSettings {
 struct OutputFile {
     volume: f64,
     muted: bool,
+}
+
+/// The tempo and pitch as saved, and the stretcher the listener chose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedRate {
+    pub tempo: f32,
+    pub pitch: i32,
+    pub stretcher: Option<String>,
+}
+
+impl Default for SavedRate {
+    fn default() -> Self {
+        Self {
+            tempo: 1.0,
+            pitch: 0,
+            stretcher: None,
+        }
+    }
+}
+
+/// A file from before tempo and pitch could be set has none of it, and
+/// gets the defaults.
+#[derive(Serialize, Deserialize, Default)]
+struct RateFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tempo: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pitch: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stretcher: Option<String>,
 }
 
 /// How the output is set up. A file from before these could be set has
@@ -226,6 +260,11 @@ pub fn settings_to_text(settings: &SavedSettings) -> String {
             volume: tidy(settings.output.volume),
             muted: settings.output.muted,
         },
+        rate: RateFile {
+            tempo: Some(tidy(settings.rate.tempo)),
+            pitch: Some(i64::from(settings.rate.pitch)),
+            stretcher: settings.rate.stretcher.clone(),
+        },
         audio: AudioFile {
             device: settings.audio.device.clone(),
             buffer_ms: Some(settings.audio.buffer_ms),
@@ -242,6 +281,18 @@ pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
         output: Output {
             volume: (file.output.volume as f32).clamp(0.0, 1.0),
             muted: file.output.muted,
+        },
+        rate: SavedRate {
+            tempo: file
+                .rate
+                .tempo
+                .map(|tempo| tempo as f32)
+                .filter(|tempo| tempo.is_finite())
+                .map_or(1.0, |tempo| tempo.clamp(MIN_TEMPO, MAX_TEMPO)),
+            pitch: file.rate.pitch.map_or(0, |pitch| {
+                pitch.clamp(i64::from(-MAX_PITCH), i64::from(MAX_PITCH)) as i32
+            }),
+            stretcher: file.rate.stretcher,
         },
         audio: {
             let defaults = AudioSettings::default();
@@ -874,6 +925,7 @@ mod tests {
     fn settings_read_back_as_they_were_written() {
         let settings = SavedSettings {
             audio: AudioSettings::default(),
+            rate: SavedRate::default(),
             output: Output {
                 volume: 0.35,
                 muted: true,
@@ -995,6 +1047,7 @@ mod tests {
     fn float_is_written_as_the_short_decimal_it_was_set_to() {
         let text = settings_to_text(&SavedSettings {
             audio: AudioSettings::default(),
+            rate: SavedRate::default(),
             output: Output {
                 volume: 0.1,
                 muted: false,
@@ -1053,6 +1106,7 @@ mod tests {
     fn half_volume() -> SavedSettings {
         SavedSettings {
             audio: AudioSettings::default(),
+            rate: SavedRate::default(),
             output: Output {
                 volume: 0.5,
                 muted: false,

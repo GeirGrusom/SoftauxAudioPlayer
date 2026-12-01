@@ -129,8 +129,10 @@ fn status(state: &State, plugin: &PluginInfo) -> (ui::PluginStatus, String) {
             used(state.visualizer.selected.as_deref() == Some(plugin.id.as_str())),
             String::new(),
         ),
-        // Playback Core does not use stretchers yet (SOFT-66).
-        PluginKind::Stretcher => (ui::PluginStatus::NotInUse, String::new()),
+        PluginKind::Stretcher => (
+            used(state.rate.stretcher.as_deref() == Some(plugin.id.as_str())),
+            String::new(),
+        ),
     }
 }
 

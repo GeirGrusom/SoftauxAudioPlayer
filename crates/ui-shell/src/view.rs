@@ -94,6 +94,7 @@ pub enum NoticeKind {
     NoFormats,
     NoAudioOutput,
     VisualizerStopped,
+    StretcherFailed,
     InstallFailed,
     RemoveFailed,
     StateUnreadable,
@@ -190,6 +191,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             NoticeKind::NoFormats,
             String::new(),
             String::new(),
+            NoticeTarget::Plugins,
+        ),
+        Notice::StretcherFailed { plugin, reason } => view(
+            NoticeKind::StretcherFailed,
+            plugin_name(state, plugin),
+            reason.clone(),
             NoticeTarget::Plugins,
         ),
         Notice::VisualizerStopped { plugin, reason } => view(
@@ -395,6 +402,26 @@ mod tests {
         assert_eq!(
             (view.kind, view.subject.as_str()),
             (NoticeKind::DropoutStretcher, "org.example.stretch")
+        );
+    }
+
+    // nornheim: SOFT-66/AC7
+    #[test]
+    fn notice_of_a_stretcher_that_failed_names_the_stretcher_and_the_reason() {
+        let notice = Notice::StretcherFailed {
+            plugin: "org.example.stretch".into(),
+            reason: "it trapped".into(),
+        };
+
+        let view = notice_view(&notice, &State::default());
+
+        assert_eq!(
+            (view.kind, view.subject.as_str(), view.detail.as_str()),
+            (
+                NoticeKind::StretcherFailed,
+                "org.example.stretch",
+                "it trapped"
+            )
         );
     }
 }

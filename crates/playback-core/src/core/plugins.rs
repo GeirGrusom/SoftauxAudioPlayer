@@ -348,6 +348,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.state.plugins = plugins;
             self.publish(Change::Plugins(self.state.plugins.clone()));
         }
+        self.pick_stretcher();
 
         // Without a decoder nothing can be played, and the listener is
         // told so: now, and whoever starts listening later.

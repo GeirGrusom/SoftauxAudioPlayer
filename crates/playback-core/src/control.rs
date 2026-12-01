@@ -196,6 +196,8 @@ mod tests {
         fn stop(&mut self) {}
         fn set_volume(&mut self, _volume: f32) {}
         fn set_muted(&mut self, _muted: bool) {}
+        fn set_rate(&mut self, _tempo: f32, _pitch: f32) {}
+        fn set_stretcher(&mut self, _plugin: Option<&str>) {}
         fn set_audio(&mut self, _audio: &crate::state::AudioSettings) {}
         fn list_devices(&mut self) {}
 
