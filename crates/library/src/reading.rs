@@ -1,0 +1,758 @@
+//! Reading tags and cover art: in priority order, a few at a time, with
+//! what was read kept in memory.
+
+use std::collections::{HashMap, VecDeque};
+use std::hash::Hash;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::SystemTime;
+
+use crate::cover::{self, CoverImage, MAX_FOLDER_IMAGE_BYTES};
+use crate::metadata::TrackMetadata;
+use crate::tags::TagSource;
+use crate::track::TrackRef;
+
+/// How many tags are read at a time, so that a scan of a long playlist does
+/// not take the disk from the decode thread.
+pub const WORKERS: usize = 2;
+
+/// How many tracks' metadata is kept.
+pub const METADATA_CACHED: usize = 20_000;
+
+/// How many scaled pictures are kept.
+pub const PICTURES_CACHED: usize = 64;
+
+/// Whose turn it is. Requests of a higher priority are served first, and
+/// those of the same priority in the order they were made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// The track playing and the one after it.
+    Playing = 0,
+    /// A row the listener can see.
+    Visible = 1,
+    /// The rest of the queue or playlist.
+    Background = 2,
+}
+
+/// Why there is no metadata or picture.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unavailable {
+    /// The request was cancelled before it was started.
+    #[error("the request was cancelled")]
+    Cancelled,
+    /// The file could not be read for it. The track may play all the same.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// What the reader answers with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadEvent {
+    Metadata {
+        ticket: u64,
+        track: TrackRef,
+        result: Result<Arc<TrackMetadata>, Unavailable>,
+    },
+    /// The picture for a track scaled to the size asked for, or `None`
+    /// when the track has none.
+    CoverArt {
+        ticket: u64,
+        track: TrackRef,
+        size: u32,
+        result: Result<Option<Arc<CoverImage>>, Unavailable>,
+    },
+}
+
+/// A file as it was when something was read from it. A file that has
+/// changed since has another size or time, and is read again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FileKey {
+    track: TrackRef,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileKey {
+    fn of(track: &TrackRef) -> Result<Self, String> {
+        let metadata = std::fs::metadata(&track.path).map_err(|error| error.to_string())?;
+        Ok(Self {
+            track: track.clone(),
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+}
+
+/// Keeps the entries used most recently, up to a bound.
+struct Cache<K, V> {
+    entries: HashMap<K, (V, u64)>,
+    bound: usize,
+    uses: u64,
+}
+
+impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
+    fn new(bound: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            bound: bound.max(1),
+            uses: 0,
+        }
+    }
+
+    fn get(&mut self, key: &K) -> Option<V> {
+        self.uses += 1;
+        let (value, used) = self.entries.get_mut(key)?;
+        *used = self.uses;
+        Some(value.clone())
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        self.uses += 1;
+        self.entries.insert(key, (value, self.uses));
+        while self.entries.len() > self.bound {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone());
+            match oldest {
+                Some(key) => self.entries.remove(&key),
+                None => break,
+            };
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Job {
+    Metadata {
+        ticket: u64,
+        track: TrackRef,
+    },
+    CoverArt {
+        ticket: u64,
+        track: TrackRef,
+        size: u32,
+    },
+}
+
+impl Job {
+    fn ticket(&self) -> u64 {
+        match self {
+            Self::Metadata { ticket, .. } | Self::CoverArt { ticket, .. } => *ticket,
+        }
+    }
+
+    /// The answer to a request that will not be carried out.
+    fn cancelled(self) -> ReadEvent {
+        match self {
+            Self::Metadata { ticket, track } => ReadEvent::Metadata {
+                ticket,
+                track,
+                result: Err(Unavailable::Cancelled),
+            },
+            Self::CoverArt {
+                ticket,
+                track,
+                size,
+            } => ReadEvent::CoverArt {
+                ticket,
+                track,
+                size,
+                result: Err(Unavailable::Cancelled),
+            },
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    /// One queue per priority, the highest first.
+    queues: [VecDeque<Job>; 3],
+    closed: bool,
+}
+
+type MetadataResult = Result<Arc<TrackMetadata>, String>;
+
+/// Scaled pictures by file and size. `None` is kept too: a file known to
+/// have no picture is not searched again.
+type PictureCache = Cache<(FileKey, u32), Option<Arc<CoverImage>>>;
+
+struct Shared {
+    pending: Mutex<Pending>,
+    wake: Condvar,
+    tags: Arc<dyn TagSource>,
+    events: Box<dyn Fn(ReadEvent) + Send + Sync>,
+    metadata: Mutex<Cache<FileKey, MetadataResult>>,
+    pictures: Mutex<PictureCache>,
+}
+
+impl Shared {
+    fn read_metadata(&self, track: &TrackRef) -> MetadataResult {
+        let key = FileKey::of(track)?;
+        let cached = self
+            .metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key);
+        if let Some(cached) = cached {
+            return cached;
+        }
+        let result = self
+            .tags
+            .metadata(track)
+            .map(|raw| Arc::new(TrackMetadata::from_decoder(&raw.tags, &raw.facts)));
+        self.metadata
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, result.clone());
+        result
+    }
+
+    fn read_cover(&self, track: &TrackRef, size: u32) -> Result<Option<Arc<CoverImage>>, String> {
+        let key = (FileKey::of(track)?, size);
+        let cached = self
+            .pictures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key);
+        if let Some(cached) = cached {
+            return Ok(cached);
+        }
+        // A picture stored in the file, or else an image beside it. A file
+        // whose pictures cannot be read may still have one beside it.
+        let embedded = self.tags.pictures(track).unwrap_or_default();
+        let image = cover::choose(&embedded)
+            .and_then(|picture| cover::decode(&picture.data, size))
+            .or_else(|| {
+                let file = cover::folder_image(track.path.parent()?)?;
+                let small_enough = std::fs::metadata(&file)
+                    .is_ok_and(|metadata| metadata.len() <= MAX_FOLDER_IMAGE_BYTES);
+                small_enough
+                    .then(|| std::fs::read(&file).ok())
+                    .flatten()
+                    .and_then(|data| cover::decode(&data, size))
+            })
+            .map(Arc::new);
+        self.pictures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, image.clone());
+        Ok(image)
+    }
+
+    fn carry_out(&self, job: Job) {
+        let event = match job {
+            Job::Metadata { ticket, track } => ReadEvent::Metadata {
+                ticket,
+                result: self.read_metadata(&track).map_err(Unavailable::Failed),
+                track,
+            },
+            Job::CoverArt {
+                ticket,
+                track,
+                size,
+            } => ReadEvent::CoverArt {
+                ticket,
+                size,
+                result: self.read_cover(&track, size).map_err(Unavailable::Failed),
+                track,
+            },
+        };
+        (self.events)(event);
+    }
+
+    /// The next request to carry out, waiting for one if there is none.
+    /// `None` when the reader is closing.
+    fn next(&self) -> Option<Job> {
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if pending.closed {
+                return None;
+            }
+            if let Some(job) = pending.queues.iter_mut().find_map(VecDeque::pop_front) {
+                return Some(job);
+            }
+            pending = self
+                .wake
+                .wait(pending)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Reads tags and cover art on a few workers. Dropping it ends them once
+/// they have finished what they are reading.
+pub struct Reader {
+    shared: Arc<Shared>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl Reader {
+    /// Starts `workers` workers that read through `tags` and answer
+    /// through `events`, which is called on the workers.
+    pub fn start(
+        tags: Arc<dyn TagSource>,
+        events: impl Fn(ReadEvent) + Send + Sync + 'static,
+        workers: usize,
+        metadata_cached: usize,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            pending: Mutex::new(Pending::default()),
+            wake: Condvar::new(),
+            tags,
+            events: Box::new(events),
+            metadata: Mutex::new(Cache::new(metadata_cached)),
+            pictures: Mutex::new(Cache::new(PICTURES_CACHED)),
+        });
+        let workers = (0..workers.max(1))
+            .filter_map(|number| {
+                let shared = Arc::clone(&shared);
+                thread::Builder::new()
+                    .name(format!("library-tags-{number}"))
+                    .spawn(move || {
+                        while let Some(job) = shared.next() {
+                            shared.carry_out(job);
+                        }
+                    })
+                    .ok()
+            })
+            .collect();
+        Self { shared, workers }
+    }
+
+    fn enqueue(&self, job: Job, priority: Priority) {
+        self.shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .queues[priority as usize]
+            .push_back(job);
+        self.shared.wake.notify_one();
+    }
+
+    /// Asks for a track's metadata. Answered with [`ReadEvent::Metadata`].
+    pub fn request_metadata(&self, ticket: u64, track: TrackRef, priority: Priority) {
+        self.enqueue(Job::Metadata { ticket, track }, priority);
+    }
+
+    /// Asks for the picture for a track, scaled to fit a square of `size`
+    /// pixels. Answered with [`ReadEvent::CoverArt`].
+    pub fn request_cover_art(&self, ticket: u64, track: TrackRef, size: u32, priority: Priority) {
+        self.enqueue(
+            Job::CoverArt {
+                ticket,
+                track,
+                size,
+            },
+            priority,
+        );
+    }
+
+    /// The answer to the request made with `ticket` is no longer wanted. If
+    /// it has not been started it is answered as cancelled; one that has
+    /// been started is answered as usual.
+    pub fn cancel(&self, ticket: u64) {
+        let cancelled = {
+            let mut pending = self
+                .shared
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            pending.queues.iter_mut().find_map(|queue| {
+                let index = queue.iter().position(|job| job.ticket() == ticket)?;
+                queue.remove(index)
+            })
+        };
+        if let Some(job) = cancelled {
+            (self.shared.events)(job.cancelled());
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed = true;
+        self.shared.wake.notify_all();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::cover::tests::png;
+    use crate::tags::{RawMetadata, RawPicture};
+
+    /// A source of tags that gives each file its name as title, counts how
+    /// often each file is read, and can be held up.
+    struct FakeTags {
+        reads: Mutex<Vec<TrackRef>>,
+        /// While a sender is here, a read announces itself through it and
+        /// waits to be let through.
+        started: Mutex<Option<Sender<()>>>,
+        /// Whether reads are let through.
+        open: (Mutex<bool>, Condvar),
+        pictures: Vec<RawPicture>,
+    }
+
+    impl FakeTags {
+        fn new(pictures: Vec<RawPicture>) -> Arc<Self> {
+            Arc::new(Self {
+                reads: Mutex::new(Vec::new()),
+                started: Mutex::new(None),
+                open: (Mutex::new(true), Condvar::new()),
+                pictures,
+            })
+        }
+
+        fn reads_of(&self, track: &TrackRef) -> usize {
+            self.reads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|read| *read == track)
+                .count()
+        }
+    }
+
+    impl TagSource for FakeTags {
+        fn metadata(&self, track: &TrackRef) -> Result<RawMetadata, String> {
+            self.reads.lock().unwrap().push(track.clone());
+            let started = self.started.lock().unwrap().clone();
+            if let Some(started) = started {
+                let _ = started.send(());
+                let (open, opened) = &self.open;
+                let _unused = opened
+                    .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(10), |open| {
+                        !*open
+                    })
+                    .unwrap();
+            }
+            let name = track.path.file_stem().unwrap().to_string_lossy();
+            if name == "broken" {
+                return Err("the decoder trapped".to_owned());
+            }
+            Ok(RawMetadata {
+                tags: vec![("title".into(), name.into_owned())],
+                ..RawMetadata::default()
+            })
+        }
+
+        fn pictures(&self, _track: &TrackRef) -> Result<Vec<RawPicture>, String> {
+            Ok(self.pictures.clone())
+        }
+    }
+
+    struct Rig {
+        directory: TempDir,
+        tags: Arc<FakeTags>,
+        reader: Reader,
+        events: Receiver<ReadEvent>,
+    }
+
+    fn rig_with(pictures: Vec<RawPicture>, cached: usize) -> Rig {
+        let tags = FakeTags::new(pictures);
+        let (sender, events) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let reader = Reader::start(
+            Arc::clone(&tags) as Arc<dyn TagSource>,
+            move |event| {
+                let _ = sender.lock().unwrap().send(event);
+            },
+            1,
+            cached,
+        );
+        Rig {
+            directory: TempDir::new().unwrap(),
+            tags,
+            reader,
+            events,
+        }
+    }
+
+    fn rig() -> Rig {
+        rig_with(Vec::new(), 100)
+    }
+
+    impl Rig {
+        /// A track whose file is there.
+        fn track(&self, name: &str) -> TrackRef {
+            let track = TrackRef::file(self.directory.path().join(format!("{name}.flac")));
+            if !track.path.exists() {
+                std::fs::write(&track.path, b"audio").unwrap();
+            }
+            track
+        }
+
+        fn next(&self) -> ReadEvent {
+            self.events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an event")
+        }
+
+        /// Asks for a track's metadata and waits for the answer.
+        fn read(&self, name: &str) -> ReadEvent {
+            self.reader
+                .request_metadata(0, self.track(name), Priority::Visible);
+            self.next()
+        }
+
+        fn title(event: &ReadEvent) -> Option<String> {
+            match event {
+                ReadEvent::Metadata {
+                    result: Ok(metadata),
+                    ..
+                } => metadata.title.clone(),
+                _ => None,
+            }
+        }
+
+        /// Holds reads up. Returns what tells when a read has started.
+        fn hold(&self) -> Receiver<()> {
+            let (started_in, started) = mpsc::channel();
+            *self.tags.open.0.lock().unwrap() = false;
+            *self.tags.started.lock().unwrap() = Some(started_in);
+            started
+        }
+
+        /// Lets reads through again, the one held up included.
+        fn release(&self) {
+            *self.tags.started.lock().unwrap() = None;
+            *self.tags.open.0.lock().unwrap() = true;
+            self.tags.open.1.notify_all();
+        }
+    }
+
+    // nornheim: SOFT-25/AC9
+    #[test]
+    fn request_is_answered_with_the_tracks_metadata_and_its_ticket() {
+        let rig = rig();
+        let track = rig.track("So What");
+
+        rig.reader
+            .request_metadata(41, track.clone(), Priority::Visible);
+
+        let event = rig.next();
+        assert_eq!(
+            (
+                matches!(&event, ReadEvent::Metadata { ticket: 41, track: answered, .. } if *answered == track),
+                Rig::title(&event)
+            ),
+            (true, Some("So What".to_owned()))
+        );
+    }
+
+    // nornheim: SOFT-25/AC11
+    #[test]
+    fn second_request_for_an_unchanged_file_is_answered_without_reading_it_again() {
+        let rig = rig();
+        rig.read("a");
+
+        rig.read("a");
+
+        assert_eq!(rig.tags.reads_of(&rig.track("a")), 1);
+    }
+
+    // nornheim: SOFT-25/AC11
+    #[test]
+    fn file_that_has_changed_is_read_again() {
+        let rig = rig();
+        rig.read("a");
+        std::fs::write(&rig.track("a").path, b"audio, and more of it").unwrap();
+
+        rig.read("a");
+
+        assert_eq!(rig.tags.reads_of(&rig.track("a")), 2);
+    }
+
+    // nornheim: SOFT-25/AC11
+    #[test]
+    fn entry_used_least_recently_is_the_one_dropped_at_the_bound() {
+        let rig = rig_with(Vec::new(), 2);
+        rig.read("a");
+        rig.read("b");
+        rig.read("a");
+        rig.read("c");
+
+        rig.read("a");
+        rig.read("b");
+
+        assert_eq!(
+            (
+                rig.tags.reads_of(&rig.track("a")),
+                rig.tags.reads_of(&rig.track("b"))
+            ),
+            (1, 2)
+        );
+    }
+
+    // nornheim: SOFT-25/AC10
+    #[test]
+    fn requests_are_served_in_the_order_of_their_priority() {
+        let rig = rig();
+        let started = rig.hold();
+        // The worker is busy with this one while the others are asked for.
+        rig.reader
+            .request_metadata(0, rig.track("first"), Priority::Background);
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        rig.reader
+            .request_metadata(3, rig.track("rest"), Priority::Background);
+        rig.reader
+            .request_metadata(2, rig.track("row"), Priority::Visible);
+        rig.reader
+            .request_metadata(1, rig.track("playing"), Priority::Playing);
+
+        rig.release();
+
+        let titles: Vec<_> = (0..4).map(|_| Rig::title(&rig.next()).unwrap()).collect();
+        assert_eq!(titles, ["first", "playing", "row", "rest"]);
+    }
+
+    // nornheim: SOFT-25/AC10
+    #[test]
+    fn request_cancelled_before_it_is_started_is_answered_as_cancelled() {
+        let rig = rig();
+        let started = rig.hold();
+        rig.reader
+            .request_metadata(0, rig.track("busy"), Priority::Visible);
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let track = rig.track("scrolled away");
+        rig.reader
+            .request_metadata(8, track.clone(), Priority::Visible);
+
+        rig.reader.cancel(8);
+
+        let answer = rig.next();
+        rig.release();
+        assert_eq!(
+            answer,
+            ReadEvent::Metadata {
+                ticket: 8,
+                track,
+                result: Err(Unavailable::Cancelled),
+            }
+        );
+    }
+
+    // nornheim: SOFT-25/AC12
+    #[test]
+    fn file_whose_tags_cannot_be_read_is_answered_as_unavailable_with_the_reason() {
+        let rig = rig();
+        let track = rig.track("broken");
+
+        rig.reader
+            .request_metadata(5, track.clone(), Priority::Visible);
+
+        assert_eq!(
+            rig.next(),
+            ReadEvent::Metadata {
+                ticket: 5,
+                track,
+                result: Err(Unavailable::Failed("the decoder trapped".into())),
+            }
+        );
+    }
+
+    fn cover_size(event: &ReadEvent) -> Option<(u32, u32)> {
+        match event {
+            ReadEvent::CoverArt {
+                result: Ok(Some(image)),
+                ..
+            } => Some((image.width, image.height)),
+            _ => None,
+        }
+    }
+
+    // nornheim: SOFT-25/AC6
+    #[test]
+    fn cover_art_is_the_front_cover_stored_in_the_file_scaled_to_the_size_asked_for() {
+        let rig = rig_with(
+            vec![
+                RawPicture {
+                    front_cover: false,
+                    data: png(10, 10, [0, 0, 0, 255]),
+                },
+                RawPicture {
+                    front_cover: true,
+                    data: png(300, 150, [0, 0, 0, 255]),
+                },
+            ],
+            100,
+        );
+
+        rig.reader
+            .request_cover_art(1, rig.track("a"), 100, Priority::Visible);
+
+        assert_eq!(cover_size(&rig.next()), Some((100, 50)));
+    }
+
+    // nornheim: SOFT-25/AC6
+    #[test]
+    fn cover_art_is_the_image_in_the_folder_when_the_file_stores_none() {
+        let rig = rig();
+        std::fs::write(
+            rig.directory.path().join("folder.png"),
+            png(30, 20, [0, 0, 0, 255]),
+        )
+        .unwrap();
+
+        rig.reader
+            .request_cover_art(1, rig.track("a"), 100, Priority::Visible);
+
+        assert_eq!(cover_size(&rig.next()), Some((30, 20)));
+    }
+
+    // nornheim: SOFT-25/AC6
+    #[test]
+    fn track_with_no_picture_anywhere_is_answered_with_none() {
+        let rig = rig();
+        let track = rig.track("a");
+
+        rig.reader
+            .request_cover_art(6, track.clone(), 100, Priority::Visible);
+
+        assert_eq!(
+            rig.next(),
+            ReadEvent::CoverArt {
+                ticket: 6,
+                track,
+                size: 100,
+                result: Ok(None),
+            }
+        );
+    }
+
+    // nornheim: SOFT-25/AC6
+    #[test]
+    fn stored_picture_that_cannot_be_decoded_gives_way_to_the_image_in_the_folder() {
+        let rig = rig_with(
+            vec![RawPicture {
+                front_cover: true,
+                data: b"not an image".to_vec(),
+            }],
+            100,
+        );
+        std::fs::write(
+            rig.directory.path().join("cover.png"),
+            png(8, 8, [0, 0, 0, 255]),
+        )
+        .unwrap();
+
+        rig.reader
+            .request_cover_art(1, rig.track("a"), 100, Priority::Visible);
+
+        assert_eq!(cover_size(&rig.next()), Some((8, 8)));
+    }
+}

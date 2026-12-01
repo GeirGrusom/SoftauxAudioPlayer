@@ -52,6 +52,7 @@ mod tests {
         })
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_config_home_set_places_config_in_app_folder_under_it() {
         let dirs = resolve_with(&[("HOME", "/home/ada"), ("XDG_CONFIG_HOME", "/cfg")]).unwrap();
@@ -59,6 +60,7 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/cfg/softaux-player"));
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_config_home_unset_places_config_under_home_dot_config() {
         let dirs = resolve_with(&[("HOME", "/home/ada")]).unwrap();
@@ -69,6 +71,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn relative_xdg_config_home_places_config_under_home_dot_config() {
         let dirs = resolve_with(&[("HOME", "/home/ada"), ("XDG_CONFIG_HOME", "cfg")]).unwrap();
@@ -79,6 +82,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_data_home_set_places_data_in_app_folder_under_it() {
         let dirs = resolve_with(&[("HOME", "/home/ada"), ("XDG_DATA_HOME", "/data")]).unwrap();
@@ -86,6 +90,7 @@ mod tests {
         assert_eq!(dirs.data, PathBuf::from("/data/softaux-player"));
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_data_home_unset_places_data_under_home_dot_local_share() {
         let dirs = resolve_with(&[("HOME", "/home/ada")]).unwrap();
@@ -96,6 +101,7 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_cache_home_set_places_cache_in_app_folder_under_it() {
         let dirs = resolve_with(&[("HOME", "/home/ada"), ("XDG_CACHE_HOME", "/cache")]).unwrap();
@@ -103,6 +109,7 @@ mod tests {
         assert_eq!(dirs.cache, PathBuf::from("/cache/softaux-player"));
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn xdg_cache_home_unset_places_cache_under_home_dot_cache() {
         let dirs = resolve_with(&[("HOME", "/home/ada")]).unwrap();
@@ -110,6 +117,7 @@ mod tests {
         assert_eq!(dirs.cache, PathBuf::from("/home/ada/.cache/softaux-player"));
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn home_unset_with_an_xdg_variable_unset_returns_home_not_set() {
         let result = resolve_with(&[("XDG_CONFIG_HOME", "/cfg"), ("XDG_DATA_HOME", "/data")]);
@@ -117,6 +125,7 @@ mod tests {
         assert_eq!(result, Err(DirectoriesError::HomeNotSet));
     }
 
+    // nornheim: SOFT-1
     #[test]
     fn home_unset_with_all_xdg_variables_set_resolves_from_the_xdg_variables() {
         let result = resolve_with(&[

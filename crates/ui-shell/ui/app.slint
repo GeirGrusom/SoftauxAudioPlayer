@@ -1,0 +1,441 @@
+// The player's window.
+
+import { Palette } from "std-widgets.slint";
+import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, ToolButton } from "common.slint";
+import { Transport, TransportBar } from "transport.slint";
+import { QueueView, QueuePane } from "queue.slint";
+import { Notices, NoticeList } from "notices.slint";
+import { FilesView, FilesPane } from "files.slint";
+import { PlaylistsView, PlaylistsPane } from "playlists.slint";
+import { ChainView, ChainPane, SlotRow, SlotState } from "chain.slint";
+import { Panel, ControlRow, ControlType, PresetRow } from "panel.slint";
+import { VisualizationView, VisualizationPane, VisualizationWindow } from "visualization.slint";
+import { PluginsView, PluginsPane, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails } from "plugins.slint";
+import { SettingsView, SettingsPane } from "settings.slint";
+
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, SettingsView }
+
+export global Shell {
+    // The pane that is open, by name.
+    in-out property <string> pane: "queue";
+    // The listener opened a pane.
+    callback pane-opened(string);
+    // The listener asks for the player to be closed.
+    callback quit();
+
+    public function open(pane: string) {
+        self.pane = pane;
+        self.pane-opened(pane);
+    }
+}
+
+component PaneButton inherits ToolButton {
+    in property <string> pane;
+    checked: Shell.pane == pane;
+    clicked => {
+        Shell.pane = pane;
+        Shell.pane-opened(pane);
+    }
+}
+
+export component AppWindow inherits Window {
+    title: @tr("Softaux Audio Player");
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 640px;
+    min-height: 360px;
+    background: Palette.background;
+
+    // The colours follow the system unless the listener chose otherwise.
+    property <int> theme: SettingsView.theme;
+    function use-theme() {
+        Palette.color-scheme = self.theme == 1 ? ColorScheme.dark
+            : self.theme == 2 ? ColorScheme.light
+            : ColorScheme.unknown;
+    }
+    init => {
+        self.use-theme();
+    }
+    changed theme => {
+        self.use-theme();
+    }
+
+    // Every action the player has, with its shortcut. The buttons in the
+    // views call the same callbacks. On macOS this is the native menu bar.
+    MenuBar {
+        Menu {
+            title: @tr("File");
+            MenuItem {
+                title: @tr("Open files…");
+                shortcut: @keys(Control + O);
+                activated => {
+                    FilesView.open-files();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Browse a folder…");
+                shortcut: @keys(Control + Shift + O);
+                activated => {
+                    Shell.open("files");
+                    FilesView.choose-folder();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Open a playlist file…");
+                shortcut: @keys(Control + L);
+                activated => {
+                    PlaylistsView.open-file();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Save the queue as a playlist…");
+                shortcut: @keys(Control + S);
+                enabled: Transport.has-entries;
+                activated => {
+                    Shell.open("queue");
+                    QueueView.save-as-playlist();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Install a plugin…");
+                shortcut: @keys(Control + I);
+                activated => {
+                    PluginsView.install();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Quit");
+                shortcut: @keys(Control + Q);
+                role: quit;
+                activated => {
+                    Shell.quit();
+                }
+            }
+        }
+
+        Menu {
+            title: @tr("Playback");
+            MenuItem {
+                title: Transport.state == PlayState.playing ? @tr("Pause") : @tr("Play");
+                shortcut: @keys(Control + P);
+                activated => {
+                    Transport.toggle-play();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Stop");
+                shortcut: @keys(Control + Shift + P);
+                activated => {
+                    Transport.stop();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Next track");
+                shortcut: @keys(Control + RightArrow);
+                activated => {
+                    Transport.next();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Previous track");
+                shortcut: @keys(Control + LeftArrow);
+                activated => {
+                    Transport.previous();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Forward 10 seconds");
+                shortcut: @keys(Alt + RightArrow);
+                enabled: Transport.seekable;
+                activated => {
+                    Transport.seek(Transport.has-duration ? min(Transport.duration-ms, Transport.position-ms + 10000) : Transport.position-ms + 10000);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Back 10 seconds");
+                shortcut: @keys(Alt + LeftArrow);
+                enabled: Transport.seekable;
+                activated => {
+                    Transport.seek(max(0, Transport.position-ms - 10000));
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Louder");
+                shortcut: @keys(Control + UpArrow);
+                activated => {
+                    Transport.set-volume(min(1, Transport.volume + 0.05));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Quieter");
+                shortcut: @keys(Control + DownArrow);
+                activated => {
+                    Transport.set-volume(max(0, Transport.volume - 0.05));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Mute");
+                shortcut: @keys(Control + M);
+                checkable: true;
+                checked: Transport.muted;
+                activated => {
+                    Transport.toggle-mute();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Shuffle");
+                shortcut: @keys(Control + H);
+                checkable: true;
+                checked: Transport.shuffle;
+                activated => {
+                    Transport.set-shuffle(!Transport.shuffle);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Change repeat");
+                shortcut: @keys(Control + R);
+                activated => {
+                    Transport.cycle-repeat();
+                }
+            }
+        }
+
+        Menu {
+            title: @tr("Queue");
+            MenuItem {
+                title: @tr("Play the track picked");
+                shortcut: @keys(Control + Return);
+                enabled: QueueView.selected >= 0;
+                activated => {
+                    QueueView.play(QueueView.selected);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Remove the track picked");
+                shortcut: @keys(Control + Delete);
+                enabled: QueueView.selected >= 0;
+                activated => {
+                    QueueView.remove(QueueView.selected);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Move it up");
+                shortcut: @keys(Alt + UpArrow);
+                enabled: QueueView.selected > 0;
+                activated => {
+                    QueueView.move(QueueView.selected, QueueView.selected - 1);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Move it down");
+                shortcut: @keys(Alt + DownArrow);
+                enabled: QueueView.selected >= 0 && QueueView.selected < QueueView.rows.length - 1;
+                activated => {
+                    QueueView.move(QueueView.selected, QueueView.selected + 1);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Split it into its pieces");
+                shortcut: @keys(Control + E);
+                enabled: QueueView.selected >= 0 && QueueView.subsongs > 1;
+                activated => {
+                    QueueView.expand-subsongs(QueueView.selected);
+                }
+            }
+
+            MenuItem {
+                title: @tr("Show its details");
+                shortcut: @keys(Control + D);
+                checkable: true;
+                checked: QueueView.details-open;
+                activated => {
+                    QueueView.toggle-details();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Clear the queue");
+                shortcut: @keys(Control + Shift + Delete);
+                enabled: Transport.has-entries;
+                activated => {
+                    QueueView.clear();
+                }
+            }
+        }
+
+        Menu {
+            title: @tr("View");
+            MenuItem {
+                title: @tr("Queue");
+                shortcut: @keys(Control + "1");
+                activated => {
+                    Shell.open("queue");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Files");
+                shortcut: @keys(Control + "2");
+                activated => {
+                    Shell.open("files");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Playlists");
+                shortcut: @keys(Control + "3");
+                activated => {
+                    Shell.open("playlists");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Effects");
+                shortcut: @keys(Control + "4");
+                activated => {
+                    Shell.open("chain");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Visualization");
+                shortcut: @keys(Control + "5");
+                activated => {
+                    Shell.open("visualization");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Plugins");
+                shortcut: @keys(Control + "6");
+                activated => {
+                    Shell.open("plugins");
+                }
+            }
+
+            MenuItem {
+                title: @tr("Settings");
+                shortcut: @keys(Control + Comma);
+                role: preferences;
+                activated => {
+                    Shell.open("settings");
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Visualization in its own window");
+                shortcut: @keys(Control + Shift + V);
+                checkable: true;
+                checked: VisualizationView.detached;
+                activated => {
+                    VisualizationView.detach();
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        NoticeList { }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            Rectangle {
+                width: 150px;
+                background: Palette.alternate-background;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 4px;
+                    alignment: start;
+                    PaneButton {
+                        pane: "queue";
+                        label: @tr("Queue");
+                        text: @tr("Queue");
+                    }
+
+                    PaneButton {
+                        pane: "files";
+                        label: @tr("Files");
+                        text: @tr("Files");
+                    }
+
+                    PaneButton {
+                        pane: "playlists";
+                        label: @tr("Playlists");
+                        text: @tr("Playlists");
+                    }
+
+                    PaneButton {
+                        pane: "chain";
+                        label: @tr("Effects");
+                        text: @tr("Effects");
+                    }
+
+                    PaneButton {
+                        pane: "visualization";
+                        label: @tr("Visualization");
+                        text: @tr("Visualization");
+                    }
+
+                    PaneButton {
+                        pane: "plugins";
+                        label: @tr("Plugins");
+                        text: @tr("Plugins");
+                    }
+
+                    PaneButton {
+                        pane: "settings";
+                        label: @tr("Settings");
+                        text: @tr("Settings");
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                if Shell.pane == "queue": QueuePane { }
+                if Shell.pane == "files": FilesPane { }
+                if Shell.pane == "playlists": PlaylistsPane { }
+                if Shell.pane == "chain": ChainPane { }
+                if Shell.pane == "visualization": VisualizationPane { }
+                if Shell.pane == "plugins": PluginsPane { }
+                if Shell.pane == "settings": SettingsPane { }
+            }
+        }
+
+        TransportBar { }
+    }
+}

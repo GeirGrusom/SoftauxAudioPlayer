@@ -9,6 +9,25 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+audio_thread_priority.workspace = true
+cpal.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus.workspace = true
+
+[features]
+default = ["pipewire"]
+# Talk to PipeWire directly on Linux. Without it, audio goes through ALSA,
+# which a PipeWire system also serves. Building with it needs the PipeWire
+# development files and libclang.
+pipewire = ["cpal/pipewire"]
 
 [lints]
 workspace = true

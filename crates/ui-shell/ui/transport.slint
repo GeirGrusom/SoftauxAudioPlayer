@@ -1,0 +1,226 @@
+// The transport: what is playing, and the controls for it.
+
+import { Palette } from "std-widgets.slint";
+import { PlayState, RepeatMode, ToolButton, ValueBar } from "common.slint";
+
+export global Transport {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> cover;
+    in property <bool> has-cover;
+    in property <PlayState> state;
+    // In milliseconds. The position shown moves on between the reports the
+    // shell gets.
+    in property <int> position-ms;
+    in property <int> duration-ms;
+    in property <bool> has-duration;
+    in property <bool> seekable;
+    in property <string> position-text;
+    in property <string> duration-text;
+    in property <float> volume;
+    in property <bool> muted;
+    in property <bool> shuffle;
+    in property <RepeatMode> repeat;
+    // Whether there is anything to play.
+    in property <bool> has-entries;
+
+    callback toggle-play();
+    callback stop();
+    callback next();
+    callback previous();
+    // To a position in milliseconds.
+    callback seek(int);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback set-shuffle(bool);
+    callback cycle-repeat();
+}
+
+export component TransportBar inherits Rectangle {
+    background: Palette.alternate-background;
+    height: 84px;
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 12px;
+
+        // Cover art, or a plain square when the track has none.
+        Rectangle {
+            width: 64px;
+            height: 64px;
+            border-radius: 4px;
+            background: Palette.control-background;
+            clip: true;
+            if Transport.has-cover: Image {
+                source: Transport.cover;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+                accessible-role: none;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            alignment: center;
+
+            Text {
+                text: Transport.title;
+                font-weight: 600;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: @tr("Track");
+                accessible-value: self.text;
+            }
+
+            Text {
+                text: Transport.subtitle;
+                color: Palette.foreground.transparentize(35%);
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: Transport.position-text;
+                    vertical-alignment: center;
+                    min-width: 40px;
+                }
+
+                // A track with no length has nowhere to seek to.
+                if Transport.has-duration: ValueBar {
+                    horizontal-stretch: 1;
+                    label: @tr("Position");
+                    value-text: Transport.position-text;
+                    value: Transport.position-ms;
+                    maximum: Transport.duration-ms;
+                    step: 5000;
+                    enabled: Transport.seekable;
+                    moved(to) => {
+                        Transport.seek(to);
+                    }
+                }
+                if !Transport.has-duration: Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: Transport.duration-text;
+                    vertical-alignment: center;
+                    min-width: 40px;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Previous");
+                    icon: "previous";
+                    enabled: Transport.has-entries;
+                    clicked => {
+                        Transport.previous();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: Transport.state == PlayState.playing ? @tr("Pause") : @tr("Play");
+                    icon: Transport.state == PlayState.playing ? "pause" : "play";
+                    enabled: Transport.has-entries;
+                    clicked => {
+                        Transport.toggle-play();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Stop");
+                    icon: "stop";
+                    enabled: Transport.state != PlayState.stopped;
+                    clicked => {
+                        Transport.stop();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Next");
+                    icon: "next";
+                    enabled: Transport.has-entries;
+                    clicked => {
+                        Transport.next();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Shuffle");
+                    text: @tr("Shuffle");
+                    checked: Transport.shuffle;
+                    clicked => {
+                        Transport.set-shuffle(!Transport.shuffle);
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: Transport.repeat == RepeatMode.off ? @tr("Repeat: off")
+                        : Transport.repeat == RepeatMode.all ? @tr("Repeat: all")
+                        : @tr("Repeat: one");
+                    text: Transport.repeat == RepeatMode.one ? @tr("Repeat 1") : @tr("Repeat");
+                    checked: Transport.repeat != RepeatMode.off;
+                    clicked => {
+                        Transport.cycle-repeat();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: Transport.muted ? @tr("Unmute") : @tr("Mute");
+                    text: Transport.muted ? @tr("Muted") : @tr("Vol");
+                    checked: Transport.muted;
+                    clicked => {
+                        Transport.toggle-mute();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ValueBar {
+                    width: 90px;
+                    label: @tr("Volume");
+                    value-text: round(Transport.volume * 100) + "%";
+                    value: Transport.volume;
+                    maximum: 1;
+                    step: 0.05;
+                    live: true;
+                    moved(to) => {
+                        Transport.set-volume(to);
+                    }
+                }
+            }
+        }
+    }
+}

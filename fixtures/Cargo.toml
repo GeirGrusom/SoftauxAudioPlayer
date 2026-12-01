@@ -1,0 +1,34 @@
+# Test fixture plugins: WebAssembly plugins the player's own tests run against.
+# They are built by crates/test-fixtures and are never shipped. Real plugins,
+# including the decoders bundled with the player, live in their own projects.
+[workspace]
+resolver = "3"
+members = ["model", "support", "plugins/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+softaux-fixture-model = { path = "model" }
+softaux-fixture-support = { path = "support" }
+wit-bindgen = "=0.63.0"
+
+# The same rules as the player's workspace. See CLAUDE.md.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+allow_attributes_without_reason = "deny"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,176 @@
+// Files: a folder at a time, its folders and the files in it that can be
+// played.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { FileRow, ToolButton } from "common.slint";
+
+export global FilesView {
+    // The folder shown.
+    in property <string> folder;
+    in property <[FileRow]> rows;
+    // Why the folder could not be read, when it could not.
+    in property <string> problem;
+    in-out property <int> selected: -1;
+
+    // Opens the folder in this row.
+    callback open(int);
+    callback up();
+    callback refresh();
+    // What is done with the row picked.
+    callback add(int);
+    callback play-now(int);
+    callback play-next(int);
+    // The platform's own dialogs.
+    callback choose-folder();
+    callback open-files();
+}
+
+export component FilesPane inherits Rectangle {
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            ToolButton {
+                label: @tr("Parent folder");
+                text: @tr("Up");
+                clicked => {
+                    FilesView.up();
+                }
+            }
+
+            Text {
+                text: FilesView.folder;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: @tr("Folder");
+                accessible-value: self.text;
+            }
+
+            ToolButton {
+                label: @tr("Choose folder");
+                text: @tr("Choose folder…");
+                clicked => {
+                    FilesView.choose-folder();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Open files");
+                text: @tr("Open files…");
+                clicked => {
+                    FilesView.open-files();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Refresh");
+                text: @tr("Refresh");
+                clicked => {
+                    FilesView.refresh();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 4px;
+            alignment: start;
+            ToolButton {
+                label: @tr("Add to queue");
+                text: @tr("Add to queue");
+                enabled: FilesView.selected >= 0;
+                clicked => {
+                    FilesView.add(FilesView.selected);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Play now");
+                text: @tr("Play now");
+                enabled: FilesView.selected >= 0;
+                clicked => {
+                    FilesView.play-now(FilesView.selected);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Play next");
+                text: @tr("Play next");
+                enabled: FilesView.selected >= 0;
+                clicked => {
+                    FilesView.play-next(FilesView.selected);
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            if FilesView.problem != "": Text {
+                text: FilesView.problem;
+                color: Palette.foreground.transparentize(40%);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            ListView {
+                accessible-role: list;
+                accessible-label: @tr("Files");
+                for row[index] in FilesView.rows: Rectangle {
+                    height: 30px;
+                    background: index == FilesView.selected ? Palette.accent-background.transparentize(55%)
+                        : touch.has-hover ? Palette.control-background
+                        : transparent;
+
+                    accessible-role: list-item;
+                    accessible-label: row.name;
+                    accessible-description: row.is-folder ? @tr("Folder") : @tr("File");
+                    accessible-item-index: index;
+                    accessible-item-selected: index == FilesView.selected;
+                    accessible-action-default => {
+                        if row.is-folder {
+                            FilesView.open(index);
+                        } else {
+                            FilesView.play-now(index);
+                        }
+                    }
+
+                    touch := TouchArea {
+                        clicked => {
+                            FilesView.selected = index;
+                        }
+                        double-clicked => {
+                            if row.is-folder {
+                                FilesView.open(index);
+                            } else {
+                                FilesView.play-now(index);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Text {
+                            width: 16px;
+                            text: row.is-folder ? "▸" : "";
+                            vertical-alignment: center;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+
+                        Text {
+                            text: row.name;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            font-weight: row.is-folder ? 600 : 400;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

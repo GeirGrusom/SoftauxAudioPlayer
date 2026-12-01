@@ -1,0 +1,262 @@
+// Playlists: the player's own, and what is in the one picked.
+
+import { ListView, LineEdit, Palette } from "std-widgets.slint";
+import { PlaylistRow, ToolButton } from "common.slint";
+
+export global PlaylistsView {
+    in property <[string]> names;
+    in-out property <int> selected: -1;
+    // The entries of the playlist picked.
+    in property <[PlaylistRow]> entries;
+    in-out property <int> selected-entry: -1;
+    // What the last thing asked for could not do, when it could not.
+    in property <string> problem;
+
+    callback select(int);
+    // Puts the playlist's tracks in the queue's place and plays them.
+    callback load(int);
+    // Adds the playlist's tracks to the queue.
+    callback enqueue(int);
+    callback save-queue-as(string);
+    callback rename(int, string);
+    callback delete(int);
+    callback remove-entry(int);
+    // Moves the entry in the first row to the place of the second.
+    callback move-entry(int, int);
+    // The platform's own dialogs, for playlists kept elsewhere.
+    callback open-file();
+    callback save-file(int);
+    // Files were dropped on the playlist picked.
+    callback dropped(data-transfer);
+}
+
+export component PlaylistsPane inherits Rectangle {
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            name := LineEdit {
+                placeholder-text: @tr("Name");
+                horizontal-stretch: 1;
+                accessible-label: @tr("Playlist name");
+            }
+
+            ToolButton {
+                label: @tr("Save queue as playlist");
+                text: @tr("Save queue");
+                enabled: name.text != "";
+                clicked => {
+                    PlaylistsView.save-queue-as(name.text);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Rename playlist");
+                text: @tr("Rename");
+                enabled: name.text != "" && PlaylistsView.selected >= 0;
+                clicked => {
+                    PlaylistsView.rename(PlaylistsView.selected, name.text);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Open playlist file");
+                text: @tr("Open file…");
+                clicked => {
+                    PlaylistsView.open-file();
+                }
+            }
+        }
+
+        if PlaylistsView.problem != "": Text {
+            text: PlaylistsView.problem;
+            color: Palette.foreground.transparentize(30%);
+            height: 24px;
+            accessible-role: text;
+            accessible-label: @tr("Playlist problem");
+            accessible-value: self.text;
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                width: 240px;
+                ListView {
+                    vertical-stretch: 1;
+                    accessible-role: list;
+                    accessible-label: @tr("Playlists");
+                    for playlist[index] in PlaylistsView.names: Rectangle {
+                        height: 30px;
+                        background: index == PlaylistsView.selected ? Palette.accent-background.transparentize(55%)
+                            : touch.has-hover ? Palette.control-background
+                            : transparent;
+
+                        accessible-role: list-item;
+                        accessible-label: playlist;
+                        accessible-item-index: index;
+                        accessible-item-selected: index == PlaylistsView.selected;
+                        accessible-action-default => {
+                            PlaylistsView.selected = index;
+                            PlaylistsView.select(index);
+                        }
+
+                        touch := TouchArea {
+                            clicked => {
+                                PlaylistsView.selected = index;
+                                PlaylistsView.select(index);
+                            }
+                            double-clicked => {
+                                PlaylistsView.load(index);
+                            }
+                        }
+
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: playlist;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    alignment: start;
+                    ToolButton {
+                        label: @tr("Play playlist");
+                        text: @tr("Play");
+                        enabled: PlaylistsView.selected >= 0;
+                        clicked => {
+                            PlaylistsView.load(PlaylistsView.selected);
+                        }
+                    }
+
+                    ToolButton {
+                        label: @tr("Add playlist to queue");
+                        text: @tr("Add");
+                        enabled: PlaylistsView.selected >= 0;
+                        clicked => {
+                            PlaylistsView.enqueue(PlaylistsView.selected);
+                        }
+                    }
+
+                    ToolButton {
+                        label: @tr("Delete playlist");
+                        text: @tr("Delete");
+                        enabled: PlaylistsView.selected >= 0;
+                        clicked => {
+                            PlaylistsView.delete(PlaylistsView.selected);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    alignment: start;
+                    ToolButton {
+                        label: @tr("Remove entry from playlist");
+                        text: @tr("Remove");
+                        enabled: PlaylistsView.selected-entry >= 0;
+                        clicked => {
+                            PlaylistsView.remove-entry(PlaylistsView.selected-entry);
+                        }
+                    }
+
+                    ToolButton {
+                        label: @tr("Move entry up");
+                        text: @tr("Up");
+                        enabled: PlaylistsView.selected-entry > 0;
+                        clicked => {
+                            PlaylistsView.move-entry(PlaylistsView.selected-entry, PlaylistsView.selected-entry - 1);
+                            PlaylistsView.selected-entry -= 1;
+                        }
+                    }
+
+                    ToolButton {
+                        label: @tr("Move entry down");
+                        text: @tr("Down");
+                        enabled: PlaylistsView.selected-entry >= 0 && PlaylistsView.selected-entry < PlaylistsView.entries.length - 1;
+                        clicked => {
+                            PlaylistsView.move-entry(PlaylistsView.selected-entry, PlaylistsView.selected-entry + 1);
+                            PlaylistsView.selected-entry += 1;
+                        }
+                    }
+
+                    ToolButton {
+                        label: @tr("Save playlist to a file");
+                        text: @tr("Save to file…");
+                        enabled: PlaylistsView.selected >= 0;
+                        clicked => {
+                            PlaylistsView.save-file(PlaylistsView.selected);
+                        }
+                    }
+                }
+
+                DropArea {
+                    vertical-stretch: 1;
+                    enabled: PlaylistsView.selected >= 0;
+                    can-drop(event) => {
+                        return DragAction.copy;
+                    }
+                    dropped(event) => {
+                        PlaylistsView.dropped(event.data);
+                        return DragAction.copy;
+                    }
+
+                    ListView {
+                        accessible-role: list;
+                        accessible-label: @tr("Playlist entries");
+                        for row[index] in PlaylistsView.entries: Rectangle {
+                            height: 30px;
+                            background: index == PlaylistsView.selected-entry ? Palette.accent-background.transparentize(55%)
+                                : entry-touch.has-hover ? Palette.control-background
+                                : transparent;
+
+                            accessible-role: list-item;
+                            accessible-label: row.title;
+                            accessible-description: row.missing ? @tr("The file is missing")
+                                : row.unsupported ? @tr("Network locations are not played")
+                                : "";
+                            accessible-item-index: index;
+                            accessible-item-selected: index == PlaylistsView.selected-entry;
+
+                            entry-touch := TouchArea {
+                                clicked => {
+                                    PlaylistsView.selected-entry = index;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                Text {
+                                    text: row.title;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    color: row.missing || row.unsupported ? Palette.foreground.transparentize(50%) : Palette.foreground;
+                                }
+
+                                Text {
+                                    text: row.missing ? @tr("missing") : row.unsupported ? @tr("unsupported") : row.duration;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    color: Palette.foreground.transparentize(40%);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,222 @@
+//! The player without a user interface: commands in on standard input, state
+//! out on standard output. The state is saved when it closes and restored
+//! when it starts, as with a user interface. It exists to drive playback end to end from a
+//! terminal or a script.
+//!
+//! Commands, one per line: `play`, `pause`, `toggle`, `stop`, `next`,
+//! `previous`, `seek SECONDS`, `entry NUMBER`, `remove NUMBER`, `clear`,
+//! `shuffle on|off`, `repeat off|all|one`, `volume 0..1`, `mute`, `unmute`,
+//! `slot add PLUGIN`, `slot remove SLOT`, `slot bypass SLOT on|off`,
+//! `slot enable SLOT`, `param SLOT PARAM VALUE`, `install PACKAGE`,
+//! `uninstall PLUGIN`, `quit`.
+
+use std::io::{BufRead, Write};
+use std::time::Duration;
+
+use softaux_playback_core::core::{Command, PluginCommand, Target};
+use softaux_playback_core::state::{
+    ChainSlot, Change, EntryId, ParamValue, Repeat, SlotId, SlotStatus, Transport,
+};
+
+use crate::startup::{self, Discovery, Options};
+
+fn describe(transport: &Transport) -> String {
+    let entry = transport
+        .current
+        .map_or_else(|| "none".to_owned(), |entry| entry.0.to_string());
+    let duration = transport.duration.map_or_else(
+        || "unknown".to_owned(),
+        |duration| format!("{:.2}", duration.as_secs_f64()),
+    );
+    format!(
+        "{:?} entry={entry} duration={duration} seekable={}",
+        transport.state, transport.seekable
+    )
+    .to_lowercase()
+}
+
+fn parse(line: &str) -> Option<Command> {
+    let mut words = line.split_whitespace();
+    let command = match (words.next()?, words.next()) {
+        ("play", None) => Command::Play,
+        ("pause", None) => Command::Pause,
+        ("toggle", None) => Command::TogglePlay,
+        ("stop", None) => Command::Stop,
+        ("next", None) => Command::Next,
+        ("previous", None) => Command::Previous,
+        ("clear", None) => Command::Clear,
+        ("shuffle", Some("on")) => Command::SetShuffle(true),
+        ("shuffle", Some("off")) => Command::SetShuffle(false),
+        ("repeat", Some("off")) => Command::SetRepeat(Repeat::Off),
+        ("repeat", Some("all")) => Command::SetRepeat(Repeat::All),
+        ("repeat", Some("one")) => Command::SetRepeat(Repeat::One),
+        ("remove", Some(number)) => Command::Remove(vec![EntryId(number.parse().ok()?)]),
+        ("slot", Some("add")) => Command::Plugin(PluginCommand::AddSlot {
+            plugin: words.next()?.to_owned(),
+            at: None,
+        }),
+        ("slot", Some("remove")) => Command::Plugin(PluginCommand::RemoveSlot(SlotId(
+            words.next()?.parse().ok()?,
+        ))),
+        ("slot", Some("enable")) => Command::Plugin(PluginCommand::EnableSlot(SlotId(
+            words.next()?.parse().ok()?,
+        ))),
+        ("slot", Some("bypass")) => Command::Plugin(PluginCommand::SetBypassed {
+            slot: SlotId(words.next()?.parse().ok()?),
+            bypassed: words.next()? == "on",
+        }),
+        ("param", Some(slot)) => {
+            let param = words.next()?.to_owned();
+            let text = words.next()?;
+            // A number with a point is a float, one without an integer.
+            let value = if let Ok(toggle) = text.parse::<bool>() {
+                ParamValue::Toggle(toggle)
+            } else if text.contains('.') {
+                ParamValue::Number(text.parse().ok()?)
+            } else {
+                ParamValue::Integer(text.parse().ok()?)
+            };
+            Command::Plugin(PluginCommand::SetParam {
+                target: Target::Slot(SlotId(slot.parse().ok()?)),
+                param,
+                value,
+            })
+        }
+        ("install", Some(package)) => Command::Plugin(PluginCommand::Install(package.into())),
+        ("uninstall", Some(plugin)) => Command::Plugin(PluginCommand::Remove(plugin.to_owned())),
+        ("mute", None) => Command::SetMuted(true),
+        ("unmute", None) => Command::SetMuted(false),
+        ("seek", Some(seconds)) => {
+            Command::Seek(Duration::try_from_secs_f64(seconds.parse().ok()?).ok()?)
+        }
+        ("entry", Some(number)) => Command::PlayEntry(EntryId(number.parse().ok()?)),
+        ("volume", Some(volume)) => Command::SetVolume(volume.parse().ok()?),
+        _ => return None,
+    };
+    Some(command)
+}
+
+/// One line saying what the chain holds.
+fn describe_chain(chain: &[ChainSlot]) -> String {
+    let slots: Vec<String> = chain
+        .iter()
+        .map(|slot| {
+            let status = match &slot.status {
+                SlotStatus::Preparing => "preparing".to_owned(),
+                SlotStatus::Active => "active".to_owned(),
+                SlotStatus::Bypassed => "bypassed".to_owned(),
+                SlotStatus::SwitchedOff(reason) => format!("off({reason})"),
+                SlotStatus::Missing => "missing".to_owned(),
+            };
+            let params: Vec<String> = slot
+                .params
+                .iter()
+                .map(|(id, value)| match value {
+                    ParamValue::Number(number) => format!("{id}={number}"),
+                    ParamValue::Integer(integer) => format!("{id}={integer}"),
+                    ParamValue::Toggle(toggle) => format!("{id}={toggle}"),
+                    ParamValue::Choice(choice) => format!("{id}=#{choice}"),
+                })
+                .collect();
+            format!(
+                "{}:{}[{}]={status}",
+                slot.id.0,
+                slot.plugin,
+                params.join(",")
+            )
+        })
+        .collect();
+    slots.join(" ")
+}
+
+/// Runs until standard input ends or says `quit`. Returns an error message
+/// when the player could not be started.
+pub fn run(
+    options: Options,
+    input: impl BufRead,
+    mut output: impl Write + Send + 'static,
+) -> Result<(), String> {
+    // The plugins are found before anything can be played, so that a
+    // command given at once has the decoders it needs.
+    let started = startup::start(options, Discovery::First, false, None)?;
+    let control = &started.control;
+    // Where the code of the plugins found came from.
+    let counts = started.code.counts();
+    let _ = writeln!(
+        output,
+        "code: {} precompiled, {} from the cache, {} compiled",
+        counts.precompiled, counts.from_cache, counts.compiled
+    );
+
+    // State changes are printed as they arrive, by a thread of their own.
+    let changes = control.subscribe();
+    let printer = std::thread::spawn(move || {
+        let mut last = None;
+        for change in changes {
+            let line = match change {
+                Change::Everything(state) => {
+                    let ids: Vec<&str> = state
+                        .plugins
+                        .installed
+                        .iter()
+                        .map(|plugin| plugin.id.as_str())
+                        .collect();
+                    let _ = writeln!(output, "plugins: {}", ids.join(" "));
+                    Some(describe(&state.transport))
+                }
+                Change::Transport(transport) => Some(describe(&transport)),
+                Change::Notice(notice) => {
+                    let _ = writeln!(output, "notice: {notice:?}");
+                    let _ = output.flush();
+                    None
+                }
+                Change::Chain(chain) => {
+                    let _ = writeln!(output, "chain: {}", describe_chain(&chain));
+                    let _ = output.flush();
+                    None
+                }
+                Change::Plugins(plugins) => {
+                    let ids: Vec<&str> = plugins
+                        .installed
+                        .iter()
+                        .map(|plugin| plugin.id.as_str())
+                        .collect();
+                    let _ = writeln!(output, "plugins: {}", ids.join(" "));
+                    let _ = output.flush();
+                    None
+                }
+                Change::Queue(_)
+                | Change::Output(_)
+                | Change::Visualizer(_)
+                | Change::Decoders(_)
+                | Change::Presets(_)
+                | Change::Settings(_)
+                | Change::Audio(_)
+                | Change::Devices(_)
+                | Change::ChainLoad(_) => None,
+            };
+            // The position moves all the time; only a change of state is news.
+            if let Some(line) = line
+                && last.as_ref() != Some(&line)
+            {
+                let _ = writeln!(output, "transport: {line}");
+                let _ = output.flush();
+                last = Some(line);
+            }
+        }
+    });
+
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line == "quit" {
+            break;
+        }
+        if let Some(command) = parse(line) {
+            control.command(command);
+        }
+    }
+    drop(started);
+    let _ = printer.join();
+    Ok(())
+}

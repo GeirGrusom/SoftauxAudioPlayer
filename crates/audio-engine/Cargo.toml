@@ -9,6 +9,16 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rtrb.workspace = true
+rubato.workspace = true
+softaux-platform.workspace = true
+softaux-plugin-host.workspace = true
+thiserror.workspace = true
+wasmtime.workspace = true
+
+[dev-dependencies]
+softaux-test-fixtures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

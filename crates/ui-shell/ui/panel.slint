@@ -1,0 +1,309 @@
+// A parameter panel, built from what a plugin's manifest declares. The same
+// panel serves an effect in the chain, the visualizer and a decoder.
+
+import { ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { ToolButton, ValueBar } from "common.slint";
+
+export enum ControlType { heading, number, toggle, choice }
+
+export struct ControlRow {
+    type: ControlType,
+    // Which parameter the control sets: its place in the manifest.
+    param: int,
+    name: string,
+    unit: string,
+    // Where the slider stands, from 0 to 1, and how far a step moves it.
+    position: float,
+    position-step: float,
+    // The value as text, without the unit.
+    text: string,
+    // The value of a switch, or the choice chosen.
+    index: int,
+    choices: [string],
+    is-default: bool,
+}
+
+export struct PresetRow {
+    name: string,
+    // Whether the preset came with the plugin. Such a one cannot be deleted.
+    shipped: bool,
+}
+
+export global Panel {
+    // The name of the plugin the panel is for. Empty when there is none.
+    in property <string> title;
+    in property <[ControlRow]> controls;
+    in property <[PresetRow]> presets;
+    // Whether a change is heard only from the next file that is opened,
+    // as for a decoder.
+    in property <bool> applies-later;
+
+    // The slider of a parameter was put at a place from 0 to 1.
+    callback moved(int, float);
+    callback typed(int, string);
+    callback toggled(int, bool);
+    callback chosen(int, int);
+    callback reset(int);
+    callback reset-all();
+    callback apply-preset(int);
+    callback save-preset(string);
+    callback delete-preset(int);
+}
+
+// A switch that shows the value it is given and reports when it is flipped.
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback flipped(bool);
+
+    width: 40px;
+    height: 20px;
+    border-radius: 10px;
+    background: on ? Palette.accent-background : Palette.border;
+    border-width: scope.has-focus ? 1px : 0px;
+    border-color: Palette.foreground;
+
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => {
+        root.flipped(!on);
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.flipped(!on);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.flipped(!on);
+        }
+    }
+
+    Rectangle {
+        x: on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Palette.background;
+    }
+}
+
+export component ParamPanel inherits Rectangle {
+    background: Palette.alternate-background;
+
+    if Panel.title == "": Text {
+        text: @tr("Pick a plugin to see its settings.");
+        color: Palette.foreground.transparentize(40%);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if Panel.title != "": VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: Panel.title;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: text;
+                accessible-label: @tr("Plugin");
+                accessible-value: self.text;
+            }
+
+            ToolButton {
+                label: @tr("Reset all settings");
+                text: @tr("Reset all");
+                clicked => {
+                    Panel.reset-all();
+                }
+            }
+        }
+
+        if Panel.applies-later: Text {
+            text: @tr("Changes are heard from the next file that is opened.");
+            color: Palette.foreground.transparentize(40%);
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: @tr("When changes apply");
+            accessible-value: self.text;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 8px;
+                alignment: start;
+                for control in Panel.controls: VerticalLayout {
+                    if control.type == ControlType.heading: Text {
+                        text: control.name;
+                        font-weight: 600;
+                        color: Palette.foreground.transparentize(30%);
+                        accessible-role: text;
+                        accessible-label: control.name;
+                    }
+                    if control.type != ControlType.heading: HorizontalLayout {
+                        spacing: 8px;
+                        // The name is read out with the control itself.
+                        Text {
+                            width: 120px;
+                            text: control.name;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+
+                        if control.type == ControlType.number: HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                ValueBar {
+                                    label: control.name;
+                                    value-text: control.unit == "" ? control.text : control.text + " " + control.unit;
+                                    value: control.position;
+                                    maximum: 1;
+                                    step: control.position-step;
+                                    live: true;
+                                    moved(position) => {
+                                        Panel.moved(control.param, position);
+                                    }
+                                }
+                            }
+
+                            // The value, to read and to type. It shows what
+                            // came back, which may have been brought into
+                            // the range.
+                            field := LineEdit {
+                                width: 80px;
+                                property <string> reported: control.text;
+                                accessible-label: @tr("{} value", control.name);
+                                init => {
+                                    self.text = control.text;
+                                }
+                                changed reported => {
+                                    self.text = self.reported;
+                                }
+                                accepted(text) => {
+                                    Panel.typed(control.param, text);
+                                }
+                            }
+
+                            Text {
+                                width: 40px;
+                                text: control.unit;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                color: Palette.foreground.transparentize(40%);
+                            }
+                        }
+                        if control.type == ControlType.toggle: HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    label: control.name;
+                                    on: control.index == 1;
+                                    flipped(on) => {
+                                        Panel.toggled(control.param, on);
+                                    }
+                                }
+                            }
+                        }
+                        if control.type == ControlType.choice: HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            ComboBox {
+                                property <int> reported: control.index;
+                                accessible-label: control.name;
+                                model: control.choices;
+                                init => {
+                                    self.current-index = control.index;
+                                }
+                                changed reported => {
+                                    self.current-index = self.reported;
+                                }
+                                selected => {
+                                    Panel.chosen(control.param, self.current-index);
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            ToolButton {
+                                label: @tr("Reset {}", control.name);
+                                text: @tr("Reset");
+                                enabled: !control.is-default;
+                                clicked => {
+                                    Panel.reset(control.param);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Presets: the listener's own and the ones that came with the plugin.
+        HorizontalLayout {
+            spacing: 6px;
+            preset-name := LineEdit {
+                placeholder-text: @tr("Preset name");
+                horizontal-stretch: 1;
+                accessible-label: @tr("Preset name");
+            }
+
+            ToolButton {
+                label: @tr("Save preset");
+                text: @tr("Save preset");
+                enabled: preset-name.text != "";
+                clicked => {
+                    Panel.save-preset(preset-name.text);
+                }
+            }
+        }
+
+        for preset[index] in Panel.presets: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: preset.name;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            ToolButton {
+                label: @tr("Apply preset {}", preset.name);
+                text: @tr("Apply");
+                clicked => {
+                    Panel.apply-preset(index);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Delete preset {}", preset.name);
+                text: @tr("Delete");
+                enabled: !preset.shipped;
+                clicked => {
+                    Panel.delete-preset(index);
+                }
+            }
+        }
+    }
+}

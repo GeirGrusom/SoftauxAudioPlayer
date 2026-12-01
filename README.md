@@ -12,12 +12,22 @@ Requires [rustup](https://rustup.rs). The Rust toolchain is pinned in
 `rust-toolchain.toml` and is installed automatically on first use.
 
 On Linux the build also needs the development files for fontconfig, Wayland,
-X11 and xkbcommon. On Debian or Ubuntu:
+X11, xkbcommon, ALSA and PipeWire, and clang (the PipeWire bindings are
+generated at build time with libclang). On Debian or Ubuntu:
 
 ```sh
 sudo apt-get install pkg-config libfontconfig1-dev libwayland-dev libx11-dev \
-    libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
+    libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev \
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev
 ```
+
+If libclang is somewhere the build does not find it, point `LIBCLANG_PATH` at
+its directory, in the environment or in a `.cargo/config.toml` of your own
+(which is not committed). To build without PipeWire, with audio going through
+ALSA only: `cargo build --no-default-features -p softaux-platform`.
+
+The fixture plugins used by the tests are built for WebAssembly; the pinned
+toolchain installs that target itself.
 
 Build everything and run all tests:
 
@@ -41,10 +51,30 @@ work over.
 | Formatting | `cargo fmt --all --check` |
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
+| Fixture plugins | The same three commands with `--manifest-path fixtures/Cargo.toml`; see `.github/workflows/ci.yml` for the exact packages and target |
+| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_flac --test bundled_spectrum --test bundled_equalizer --test installed -- --ignored` |
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
-CI also compiles the workspace on Windows and macOS.
+CI also compiles the workspace on Windows and macOS, and writes the test
+results as TRX files with `ci/test-trx.py`.
+
+## Bundled plugins
+
+The player decodes nothing itself: every format is a decoder plugin. The
+plugins it ships with are built and released in their own repository,
+[SoftauxAudioPlayerPlugins](https://github.com/GeirGrusom/SoftauxAudioPlayerPlugins),
+and are not built here.
+
+`packaging/bundled-plugins.txt` names the release and the SHA-256 of each
+package the player is bundled with. `ci/fetch-plugins.sh` downloads them
+into `target/bundled-plugins` and checks the sums. The build workflow does
+that for every build and puts the packages into the install tree, where
+`ci/package-linux.sh` compiles each for the tree's architecture.
+
+The tests that play files with the bundled plugins need the packages, so
+they are ignored until the script has been run. They are not needed for
+anything else: the other tests use the fixture plugins in `fixtures/`.
 
 ## Layout
 
@@ -58,7 +88,10 @@ CI also compiles the workspace on Windows and macOS.
 | `crates/visualization-host` | Analysis frames, visualizer scheduling, the WebGPU interface |
 | `crates/library` | Sources, tags, cover art, playlists |
 | `crates/platform` | Operating system layers behind platform-neutral interfaces |
+| `crates/test-fixtures` | Builds the fixture plugins and hands them to tests |
 | `wit` | The plugin interface package `softaux:plugin` |
+| `fixtures` | Test fixture plugins, a workspace of their own built for WebAssembly. Never shipped |
+| `prototypes` | The experiments that settled open design questions, with their write-ups |
 
 Code that depends on an operating system belongs in `crates/platform` and
 nowhere else.

@@ -1,0 +1,151 @@
+// The visualization: what the visualizer draws, and the choice of
+// visualizer with its settings.
+
+import { ComboBox, Palette } from "std-widgets.slint";
+import { ToolButton } from "common.slint";
+import { ParamPanel } from "panel.slint";
+
+export global VisualizationView {
+    // The latest frame.
+    in property <image> frame;
+    in property <bool> has-frame;
+    // Where the frame goes inside the area, so that it covers whole pixels
+    // of the display and each of its texels is one of them.
+    in property <length> image-x;
+    in property <length> image-y;
+    in property <length> image-width;
+    in property <length> image-height;
+    // The visualizers that are installed, by name, and the one that draws
+    // (-1 for none).
+    in property <[string]> visualizers;
+    in property <int> selected: -1;
+    // Whether the visualization is shown in a window of its own.
+    in property <bool> detached;
+    // What the choice of no visualizer is called.
+    out property <string> none: @tr("None");
+
+    // The listener chose a visualizer, or none with -1.
+    callback select(int);
+    // Where the area is and how large, in the window's own units.
+    callback area(length, length, length, length);
+    callback detach();
+    callback toggle-full-screen();
+}
+
+// The area the visualization is shown in. It is decoration as far as a
+// screen reader is concerned.
+export component VisualizationArea inherits Rectangle {
+    background: black;
+    clip: true;
+    accessible-role: none;
+
+    function tell() {
+        VisualizationView.area(self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+    }
+
+    init => {
+        self.tell();
+    }
+    changed width => {
+        self.tell();
+    }
+    changed height => {
+        self.tell();
+    }
+    changed absolute-position => {
+        self.tell();
+    }
+
+    if VisualizationView.has-frame: Image {
+        x: VisualizationView.image-x;
+        y: VisualizationView.image-y;
+        width: VisualizationView.image-width;
+        height: VisualizationView.image-height;
+        source: VisualizationView.frame;
+        image-fit: fill;
+        image-rendering: pixelated;
+        accessible-role: none;
+    }
+}
+
+export component VisualizationPane inherits Rectangle {
+    HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 4px;
+                ComboBox {
+                    property <int> reported: VisualizationView.selected;
+                    horizontal-stretch: 1;
+                    accessible-label: @tr("Visualizer");
+                    // The first choice is to have none.
+                    model: VisualizationView.visualizers;
+                    init => {
+                        self.current-index = VisualizationView.selected + 1;
+                    }
+                    changed reported => {
+                        self.current-index = self.reported + 1;
+                    }
+                    selected => {
+                        VisualizationView.select(self.current-index - 1);
+                    }
+                }
+
+                ToolButton {
+                    label: @tr("Show the visualization in its own window");
+                    text: @tr("Own window");
+                    checked: VisualizationView.detached;
+                    clicked => {
+                        VisualizationView.detach();
+                    }
+                }
+            }
+
+            if !VisualizationView.detached: VisualizationArea {
+                vertical-stretch: 1;
+            }
+            if VisualizationView.detached: Rectangle {
+                vertical-stretch: 1;
+                Text {
+                    text: @tr("The visualization is in its own window.");
+                    color: Palette.foreground.transparentize(40%);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        ParamPanel {
+            width: 440px;
+        }
+    }
+}
+
+// The visualization in a window of its own, which can fill the screen.
+export component VisualizationWindow inherits Window {
+    title: @tr("Visualization");
+    preferred-width: 800px;
+    preferred-height: 500px;
+    background: black;
+
+    VisualizationArea { }
+
+    // A double click, or F or F11, fills the screen and gives it back.
+    TouchArea {
+        double-clicked => {
+            VisualizationView.toggle-full-screen();
+        }
+    }
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == "f" || event.text == Key.F11 {
+                VisualizationView.toggle-full-screen();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

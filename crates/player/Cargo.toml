@@ -9,6 +9,24 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+softaux-audio-engine.workspace = true
+softaux-library.workspace = true
+softaux-platform.workspace = true
+softaux-playback-core.workspace = true
+image.workspace = true
+pollster.workspace = true
+rfd.workspace = true
+slint.workspace = true
+softaux-plugin-host.workspace = true
+softaux-ui-shell.workspace = true
+softaux-visualization-host.workspace = true
+wasmtime.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+softaux-package-tool.workspace = true
+softaux-test-fixtures.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

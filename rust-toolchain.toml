@@ -2,3 +2,5 @@
 channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
+# The test fixture plugins are built for WebAssembly.
+targets = ["wasm32-unknown-unknown"]

@@ -1,0 +1,89 @@
+//! The Library as Playback Core sees it.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+
+use softaux_library::service::{EventSink, ExtensionSource, Library, LibraryEvent};
+use softaux_library::sources::Extensions;
+use softaux_playback_core::control::Message;
+use softaux_playback_core::ports::{Expanded, LibraryPort, Resolved};
+use softaux_playback_core::state::TrackRef;
+use softaux_plugin_host::decoders::Decoders;
+
+/// The extensions the enabled decoders list, read when a folder is walked,
+/// so that installing or disabling a decoder changes what folders give.
+pub fn extensions_of(decoders: Arc<RwLock<Decoders>>) -> ExtensionSource {
+    Arc::new(move || {
+        let decoders = decoders.read().unwrap_or_else(PoisonError::into_inner);
+        Extensions::new(decoders.registry.supported_extensions().into_keys())
+    })
+}
+
+/// Passes the Library's answers about playback to the control thread as
+/// messages, and the others to the user interface.
+pub fn to_control_and_interface(
+    messages: Sender<Message>,
+    interface: Sender<LibraryEvent>,
+) -> EventSink {
+    let messages = Mutex::new(messages);
+    let interface = Mutex::new(interface);
+    Arc::new(move |event| {
+        let message = match event {
+            LibraryEvent::Expanded {
+                ticket,
+                tracks,
+                done,
+            } => Message::Expanded(Expanded {
+                ticket,
+                tracks,
+                done,
+            }),
+            LibraryEvent::Resolved { ticket, result } => Message::Resolved(Resolved {
+                ticket,
+                result: result.map_err(|unplayable| unplayable.to_string()),
+            }),
+            other @ (LibraryEvent::FolderListed { .. }
+            | LibraryEvent::Playlists { .. }
+            | LibraryEvent::PlaylistLoaded { .. }
+            | LibraryEvent::PlaylistChanged { .. }
+            | LibraryEvent::Metadata { .. }
+            | LibraryEvent::CoverArt { .. }) => {
+                let _ = interface
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send(other);
+                return;
+            }
+        };
+        let _ = messages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(message);
+    })
+}
+
+/// Passes Playback Core's requests to the Library.
+pub struct LibraryAdapter {
+    library: Arc<Library>,
+}
+
+impl LibraryAdapter {
+    pub fn new(library: Arc<Library>) -> Self {
+        Self { library }
+    }
+}
+
+impl LibraryPort for LibraryAdapter {
+    fn resolve(&mut self, ticket: u64, track: &TrackRef) {
+        self.library.resolve(ticket, track.clone());
+    }
+
+    fn expand(&mut self, ticket: u64, sources: &[PathBuf]) {
+        self.library.expand(ticket, sources.to_vec());
+    }
+
+    fn cancel(&mut self, ticket: u64) {
+        self.library.cancel(ticket);
+    }
+}

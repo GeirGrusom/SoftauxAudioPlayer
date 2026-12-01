@@ -17,10 +17,15 @@ env:
   # Nightly used only for Miri. The workspace itself builds with the stable
   # toolchain pinned in rust-toolchain.toml.
   MIRI_TOOLCHAIN: nightly-2026-11-28
-  # Build-time system libraries for Slint, winit and fontconfig on Linux.
+  # Build-time system libraries on Linux: for Slint, winit and fontconfig, and
+  # for audio output through ALSA and PipeWire. The PipeWire bindings are
+  # generated at build time, which needs libclang. At test time: a D-Bus
+  # daemon for the MPRIS tests, and Mesa's software Vulkan driver for the
+  # tests that draw, since the runners have no GPU.
   LINUX_PACKAGES: >-
     pkg-config libfontconfig1-dev libwayland-dev libx11-dev libxkbcommon-dev
     libxkbcommon-x11-dev libxcursor-dev libxi-dev libxrandr-dev
+    libasound2-dev libpipewire-0.3-dev libclang-dev clang libdbus-1-dev dbus-daemon mesa-vulkan-drivers
 
 jobs:
   format:
@@ -30,6 +35,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
       - run: cargo fmt --all --check
+      - run: cargo fmt --all --check --manifest-path fixtures/Cargo.toml
 
   lint:
     name: Lints
@@ -39,7 +45,20 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes $LINUX_PACKAGES
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            fixtures
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The fixture plugins, as they are built: for WebAssembly.
+      - run: >-
+          cargo clippy --manifest-path fixtures/Cargo.toml --release
+          --target wasm32-unknown-unknown --locked -- -D warnings
+      # The fixture library crates and their tests, natively.
+      - run: >-
+          cargo clippy --manifest-path fixtures/Cargo.toml --all-targets
+          --package softaux-fixture-model --package softaux-fixture-support
+          --locked -- -D warnings
 
   test:
     name: Test (Linux ${{ matrix.arch }})
@@ -57,7 +76,37 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install --yes $LINUX_PACKAGES
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      # The tests run through a script that also writes their results as TRX
+      # files, which is what Nornheim reads. Every test binary is run even
+      # when an earlier one fails, so the results are complete.
+      - run: python3 ci/test-trx.py TestResults/workspace.trx --workspace --locked --no-fail-fast
+      # The tests of the plugins the player is bundled with, which need the
+      # released packages: they are downloaded, not built here.
+      - if: ${{ !cancelled() }}
+        run: ci/fetch-plugins.sh
+      - if: ${{ !cancelled() }}
+        run: >-
+          python3 ci/test-trx.py TestResults/bundled.trx
+          --package softaux-player --test bundled_flac --test bundled_spectrum
+          --test bundled_equalizer
+          --test installed
+          --locked --no-fail-fast -- --ignored
+      - if: ${{ !cancelled() }}
+        run: >-
+          python3 ci/test-trx.py TestResults/fixtures.trx
+          --manifest-path fixtures/Cargo.toml
+          --package softaux-fixture-model --package softaux-fixture-support
+          --locked --no-fail-fast
+      # Also when the tests failed: those are the results most worth having.
+      # The uploader is an x86-64 binary, so the ARM64 run does not report.
+      - name: Upload test results to Nornheim
+        if: ${{ !cancelled() && matrix.arch == 'x86-64' }}
+        env:
+          NORNHEIM_URL: https://nornheim.dev
+          NORNHEIM_CI_TOKEN: ${{ secrets.NORNHEIM_CI_TOKEN }}
+        run: |
+          curl --fail-with-body -sS -H "Authorization: Bearer $NORNHEIM_CI_TOKEN" -o nornheim-upload "$NORNHEIM_URL/ci/uploader/linux-x64"
+          chmod +x nornheim-upload && ./nornheim-upload
 
   # The player is implemented for Linux first. Compiling everything for the
   # other two targets keeps Linux-only code from spreading outside the platform
@@ -95,6 +144,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install --yes $LINUX_PACKAGES
-      - run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src
+      # The WebAssembly target is for the fixture plugins: a test binary run
+      # under Miri depends on them, and they are then built with this toolchain.
+      - run: >-
+          rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal
+          --component miri,rust-src --target wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: ci/miri-unsafe-modules.sh

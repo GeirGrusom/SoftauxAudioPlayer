@@ -1,0 +1,17 @@
+[package]
+name = "fixture-faulty-decoder"
+description = "Fixture decoder that misbehaves on request"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+softaux-fixture-model.workspace = true
+wit-bindgen.workspace = true
+
+[lints]
+workspace = true

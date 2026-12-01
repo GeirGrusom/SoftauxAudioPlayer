@@ -1,0 +1,23 @@
+[plugin]
+id = "org.softaux.fixture.gain"
+name = "Fixture: gain"
+version = "0.0.0"
+kind = "dsp"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. A gain with 64 frames of latency and a 128 frame tail."
+
+[limits]
+memory_mib = 16
+
+[dsp]
+channels = "any"
+
+[[param]]
+id = "gain"
+name = "Gain"
+type = "float"
+min = 0.0
+max = 4.0
+default = 1.0
+scale = "linear"

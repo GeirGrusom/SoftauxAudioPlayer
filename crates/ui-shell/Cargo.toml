@@ -1,6 +1,6 @@
 [package]
 name = "softaux-ui-shell"
-description = "UI Shell: the Slint user interface"
+description = "UI Shell: windows, transport, queue, file and playlist views, plugin management and generated parameter panels"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,17 @@ publish.workspace = true
 
 [dependencies]
 slint.workspace = true
+softaux-library.workspace = true
+softaux-playback-core.workspace = true
+softaux-visualization-host.workspace = true
 wgpu.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[dev-dependencies]
+i-slint-backend-testing.workspace = true
+pollster.workspace = true
 
 [lints]
 workspace = true

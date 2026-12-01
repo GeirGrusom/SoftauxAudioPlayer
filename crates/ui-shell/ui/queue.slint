@@ -1,0 +1,280 @@
+// The queue.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { QueueRow, DetailRow, ToolButton } from "common.slint";
+
+export global QueueView {
+    in property <[QueueRow]> rows;
+    // The row the listener has picked, or -1.
+    in-out property <int> selected: -1;
+    // What is known about the picked row's track.
+    in property <[DetailRow]> details;
+    in property <bool> details-open;
+    // How many pieces the picked row's file holds.
+    in property <int> subsongs: 1;
+
+    // Plays the entry in this row.
+    callback play(int);
+    callback remove(int);
+    callback clear();
+    // Moves the entry in the first row to the place of the second.
+    callback move(int, int);
+    // The rows the list shows now, first and last.
+    callback visible(int, int);
+    callback toggle-details();
+    callback expand-subsongs(int);
+    callback save-as-playlist();
+    // Files were dropped on the queue.
+    callback dropped(data-transfer);
+    // The listener picked a row.
+    callback picked(int);
+
+    // What a detail is called. One the player does not know by name is a
+    // tag of the file's own, shown under the name the file gives it.
+    pure public function detail-name(key: string) -> string {
+        key == "title" ? @tr("Title")
+            : key == "artist" ? @tr("Artist")
+            : key == "album" ? @tr("Album")
+            : key == "album-artist" ? @tr("Album artist")
+            : key == "track-number" ? @tr("Track")
+            : key == "disc-number" ? @tr("Disc")
+            : key == "date" ? @tr("Date")
+            : key == "genre" ? @tr("Genre")
+            : key == "comment" ? @tr("Comment")
+            : key == ":duration" ? @tr("Length")
+            : key == ":format" ? @tr("Format")
+            : key == ":sample-rate" ? @tr("Sample rate")
+            : key == ":bits" ? @tr("Bit depth")
+            : key == ":bit-rate" ? @tr("Bit rate")
+            : key == ":pieces" ? @tr("Pieces in file")
+            : key == ":file" ? @tr("File")
+            : key
+    }
+}
+
+export component QueuePane inherits Rectangle {
+    property <length> row-height: 34px;
+    // The row being dragged to another place, or -1.
+    property <int> dragged: -1;
+    property <int> drag-target: -1;
+
+    function tell-visible() {
+        QueueView.visible(floor(-list.content-y / row-height), ceil((-list.content-y + list.visible-height) / row-height));
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            alignment: start;
+            ToolButton {
+                label: @tr("Remove from queue");
+                text: @tr("Remove");
+                enabled: QueueView.selected >= 0;
+                clicked => {
+                    QueueView.remove(QueueView.selected);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Move up");
+                text: @tr("Up");
+                enabled: QueueView.selected > 0;
+                clicked => {
+                    QueueView.move(QueueView.selected, QueueView.selected - 1);
+                    QueueView.selected -= 1;
+                }
+            }
+
+            ToolButton {
+                label: @tr("Move down");
+                text: @tr("Down");
+                enabled: QueueView.selected >= 0 && QueueView.selected < QueueView.rows.length - 1;
+                clicked => {
+                    QueueView.move(QueueView.selected, QueueView.selected + 1);
+                    QueueView.selected += 1;
+                }
+            }
+
+            ToolButton {
+                label: @tr("Track details");
+                text: @tr("Details");
+                checked: QueueView.details-open;
+                enabled: QueueView.selected >= 0;
+                clicked => {
+                    QueueView.toggle-details();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Save queue as playlist");
+                text: @tr("Save as playlist");
+                enabled: QueueView.rows.length > 0;
+                clicked => {
+                    QueueView.save-as-playlist();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Clear queue");
+                text: @tr("Clear");
+                enabled: QueueView.rows.length > 0;
+                clicked => {
+                    QueueView.clear();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            Rectangle {
+                horizontal-stretch: 1;
+
+                if QueueView.rows.length == 0: Text {
+                    text: @tr("The queue is empty. Open files or folders to play them.");
+                    color: Palette.foreground.transparentize(40%);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                DropArea {
+                    can-drop(event) => {
+                        return DragAction.copy;
+                    }
+                    dropped(event) => {
+                        QueueView.dropped(event.data);
+                        return DragAction.copy;
+                    }
+
+                    list := ListView {
+                        accessible-role: AccessibleRole.list;
+                        accessible-label: @tr("Queue");
+                        changed content-y => {
+                            root.tell-visible();
+                        }
+                        changed visible-height => {
+                            root.tell-visible();
+                        }
+                        for row[index] in QueueView.rows: line := Rectangle {
+                            height: root.row-height;
+                            background: index == QueueView.selected ? Palette.accent-background.transparentize(55%)
+                                : row.current ? Palette.accent-background.transparentize(80%)
+                                : touch.has-hover ? Palette.control-background
+                                : transparent;
+                            // Where a dragged row would land.
+                            border-width: root.dragged >= 0 && root.drag-target == index ? 1px : 0px;
+                            border-color: Palette.accent-background;
+
+                            accessible-role: list-item;
+                            accessible-label: row.title;
+                            accessible-description: row.problem != "" ? row.problem : row.subtitle;
+                            accessible-item-index: index;
+                            accessible-item-selected: index == QueueView.selected;
+                            accessible-action-default => {
+                                QueueView.play(index);
+                            }
+
+                            touch := TouchArea {
+                                clicked => {
+                                    QueueView.selected = index;
+                                    QueueView.picked(index);
+                                }
+                                double-clicked => {
+                                    QueueView.play(index);
+                                }
+                                // Dragging a row up or down moves its entry.
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.up && root.dragged >= 0 {
+                                        if root.drag-target >= 0 && root.drag-target != root.dragged {
+                                            QueueView.move(root.dragged, root.drag-target);
+                                            QueueView.selected = root.drag-target;
+                                        }
+                                        root.dragged = -1;
+                                        root.drag-target = -1;
+                                    }
+                                }
+                                moved => {
+                                    if self.pressed && abs(self.mouse-y - self.pressed-y) > 6px {
+                                        root.dragged = index;
+                                        root.drag-target = max(0, min(QueueView.rows.length - 1, index + floor(self.mouse-y / root.row-height)));
+                                    }
+                                }
+                            }
+
+                            // Columns of fixed shares, so that they line up
+                            // from row to row whatever the texts are.
+                            property <length> shared: self.width - 24px - 60px - 24px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                Text {
+                                    width: line.shared * 55%;
+                                    text: row.title;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    font-weight: row.current ? 600 : 400;
+                                    color: row.problem != "" ? Palette.foreground.transparentize(50%) : Palette.foreground;
+                                }
+
+                                Text {
+                                    width: line.shared * 45%;
+                                    text: row.problem != "" ? row.problem : row.subtitle;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    color: Palette.foreground.transparentize(40%);
+                                }
+
+                                Text {
+                                    width: 60px;
+                                    text: row.duration;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Everything known about the picked track.
+            if QueueView.details-open: Rectangle {
+                width: 300px;
+                background: Palette.alternate-background;
+                accessible-role: AccessibleRole.list;
+                accessible-label: @tr("Track details");
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    alignment: start;
+                    for detail in QueueView.details: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            width: 100px;
+                            text: QueueView.detail-name(detail.name);
+                            color: Palette.foreground.transparentize(40%);
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: detail.value;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            accessible-role: text;
+                            accessible-label: QueueView.detail-name(detail.name);
+                            accessible-value: detail.value;
+                        }
+                    }
+                    if QueueView.subsongs > 1: ToolButton {
+                        label: @tr("Show every piece of this file in the queue");
+                        text: @tr("Expand {} pieces", QueueView.subsongs);
+                        clicked => {
+                            QueueView.expand-subsongs(QueueView.selected);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

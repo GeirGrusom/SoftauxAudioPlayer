@@ -8,6 +8,9 @@
 *.wasm
 *.cwasm
 
+# Test results written by ci/test-trx.py
+/TestResults/
+
 # Profiling and coverage output
 perf.data*
 flamegraph.svg
@@ -32,3 +35,6 @@ Thumbs.db
 
 # Claude Code: personal, per-machine settings (project settings are committed)
 .claude/settings.local.json
+
+# Per-machine Cargo settings, such as where to find libclang
+/.cargo/config.toml

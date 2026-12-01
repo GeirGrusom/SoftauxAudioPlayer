@@ -1,0 +1,29 @@
+[plugin]
+id = "org.softaux.fixture.faulty-dsp"
+name = "Fixture: faulty DSP"
+version = "0.0.0"
+kind = "dsp"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Passes audio through, or misbehaves in the way its mode parameter selects."
+
+[limits]
+memory_mib = 16
+
+[dsp]
+channels = "any"
+
+[[param]]
+id = "mode"
+name = "Mode"
+type = "enum"
+choices = ["good", "trap", "hang", "grow-memory", "non-finite", "wrong-length", "slow"]
+default = "good"
+
+[[param]]
+id = "work"
+name = "Work per frame in slow mode"
+type = "int"
+min = 0
+max = 1000000
+default = 0

@@ -1,0 +1,256 @@
+// What the views share: the data the shell fills them with, and small
+// controls.
+
+import { Palette } from "std-widgets.slint";
+
+export enum PlayState { stopped, loading, playing, paused }
+
+export enum RepeatMode { off, all, one }
+
+// One entry of the queue as a row shows it.
+export struct QueueRow {
+    title: string,
+    subtitle: string,
+    duration: string,
+    current: bool,
+    // Why the entry cannot be played, when it cannot.
+    problem: string,
+}
+
+export enum NoticeKind {
+    unplayable,
+    stopped-after-failures,
+    dropout-slot,
+    dropout-decoder,
+    dropout-system,
+    plugin-switched-off,
+    visualizer-stopped,
+    no-formats,
+    no-audio-output,
+    install-failed,
+    remove-failed,
+    state-unreadable,
+}
+
+// What a notice links to.
+export enum NoticeLink { nothing, track, plugin }
+
+// One line of a folder: a folder in it, or a file that can be played.
+export struct FileRow {
+    name: string,
+    is-folder: bool,
+}
+
+// One entry of a playlist.
+export struct PlaylistRow {
+    title: string,
+    duration: string,
+    // Whether the file is not there, or the entry is a network location.
+    missing: bool,
+    unsupported: bool,
+}
+
+// One thing known about a track: a tag, or a fact about its file.
+export struct DetailRow {
+    name: string,
+    value: string,
+}
+
+// Something the listener is told that is not a state. The text is put
+// together in the view, so that it can be translated.
+export struct NoticeRow {
+    kind: NoticeKind,
+    // What the notice is about: a track, a plugin, a file.
+    subject: string,
+    // The reason, or a number.
+    detail: string,
+    link: NoticeLink,
+}
+
+// A drawn symbol, so that the controls do not depend on a font having it.
+export component Icon inherits Path {
+    in property <string> kind;
+    in property <brush> colour: Palette.foreground;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: colour;
+    stroke: colour;
+    stroke-width: 0px;
+    commands: kind == "play" ? "M 4 2 L 14 8 L 4 14 Z"
+        : kind == "pause" ? "M 3 2 L 7 2 L 7 14 L 3 14 Z M 9 2 L 13 2 L 13 14 L 9 14 Z"
+        : kind == "stop" ? "M 3 3 L 13 3 L 13 13 L 3 13 Z"
+        : kind == "next" ? "M 2 2 L 10 8 L 2 14 Z M 11 2 L 14 2 L 14 14 L 11 14 Z"
+        : kind == "previous" ? "M 14 2 L 6 8 L 14 14 Z M 2 2 L 5 2 L 5 14 L 2 14 Z"
+        : kind == "close" ? "M 3 4 L 4 3 L 8 7 L 12 3 L 13 4 L 9 8 L 13 12 L 12 13 L 8 9 L 4 13 L 3 12 L 7 8 Z"
+        : "";
+}
+
+// A button that shows a symbol or a short text, with a name for a screen
+// reader.
+export component ToolButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    min-width: max(32px, content.preferred-width + 16px);
+    height: 32px;
+    border-radius: 4px;
+    background: checked ? Palette.accent-background
+        : touch.pressed ? Palette.control-background.darker(10%)
+        : touch.has-hover || scope.has-focus ? Palette.control-background
+        : transparent;
+    border-width: scope.has-focus ? 1px : 0px;
+    border-color: Palette.accent-background;
+    opacity: enabled ? 1 : 0.4;
+
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checkable: false;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if enabled {
+            root.clicked();
+        }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        if icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                kind: icon;
+                colour: checked ? Palette.accent-foreground : Palette.foreground;
+            }
+        }
+        if text != "": Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: checked ? Palette.accent-foreground : Palette.foreground;
+        }
+    }
+}
+
+// A bar that shows a value between zero and a maximum and lets the listener
+// set it by pressing, dragging or the arrow keys. While it is held, it
+// shows where the pointer is, not the value it is given: the new value is
+// reported when it is let go.
+export component ValueBar inherits Rectangle {
+    in property <float> value;
+    in property <float> maximum: 1;
+    // How far an arrow key moves the value.
+    in property <float> step: 0.05;
+    in property <string> label;
+    in property <string> value-text;
+    // Whether the value is reported while the bar is dragged, and not only
+    // when it is let go.
+    in property <bool> live;
+    in property <bool> enabled: true;
+    out property <bool> held: touch.pressed;
+    callback moved(float);
+
+    property <float> shown: held ? pointed : min(max(value, 0), maximum);
+    property <float> pointed: 0;
+
+    height: 20px;
+    min-width: 60px;
+    opacity: enabled ? 1 : 0.5;
+
+    accessible-role: slider;
+    accessible-enabled: enabled;
+    accessible-label: label;
+    accessible-value: value-text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: maximum;
+    accessible-value-step: step;
+    accessible-action-increment => {
+        root.moved(min(value + step, maximum));
+    }
+    accessible-action-decrement => {
+        root.moved(max(value - step, 0));
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow {
+                root.moved(min(value + step, maximum));
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                root.moved(max(value - step, 0));
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        function at(x: length) -> float {
+            return min(max(x / self.width, 0), 1) * maximum;
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pointed = at(self.mouse-x);
+                scope.focus();
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.moved(root.pointed);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pointed = at(self.mouse-x);
+                if root.live {
+                    root.moved(root.pointed);
+                }
+            }
+        }
+    }
+
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Palette.border;
+        Rectangle {
+            x: 0;
+            width: maximum > 0 ? parent.width * shown / maximum : 0;
+            border-radius: 2px;
+            background: Palette.accent-background;
+        }
+    }
+
+    Rectangle {
+        x: (maximum > 0 ? (parent.width - self.width) * shown / maximum : 0);
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: scope.has-focus || touch.has-hover ? Palette.accent-background : Palette.foreground;
+    }
+}

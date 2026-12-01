@@ -1,0 +1,77 @@
+// Notices: what the listener is told without being stopped from doing
+// anything. They stay until dismissed and never take the focus.
+
+import { Palette } from "std-widgets.slint";
+import { NoticeKind, NoticeLink, NoticeRow, ToolButton } from "common.slint";
+
+export global Notices {
+    in property <[NoticeRow]> rows;
+    callback dismiss(int);
+    // Shows what the notice is about: the plugin or the track.
+    callback follow(int);
+
+    // The words of a notice.
+    pure public function text(row: NoticeRow) -> string {
+        row.kind == NoticeKind.unplayable ? @tr("{} cannot be played: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.stopped-after-failures ? @tr("Playback stopped after {} tracks in a row could not be played", row.detail)
+            : row.kind == NoticeKind.dropout-slot ? @tr("The sound dropped out: the effect {} was too slow", row.subject)
+            : row.kind == NoticeKind.dropout-decoder ? @tr("The sound dropped out: the decoder {} was too slow", row.subject)
+            : row.kind == NoticeKind.dropout-system ? @tr("The sound dropped out: the computer was busy, or reading the file stalled")
+            : row.kind == NoticeKind.plugin-switched-off ? @tr("{} was switched off: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.no-audio-output ? @tr("No audio output is available ({}). The player runs without sound.", row.detail)
+            : row.kind == NoticeKind.no-formats ? @tr("No audio formats are available: no decoder plugin is installed.")
+            : row.kind == NoticeKind.visualizer-stopped ? @tr("The visualizer {} was stopped: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.install-failed ? @tr("{} could not be installed: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.remove-failed ? @tr("{} could not be removed: {}", row.subject, row.detail)
+            : @tr("{} could not be read and was set aside: {}", row.subject, row.detail)
+    }
+}
+
+export component NoticeList inherits VerticalLayout {
+    for row[index] in Notices.rows: notice := Rectangle {
+        property <string> words: Notices.text(row);
+        property <string> link: row.link == NoticeLink.track ? @tr("Show track")
+            : row.link == NoticeLink.plugin ? @tr("Show plugin")
+            : "";
+        height: 36px;
+        background: Palette.accent-background.transparentize(80%);
+
+        accessible-role: text;
+        accessible-label: @tr("Notice");
+        accessible-value: self.words;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 8px;
+            Text {
+                text: notice.words;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+
+            if notice.link != "": VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: notice.link;
+                    text: notice.link;
+                    clicked => {
+                        Notices.follow(index);
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Dismiss");
+                    icon: "close";
+                    clicked => {
+                        Notices.dismiss(index);
+                    }
+                }
+            }
+        }
+    }
+}

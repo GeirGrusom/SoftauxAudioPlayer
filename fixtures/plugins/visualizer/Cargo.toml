@@ -1,0 +1,17 @@
+[package]
+name = "fixture-visualizer"
+description = "Fixture visualizer plugin: fills the target with a colour worked out from the audio, or misbehaves"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+softaux-fixture-model.workspace = true
+wit-bindgen.workspace = true
+
+[lints]
+workspace = true

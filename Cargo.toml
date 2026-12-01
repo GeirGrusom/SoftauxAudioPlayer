@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Prototypes are self-contained experiments with their own manifests.
-exclude = ["prototypes"]
+# The fixture plugins are a workspace of their own, built for WebAssembly by
+# crates/test-fixtures. Prototypes are self-contained experiments.
+exclude = ["fixtures", "prototypes"]
 
 [workspace.package]
 version = "0.1.0"
@@ -35,7 +36,56 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "backend-winit",
     "renderer-femtovg-wgpu",
     "unstable-wgpu-30",
+    # For seeing a window's events before Slint handles them: see
+    # `keep_submissions_clear_of` in the UI Shell.
+    "unstable-winit-030",
 ] }
+
+# Real-time scheduling for the render thread. On Linux it asks RealtimeKit over
+# D-Bus, which is how a desktop program gets it without special privileges.
+audio_thread_priority = "0.38"
+# Audio output on every platform. On Linux it is built with its PipeWire host
+# as well as ALSA; see crates/platform/Cargo.toml.
+cpal = "0.18"
+# Sample rate conversion on the decode thread.
+rubato = "5"
+# Lock-free single-producer single-consumer queues for the audio path.
+rtrb = "0.4"
+
+# General-purpose dependencies. Versions here are ordinary semver ranges; only
+# the three above are pinned exactly.
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+toml = "1"
+zbus = "5"
+pollster = "0.4"
+rfd = "0.18"
+slint-build = "=1.19.1"
+i-slint-backend-testing = "=1.19.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
+# version of the WebAssembly tooling that Wasmtime itself depends on.
+wit-component = "0.263"
+wit-parser = "0.263"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Shared with the fixture plugins, which live in their own workspace.
+softaux-fixture-model = { path = "fixtures/model" }
+
+# Workspace crates.
+softaux-audio-engine = { path = "crates/audio-engine" }
+softaux-library = { path = "crates/library" }
+softaux-platform = { path = "crates/platform" }
+softaux-visualization-host = { path = "crates/visualization-host" }
+softaux-ui-shell = { path = "crates/ui-shell" }
+softaux-playback-core = { path = "crates/playback-core" }
+softaux-plugin-host = { path = "crates/plugin-host" }
+softaux-test-fixtures = { path = "crates/test-fixtures" }
+softaux-package-tool = { path = "crates/package-tool" }
 
 [workspace.lints.rust]
 # Unsafe code is denied everywhere by default. A module that needs it opts in
@@ -50,3 +100,32 @@ undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
 # An `allow` or `expect` must say why, which is what makes the unsafe opt-in explicit.
 allow_attributes_without_reason = "deny"
+
+# Debug information for the player's own code only, and no more of it than a
+# backtrace needs. With full debug information for Wasmtime, wgpu and Slint in
+# every test binary, the build output passes forty gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The resampler and what it computes with are optimized in debug builds too.
+# Unoptimized, converting a 44.1 kHz file for a 48 kHz device takes about
+# two thirds of real time on one core, a hundred times what it takes
+# optimized: a debug build of the player then uses a core for nothing and
+# runs dry at every seek.
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.audioadapter]
+opt-level = 3
+[profile.dev.package.audioadapter-buffers]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.num-complex]
+opt-level = 3
+[profile.dev.package.num-traits]
+opt-level = 3

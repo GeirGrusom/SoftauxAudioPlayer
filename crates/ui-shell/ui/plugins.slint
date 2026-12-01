@@ -1,0 +1,399 @@
+// The plugins: what is installed, by kind, what could not be loaded and
+// why, and how one plugin is doing.
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { ToolButton } from "common.slint";
+import { Panel, ParamPanel } from "panel.slint";
+
+export enum PluginType { decoder, effect, visualizer }
+
+export enum PluginStatus { in-use, not-in-use, enabled, disabled, switched-off }
+
+export struct PluginRow {
+    type: PluginType,
+    // Whether the row is the first of its kind, which puts a heading
+    // above it.
+    first-of-type: bool,
+    name: string,
+    version: string,
+    author: string,
+    // The first line of the licence that came with the plugin.
+    licence: string,
+    status: PluginStatus,
+    // Why the plugin was switched off, when it was.
+    reason: string,
+    // A plugin that came with the player can not be removed.
+    bundled: bool,
+    // For a decoder: whether it is used, and whether another is preferred
+    // to it.
+    enabled: bool,
+    can-prefer: bool,
+    // Whether it is a decoder with settings of its own.
+    has-settings: bool,
+}
+
+export struct RejectedRow {
+    file: string,
+    reason: string,
+}
+
+export struct LogRow {
+    level: string,
+    text: string,
+}
+
+export struct PluginDetails {
+    name: string,
+    version: string,
+    author: string,
+    description: string,
+    licence: string,
+    // Whether the plugin has run since the player started. Without that
+    // there are no figures.
+    has-run: bool,
+    calls: string,
+    average: string,
+    worst: string,
+    memory: string,
+    overruns: string,
+    invalid-frames: string,
+    failure: string,
+    dropped-lines: string,
+}
+
+export global PluginsView {
+    in property <[PluginRow]> plugins;
+    in property <[RejectedRow]> rejected;
+    in property <bool> details-open;
+    in property <PluginDetails> details;
+    in property <[LogRow]> log;
+
+    // The listener asks to install a plugin from a file.
+    callback install();
+    callback remove(int);
+    callback set-enabled(int, bool);
+    // Puts a decoder first among those that read the same format.
+    callback prefer(int);
+    callback open-details(int);
+    callback close-details();
+    // Shows a decoder's settings beside the list.
+    callback open-settings(int);
+
+    pure public function heading(type: PluginType) -> string {
+        type == PluginType.decoder ? @tr("Decoders")
+            : type == PluginType.effect ? @tr("Effects")
+            : @tr("Visualizers")
+    }
+
+    pure public function status-text(row: PluginRow) -> string {
+        row.status == PluginStatus.in-use ? @tr("In use")
+            : row.status == PluginStatus.not-in-use ? @tr("Not in use")
+            : row.status == PluginStatus.enabled ? @tr("Enabled")
+            : row.status == PluginStatus.disabled ? @tr("Disabled")
+            : @tr("Switched off: {}", row.reason)
+    }
+}
+
+component Figure inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 8px;
+    accessible-role: text;
+    accessible-label: root.name;
+    accessible-value: root.value;
+
+    Text {
+        width: 200px;
+        text: root.name;
+        color: Palette.foreground.transparentize(40%);
+        accessible-role: none;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
+
+component Details inherits VerticalLayout {
+    padding: 12px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: PluginsView.details.name + " " + PluginsView.details.version;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: text;
+            accessible-label: @tr("Plugin");
+            accessible-value: self.text;
+        }
+
+        ToolButton {
+            label: @tr("Close plugin details");
+            text: @tr("Close");
+            clicked => {
+                PluginsView.close-details();
+            }
+        }
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            spacing: 6px;
+            padding-right: 12px;
+
+            if PluginsView.details.author != "": Figure {
+                name: @tr("Author");
+                value: PluginsView.details.author;
+            }
+            if PluginsView.details.description != "": Figure {
+                name: @tr("Description");
+                value: PluginsView.details.description;
+            }
+
+            if !PluginsView.details.has-run: Text {
+                text: @tr("The plugin has not run since the player started.");
+                color: Palette.foreground.transparentize(40%);
+            }
+            if PluginsView.details.has-run: VerticalLayout {
+                spacing: 6px;
+                Figure {
+                    name: @tr("Calls");
+                    value: PluginsView.details.calls;
+                }
+
+                Figure {
+                    name: @tr("Time per call");
+                    value: PluginsView.details.average;
+                }
+
+                Figure {
+                    name: @tr("Longest call");
+                    value: PluginsView.details.worst;
+                }
+
+                Figure {
+                    name: @tr("Memory");
+                    value: PluginsView.details.memory;
+                }
+
+                Figure {
+                    name: @tr("Overruns");
+                    value: PluginsView.details.overruns;
+                }
+
+                Figure {
+                    name: @tr("Frames with calls that were not valid");
+                    value: PluginsView.details.invalid-frames;
+                }
+
+                Figure {
+                    name: @tr("Last failure");
+                    value: PluginsView.details.failure == "" ? @tr("None") : PluginsView.details.failure;
+                }
+            }
+
+            Text {
+                text: @tr("Log");
+                font-weight: 600;
+            }
+
+            if PluginsView.log.length == 0: Text {
+                text: @tr("The plugin has logged nothing.");
+                color: Palette.foreground.transparentize(40%);
+            }
+            for line in PluginsView.log: Text {
+                text: line.level + "  " + line.text;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: @tr("Log line");
+                accessible-value: self.text;
+            }
+            if PluginsView.details.dropped-lines != "": Text {
+                text: @tr("{} lines were not kept.", PluginsView.details.dropped-lines);
+                color: Palette.foreground.transparentize(40%);
+            }
+
+            if PluginsView.details.licence != "": VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: @tr("Licence");
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: PluginsView.details.licence;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: @tr("Licence");
+                    accessible-value: self.text;
+                }
+            }
+        }
+    }
+}
+
+component PluginItem inherits VerticalLayout {
+    in property <PluginRow> plugin;
+    in property <int> index;
+    spacing: 2px;
+
+    if plugin.first-of-type: Text {
+        height: 36px;
+        text: PluginsView.heading(plugin.type);
+        font-weight: 600;
+        vertical-alignment: bottom;
+    }
+
+    HorizontalLayout {
+        spacing: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            accessible-role: list-item;
+            accessible-label: plugin.name;
+            accessible-value: PluginsView.status-text(plugin);
+
+            Text {
+                text: plugin.name + " " + plugin.version;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            Text {
+                text: (plugin.author == "" ? @tr("Author not given") : plugin.author) + " · " + (plugin.licence == "" ? @tr("No licence included") : plugin.licence);
+                color: Palette.foreground.transparentize(40%);
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            Text {
+                text: PluginsView.status-text(plugin);
+                color: plugin.status == PluginStatus.switched-off ? Palette.accent-background : Palette.foreground.transparentize(40%);
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+        }
+
+        if plugin.type == PluginType.decoder && plugin.can-prefer: ToolButton {
+            label: @tr("Prefer {}", plugin.name);
+            text: @tr("Prefer");
+            clicked => {
+                PluginsView.prefer(root.index);
+            }
+        }
+        if plugin.type == PluginType.decoder: ToolButton {
+            label: plugin.enabled ? @tr("Disable {}", plugin.name) : @tr("Enable {}", plugin.name);
+            text: plugin.enabled ? @tr("Disable") : @tr("Enable");
+            clicked => {
+                PluginsView.set-enabled(root.index, !plugin.enabled);
+            }
+        }
+        if plugin.has-settings: ToolButton {
+            label: @tr("Settings of {}", plugin.name);
+            text: @tr("Settings");
+            clicked => {
+                PluginsView.open-settings(root.index);
+            }
+        }
+        ToolButton {
+            label: @tr("Details of {}", plugin.name);
+            text: @tr("Details");
+            clicked => {
+                PluginsView.open-details(root.index);
+            }
+        }
+
+        if !plugin.bundled: ToolButton {
+            label: @tr("Remove {}", plugin.name);
+            text: @tr("Remove");
+            clicked => {
+                PluginsView.remove(root.index);
+            }
+        }
+    }
+}
+
+export component PluginsPane inherits Rectangle {
+    if PluginsView.details-open: Details { }
+
+    if !PluginsView.details-open: HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 12px;
+            spacing: 8px;
+
+        HorizontalLayout {
+            alignment: start;
+            ToolButton {
+                label: @tr("Install a plugin from a file");
+                text: @tr("Install from file…");
+                clicked => {
+                    PluginsView.install();
+                }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                padding-right: 12px;
+                accessible-role: list;
+                accessible-label: @tr("Plugins");
+
+                if PluginsView.plugins.length == 0: Text {
+                    text: @tr("No plugins are installed.");
+                    color: Palette.foreground.transparentize(40%);
+                }
+                for plugin[index] in PluginsView.plugins: PluginItem {
+                    plugin: plugin;
+                    index: index;
+                }
+
+                if PluginsView.rejected.length > 0: Text {
+                    height: 36px;
+                    text: @tr("Could not be loaded");
+                    font-weight: 600;
+                    vertical-alignment: bottom;
+                }
+                for package in PluginsView.rejected: VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    accessible-role: list-item;
+                    accessible-label: package.file;
+                    accessible-value: package.reason;
+
+                    Text {
+                        text: package.file;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+
+                    Text {
+                        text: package.reason;
+                        color: Palette.accent-background;
+                        wrap: word-wrap;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+        }
+
+        // The settings of the decoder picked.
+        if Panel.title != "": ParamPanel {
+            width: 440px;
+        }
+    }
+}

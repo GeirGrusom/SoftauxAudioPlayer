@@ -1,0 +1,16 @@
+[package]
+name = "fixture-extra-import"
+description = "Fixture DSP plugin that imports an interface outside its world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,37 @@
+[plugin]
+id = "org.softaux.fixture.faulty-decoder"
+name = "Fixture: faulty decoder"
+version = "0.0.0"
+kind = "decoder"
+api = "0.1"
+author = "Softaux"
+description = "Test fixture. Decodes one second of a constant value, or misbehaves in the way its mode parameter selects."
+
+[limits]
+memory_mib = 16
+
+[decoder]
+extensions = ["sxfault"]
+
+[[param]]
+id = "mode"
+name = "Mode"
+type = "enum"
+choices = ["good", "open-fails", "error-mid-track", "trap-mid-track", "malformed-block", "hang", "slow", "too-many-frames", "non-finite"]
+default = "good"
+
+[[param]]
+id = "work"
+name = "Work per frame in slow mode"
+type = "int"
+min = 0
+max = 1000000
+default = 0
+
+[[param]]
+id = "good-frames"
+name = "Frames decoded correctly before the fault"
+type = "int"
+min = 0
+max = 1000000
+default = 0
