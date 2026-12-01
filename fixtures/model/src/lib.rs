@@ -8,6 +8,7 @@
 
 pub mod faulty_decoder;
 pub mod faulty_dsp;
+pub mod faulty_stretcher;
 pub mod gain;
 pub mod host_calls;
 pub mod stretcher;

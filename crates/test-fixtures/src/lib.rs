@@ -36,6 +36,9 @@ pub enum Fixture {
     /// Stretcher: changes the tempo by repeating frames or leaving them out.
     /// See [`model::stretcher`].
     Stretcher,
+    /// Stretcher: passes audio through or misbehaves. See
+    /// [`model::faulty_stretcher`].
+    FaultyStretcher,
     /// Stretcher: imports a WASI interface, which is outside its world, and
     /// must be rejected.
     StretcherExtraImport,
@@ -65,7 +68,7 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 10] = [
+    pub const ALL: [Fixture; 11] = [
         Fixture::Gain,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
@@ -75,6 +78,7 @@ impl Fixture {
         Fixture::FaultyDecoder,
         Fixture::Visualizer,
         Fixture::Stretcher,
+        Fixture::FaultyStretcher,
         Fixture::StretcherExtraImport,
     ];
 
@@ -89,6 +93,7 @@ impl Fixture {
             Fixture::FaultyDecoder => built!("faulty-decoder"),
             Fixture::Visualizer => built!("visualizer"),
             Fixture::Stretcher => built!("stretcher"),
+            Fixture::FaultyStretcher => built!("faulty-stretcher"),
             Fixture::StretcherExtraImport => built!("stretcher-extra-import"),
         }
     }

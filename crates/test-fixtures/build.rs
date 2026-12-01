@@ -14,7 +14,7 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 /// Directory under `fixtures/plugins` and the name of the module Cargo builds.
-const PLUGINS: [(&str, &str); 10] = [
+const PLUGINS: [(&str, &str); 11] = [
     ("gain", "fixture_gain"),
     ("faulty-dsp", "fixture_faulty_dsp"),
     ("extra-import", "fixture_extra_import"),
@@ -24,6 +24,7 @@ const PLUGINS: [(&str, &str); 10] = [
     ("faulty-decoder", "fixture_faulty_decoder"),
     ("visualizer", "fixture_visualizer"),
     ("stretcher", "fixture_stretcher"),
+    ("faulty-stretcher", "fixture_faulty_stretcher"),
     ("stretcher-extra-import", "fixture_stretcher_extra_import"),
 ];
 

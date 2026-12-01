@@ -111,6 +111,12 @@ fn stretcher_component_imports_only_the_shared_types() {
     assert_eq!(imports(Fixture::Stretcher), ["softaux:plugin/types@0.1.0"]);
 }
 
+// nornheim: SOFT-63/AC8
+#[test]
+fn faulty_stretcher_component_exports_the_stretcher_interface() {
+    assert_eq!(exports(Fixture::FaultyStretcher), [STRETCHER]);
+}
+
 // nornheim: SOFT-62/AC3
 #[test]
 fn stretcher_extra_import_component_imports_a_wasi_interface() {
