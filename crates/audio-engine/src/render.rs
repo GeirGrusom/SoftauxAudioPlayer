@@ -34,6 +34,11 @@ pub const DEFAULT_BLOCK_FRAMES: usize = 1024;
 /// buffer is full, or there is no audio to render.
 const IDLE_WAIT: Duration = Duration::from_millis(1);
 
+/// How long it sleeps at a time while the device is closed. Nothing takes
+/// audio then, and what there is to do is to take commands, which can wait
+/// this long: opening the device again takes longer.
+const CLOSED_WAIT: Duration = Duration::from_millis(20);
+
 /// Chain updates that can wait while an earlier one is still being applied.
 const HELD_UPDATES: usize = 8;
 
@@ -270,7 +275,11 @@ impl Renderer {
                 return;
             }
             if !self.render_block() {
-                thread::sleep(IDLE_WAIT);
+                thread::sleep(if self.output.device_is_closed() {
+                    CLOSED_WAIT
+                } else {
+                    IDLE_WAIT
+                });
             }
         }
     }

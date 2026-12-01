@@ -58,6 +58,8 @@ struct HostHandles {
     unavailable: Rc<Cell<bool>>,
     /// How many times the device has been opened.
     opens: Rc<Cell<u32>>,
+    /// How many streams are open.
+    streams: Rc<Cell<u32>>,
     /// The device asked for at each open.
     choices: Rc<RefCell<Vec<DeviceChoice>>>,
 }
@@ -69,6 +71,7 @@ impl HostHandles {
             format: Rc::new(Cell::new(DEVICE_FORMAT)),
             unavailable: Rc::new(Cell::new(false)),
             opens: Rc::new(Cell::new(0)),
+            streams: Rc::new(Cell::new(0)),
             choices: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -82,6 +85,15 @@ struct FakeHost {
 
 struct FakeStream {
     format: OutputFormat,
+    handles: HostHandles,
+}
+
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        // A stream that is closed lets go of its callbacks.
+        self.handles.callbacks.borrow_mut().take();
+        self.handles.streams.set(self.handles.streams.get() - 1);
+    }
 }
 
 impl OutputStream for FakeStream {
@@ -111,7 +123,11 @@ impl AudioHost for FakeHost {
         self.handles.choices.borrow_mut().push(choice.clone());
         let format = self.handles.format.get();
         *self.handles.callbacks.borrow_mut() = Some(make_callback(format));
-        Ok(Box::new(FakeStream { format }))
+        self.handles.streams.set(self.handles.streams.get() + 1);
+        Ok(Box::new(FakeStream {
+            format,
+            handles: self.handles.clone(),
+        }))
     }
 }
 
@@ -156,13 +172,14 @@ fn config(
     runtime: &Arc<PluginRuntime>,
     decoders: Decoders,
     faulty_params: Vec<ParamValue>,
+    idle_close: Duration,
 ) -> EngineConfig {
     EngineConfig {
         host: Box::new(FakeHost {
             handles: host.clone(),
         }),
         device: DeviceChoice::Default,
-        idle_close: Duration::from_secs(10),
+        idle_close,
         runtime: Arc::clone(runtime),
         decoders: Arc::new(RwLock::new(decoders)),
         decoder_params: Arc::new(move |id| {
@@ -179,12 +196,29 @@ fn config(
 }
 
 fn rig_with(faulty_params: Vec<ParamValue>, decode_limit: Duration) -> Rig {
+    rig_closing_after(faulty_params, decode_limit, Duration::from_secs(60))
+}
+
+/// How long after playback stops the device is closed in the tests of that.
+const IDLE: Duration = Duration::from_millis(100);
+
+/// An engine that closes its device when nothing has played for [`IDLE`].
+fn rig_closing_when_idle() -> Rig {
+    rig_closing_after(Vec::new(), Duration::from_secs(30), IDLE)
+}
+
+fn rig_closing_after(
+    faulty_params: Vec<ParamValue>,
+    decode_limit: Duration,
+    idle_close: Duration,
+) -> Rig {
     let directory = TempDir::new().unwrap();
     let runtime = Arc::new(PluginRuntime::new(wasm_engine::new().unwrap()).unwrap());
     let mut decoders = decoders(&runtime, &directory);
     decoders.times.decode = decode_limit;
     let host = HostHandles::new();
-    let engine = Engine::start(config(&host, &runtime, decoders, faulty_params)).unwrap();
+    let engine =
+        Engine::start(config(&host, &runtime, decoders, faulty_params, idle_close)).unwrap();
     Rig {
         engine,
         host,
@@ -249,6 +283,26 @@ impl Rig {
             .expect("the device is open")
             .problem)(problem);
         self.poll();
+    }
+
+    /// Lets time pass with nothing playing until the engine has closed the
+    /// device.
+    fn idle_until_the_device_is_closed(&mut self) {
+        let deadline = Instant::now() + WAIT;
+        while self.engine.device_is_open() {
+            assert!(Instant::now() < deadline, "the device is still open");
+            std::thread::sleep(Duration::from_millis(5));
+            self.poll();
+        }
+    }
+
+    /// Lets twice the idle period pass.
+    fn idle_for_twice_the_idle_period(&mut self) {
+        let until = Instant::now() + 2 * IDLE;
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            self.poll();
+        }
     }
 
     fn reopened(&self) -> Vec<&EngineEvent> {
@@ -1157,6 +1211,7 @@ fn engine_does_not_start_when_no_device_can_be_opened() {
         &runtime,
         decoders(&runtime, &directory),
         Vec::new(),
+        IDLE,
     ));
 
     assert_eq!(result.err(), Some(DeviceError::NoDevice));
@@ -1183,5 +1238,163 @@ fn tap_holds_the_audio_the_device_was_last_given() {
             &as_f32(&samples[(played - DEVICE_BLOCK) * 2..played * 2])
         ),
         None
+    );
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn device_is_closed_once_the_audio_has_ended_and_the_idle_period_has_passed() {
+    let mut rig = rig_closing_when_idle();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    rig.idle_for_twice_the_idle_period();
+
+    assert_eq!(rig.host.streams.get(), 0);
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn device_of_an_engine_that_has_played_nothing_is_closed_after_the_idle_period() {
+    let mut rig = rig_closing_when_idle();
+
+    rig.idle_for_twice_the_idle_period();
+
+    assert_eq!(rig.host.streams.get(), 0);
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn device_is_closed_once_playback_has_been_stopped_for_the_idle_period() {
+    let mut rig = rig_closing_when_idle();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.stop();
+
+    rig.idle_for_twice_the_idle_period();
+
+    assert_eq!(rig.host.streams.get(), 0);
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn device_stays_open_while_a_track_is_paused_for_longer_than_the_idle_period() {
+    let mut rig = rig_closing_when_idle();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.pause();
+
+    rig.idle_for_twice_the_idle_period();
+
+    assert_eq!(rig.host.streams.get(), 1);
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn track_played_after_the_device_was_closed_reaches_the_device_bit_for_bit() {
+    let mut rig = rig_closing_when_idle();
+    let first = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    rig.engine.play(first);
+    rig.play_to_the_end();
+    rig.idle_until_the_device_is_closed();
+    rig.events.clear();
+    let samples: Vec<i32> = counting(20_000).into_iter().rev().collect();
+    let second = rig.track("b.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(second);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn device_closed_for_being_idle_is_opened_again_without_a_report_of_a_reopened_output() {
+    let mut rig = rig_closing_when_idle();
+    rig.idle_until_the_device_is_closed();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert_eq!(rig.reopened(), Vec::<&EngineEvent>::new());
+}
+
+// nornheim: SOFT-12/AC7
+#[test]
+fn chain_given_before_the_device_was_closed_still_delays_the_position_by_its_latency() {
+    let mut rig = rig_closing_when_idle();
+    let slot = rig.gain_slot(1, 1.0);
+    let update = Box::new(ChainUpdate {
+        entries: vec![UpdateEntry {
+            id: 1,
+            bypassed: false,
+            slot: Some(slot),
+        }],
+    });
+    assert!(rig.engine.set_chain(update).is_ok());
+    rig.idle_until_the_device_is_closed();
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, rig.engine.frames_played() - gain::LATENCY_FRAMES as u64))
+    );
+}
+
+// nornheim: SOFT-17/AC6
+#[test]
+fn device_found_at_another_rate_when_opened_after_being_idle_is_reported_as_changed() {
+    let mut rig = rig_closing_when_idle();
+    rig.idle_until_the_device_is_closed();
+    rig.host.format.set(OutputFormat {
+        sample_rate: 44_100,
+        ..DEVICE_FORMAT
+    });
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+
+    rig.engine.play(track);
+    rig.poll();
+
+    assert_eq!(
+        rig.reopened(),
+        [&EngineEvent::OutputReopened {
+            format: PipelineFormat {
+                sample_rate: 44_100,
+                channels: 2,
+            },
+            format_changed: true,
+        }]
+    );
+}
+
+// nornheim: SOFT-17/AC5
+#[test]
+fn track_played_when_the_device_has_another_rate_starts_once_told_to_carry_on() {
+    let mut rig = rig_closing_when_idle();
+    rig.idle_until_the_device_is_closed();
+    rig.host.format.set(OutputFormat {
+        sample_rate: 44_100,
+        ..DEVICE_FORMAT
+    });
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    rig.engine.play(track);
+    rig.poll();
+
+    rig.engine.carry_on();
+    rig.play_until(|rig| !rig.heard().is_empty());
+
+    assert_eq!(
+        rig.heard()[0],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: 0
+        }
     );
 }

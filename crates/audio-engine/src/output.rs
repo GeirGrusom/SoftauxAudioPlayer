@@ -59,6 +59,7 @@ pub struct OutputControls {
     muted: AtomicBool,
     expecting_audio: AtomicBool,
     paused: AtomicBool,
+    device_closed: AtomicBool,
     /// Frames of the rendered stream before this one are not to be played.
     flush_to: AtomicU64,
     frames_played: AtomicU64,
@@ -73,6 +74,7 @@ impl OutputControls {
             muted: AtomicBool::new(false),
             expecting_audio: AtomicBool::new(true),
             paused: AtomicBool::new(false),
+            device_closed: AtomicBool::new(false),
             flush_to: AtomicU64::new(0),
             frames_played: AtomicU64::new(0),
             frames_consumed: AtomicU64::new(0),
@@ -106,6 +108,16 @@ impl OutputControls {
     /// from the rendered-audio buffer.
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Relaxed);
+    }
+
+    /// Says whether the device stream is closed, as it is a while after
+    /// playback has stopped. Nothing takes rendered audio then.
+    pub fn set_device_closed(&self, closed: bool) {
+        self.device_closed.store(closed, Relaxed);
+    }
+
+    pub fn device_is_closed(&self) -> bool {
+        self.device_closed.load(Relaxed)
     }
 
     /// Says that the frames of the rendered stream before `frame` are not to

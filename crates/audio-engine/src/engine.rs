@@ -32,7 +32,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use softaux_platform::audio_device::{
-    AudioHost, DeviceChoice, DeviceError, DeviceInfo, StreamCallbacks, StreamProblem,
+    AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, OutputBuffer, OutputCallback,
+    OutputFormat, StreamCallbacks, StreamProblem,
 };
 use softaux_plugin_host::decoder::SourceInfo;
 use softaux_plugin_host::decoders::Decoders;
@@ -148,10 +149,58 @@ struct StreamEnds {
     tap: TapReader,
 }
 
-/// What exists for as long as one device stream does: the threads, and the
-/// queues to and from them.
+/// The device callback, lent to a stream. A stream that is closed drops its
+/// callbacks, and this one goes home then, to be lent to the next stream:
+/// the device is closed while nothing plays, and what the callback holds,
+/// its end of the rendered-audio buffer above all, belongs to the pipeline.
+struct Lent {
+    callback: Option<Box<dyn OutputCallback>>,
+    home: Sender<Box<dyn OutputCallback>>,
+}
+
+impl OutputCallback for Lent {
+    fn render(&mut self, buffer: OutputBuffer<'_>, timing: CallbackTiming) {
+        if let Some(callback) = &mut self.callback {
+            callback.render(buffer, timing);
+        }
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if let Some(callback) = self.callback.take() {
+            // Nobody is home once the pipeline has been taken down.
+            let _ = self.home.send(callback);
+        }
+    }
+}
+
+/// Plays silence: the callback of a stream that is about to be closed again.
+struct Silence;
+
+impl OutputCallback for Silence {
+    fn render(&mut self, buffer: OutputBuffer<'_>, _timing: CallbackTiming) {
+        match buffer {
+            OutputBuffer::F32(samples) => samples.fill(0.0),
+            OutputBuffer::I16(samples) => samples.fill(0),
+            OutputBuffer::I32(samples) => samples.fill(0),
+        }
+    }
+}
+
+/// How long a closed stream is given to hand its callback back.
+const HANDED_BACK: Duration = Duration::from_secs(1);
+
+/// What exists for as long as the device keeps its format: the threads, and
+/// the queues to and from them.
 struct Pipeline {
     format: PipelineFormat,
+    /// The format of the device stream the pipeline was built for.
+    device_format: OutputFormat,
+    /// Where the device callback comes back to when its stream is closed.
+    callback_home: Receiver<Box<dyn OutputCallback>>,
+    callback_sender: Sender<Box<dyn OutputCallback>>,
+    problem_sender: Sender<StreamProblem>,
     controls: Arc<OutputControls>,
     status: Arc<RenderStatus>,
     decode_progress: Arc<DecodeProgress>,
@@ -220,6 +269,8 @@ pub struct Engine {
     too_slow: Option<(u64, f32, Instant)>,
     /// When the render thread was last seen to be short of decoded audio.
     starved_at: Option<Instant>,
+    /// Whether something is playing or paused, which keeps the device open.
+    playing: bool,
     /// Playback on hold after the device was reopened.
     held: Option<Held>,
     /// Handed back by a pipeline that has been taken down.
@@ -252,6 +303,7 @@ impl Engine {
             lately_slow_decoder: None,
             too_slow: None,
             starved_at: None,
+            playing: false,
             held: None,
             retired_backlog: Vec::new(),
             pending_events: Vec::new(),
@@ -271,10 +323,13 @@ impl Engine {
 
         let ends: Rc<RefCell<Option<StreamEnds>>> = Rc::new(RefCell::new(None));
         let (problem_sender, problems) = mpsc::channel();
+        let (callback_sender, callback_home) = mpsc::channel();
         let rendered_buffer = self.rendered_buffer;
         let device_format = {
             let controls = Arc::clone(&controls);
             let ends = Rc::clone(&ends);
+            let problem_sender = problem_sender.clone();
+            let home = callback_sender.clone();
             self.device.open(Box::new(move |format| {
                 let frames = rendered_buffer_frames(format.sample_rate, rendered_buffer);
                 let (rendered, consumer) =
@@ -287,16 +342,19 @@ impl Engine {
                     tap,
                 });
                 StreamCallbacks {
-                    render: Box::new(
-                        DeviceCallback::new(
-                            consumer,
-                            producer,
-                            controls,
-                            format.sample_rate,
-                            format.channels,
-                        )
-                        .with_tap(tap_writer),
-                    ),
+                    render: Box::new(Lent {
+                        callback: Some(Box::new(
+                            DeviceCallback::new(
+                                consumer,
+                                producer,
+                                controls,
+                                format.sample_rate,
+                                format.channels,
+                            )
+                            .with_tap(tap_writer),
+                        )),
+                        home,
+                    }),
                     problem: Box::new(move |problem| {
                         let _ = problem_sender.send(problem);
                     }),
@@ -360,6 +418,10 @@ impl Engine {
 
         Ok(Pipeline {
             format,
+            device_format,
+            callback_home,
+            callback_sender,
+            problem_sender,
             controls,
             status,
             decode_progress,
@@ -468,6 +530,47 @@ impl Engine {
         }
     }
 
+    /// Opens the device again after it was closed for having nothing to
+    /// play, for the pipeline as it is. Returns whether that was done: it is
+    /// not when the device cannot be opened or has another format now.
+    fn wake(&mut self) -> bool {
+        let Some(pipeline) = &self.pipeline else {
+            return false;
+        };
+        let Ok(callback) = pipeline.callback_home.recv_timeout(HANDED_BACK) else {
+            return false;
+        };
+        let expected = pipeline.device_format;
+        let home = pipeline.callback_sender.clone();
+        let problem_sender = pipeline.problem_sender.clone();
+        let opened = self.device.open(Box::new(move |format| StreamCallbacks {
+            // A callback made for one format cannot fill the buffers of
+            // another. The stream is closed again by the caller.
+            render: if format == expected {
+                Box::new(Lent {
+                    callback: Some(callback),
+                    home,
+                })
+            } else {
+                Box::new(Silence)
+            },
+            problem: Box::new(move |problem| {
+                let _ = problem_sender.send(problem);
+            }),
+        }));
+        let woken = opened == Ok(expected);
+        if woken {
+            pipeline.controls.set_device_closed(false);
+        }
+        woken
+    }
+
+    /// Whether the device stream is open. It is closed a while after
+    /// playback has stopped and opened again when something is played.
+    pub fn device_is_open(&self) -> bool {
+        self.device.is_open()
+    }
+
     /// The format of the pipeline, which is the output device's.
     /// `None` while no device is open.
     pub fn format(&self) -> Option<PipelineFormat> {
@@ -489,6 +592,18 @@ impl Engine {
     pub fn play(&mut self, track: TrackRequest) {
         self.next = None;
         self.requests.insert(track.id, track.clone());
+        self.playing = true;
+        self.device.playback_started();
+        if self.pipeline.is_some() && !self.device.is_open() && !self.wake() {
+            // The device is not what the pipeline was built for. A new one
+            // is built, and the track is played once its chain is given.
+            self.held = Some(Held {
+                track: Some(track),
+                next: None,
+            });
+            self.reopen();
+            return;
+        }
         self.decode(DecodeCommand::Play(track));
     }
 
@@ -498,6 +613,12 @@ impl Engine {
             self.requests.insert(track.id, track.clone());
         }
         self.next.clone_from(&track);
+        // A track on hold is followed by what is set now.
+        if let Some(held) = &mut self.held
+            && held.track.is_some()
+        {
+            held.next.clone_from(&track);
+        }
         self.decode(DecodeCommand::SetNext(track));
     }
 
@@ -537,6 +658,7 @@ impl Engine {
     /// Stops playback and throws away what is buffered.
     pub fn stop(&mut self) {
         self.next = None;
+        self.playing = false;
         self.decode(DecodeCommand::Stop);
     }
 
@@ -814,8 +936,22 @@ impl Engine {
                 Timed::StreamEnded => {
                     self.audible = None;
                     self.ended = None;
+                    self.playing = false;
                     events.push(EngineEvent::EndOfAudio);
                 }
+            }
+        }
+
+        // With nothing playing the device is closed after a while, and the
+        // render thread, which has nobody to render for, looks up less often.
+        let now = Instant::now();
+        if !self.playing {
+            self.device.playback_stopped(now);
+        }
+        if self.device.is_open() {
+            self.device.tick(now);
+            if !self.device.is_open() {
+                pipeline.controls.set_device_closed(true);
             }
         }
 

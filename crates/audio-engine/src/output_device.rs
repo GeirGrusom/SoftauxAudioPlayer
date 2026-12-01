@@ -39,6 +39,11 @@ impl OutputDevice {
         self.stream.as_ref().map(|stream| stream.format())
     }
 
+    /// Whether a stream is open.
+    pub fn is_open(&self) -> bool {
+        self.stream.is_some()
+    }
+
     /// Opens the device for playback, closing any stream already open.
     /// `make_callback` builds the stream's callbacks for the device's format.
     pub fn open(&mut self, make_callback: MakeCallback) -> Result<OutputFormat, DeviceError> {
