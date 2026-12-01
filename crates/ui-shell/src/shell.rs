@@ -331,6 +331,7 @@ impl Inner {
             reported,
             now.saturating_duration_since(at),
             state.transport.state == PlayState::Playing,
+            state.rate.speed(),
             state.transport.duration,
         );
         let transport = window.global::<ui::Transport>();
@@ -408,6 +409,17 @@ impl Inner {
         let state = self.state.borrow();
         transport.set_volume(state.output.volume);
         transport.set_muted(state.output.muted);
+    }
+
+    /// Shows the tempo and pitch, and whether they can be set.
+    fn show_rate(&self) {
+        let Some(window) = self.window() else { return };
+        let transport = window.global::<ui::Transport>();
+        let state = self.state.borrow();
+        transport.set_tempo(state.rate.tempo);
+        transport.set_pitch(state.rate.pitch);
+        transport.set_rate_available(state.rate.stretcher.is_some());
+        transport.set_rate_in_effect(state.rate.in_effect);
     }
 
     fn show_queue(&self) {
@@ -633,6 +645,18 @@ impl Shell {
             let inner = Rc::clone(&inner);
             move |volume| inner.send(Command::SetVolume(volume))
         });
+        transport.on_set_tempo({
+            let inner = Rc::clone(&inner);
+            move |tempo| inner.send(Command::SetTempo(tempo))
+        });
+        transport.on_set_pitch({
+            let inner = Rc::clone(&inner);
+            move |pitch| inner.send(Command::SetPitch(pitch))
+        });
+        transport.on_reset_rate({
+            let inner = Rc::clone(&inner);
+            move || inner.send(Command::ResetRate)
+        });
         transport.on_toggle_mute({
             let inner = Rc::clone(&inner);
             move || {
@@ -766,6 +790,7 @@ impl Shell {
                 inner.show_queue();
                 inner.show_transport();
                 inner.show_output();
+                inner.show_rate();
                 inner.show_chain();
                 inner.show_visualizers();
                 inner.show_plugins();
@@ -785,9 +810,13 @@ impl Shell {
                 inner.show_details();
             }
             Change::Output(_) => inner.show_output(),
-            // The controls for tempo and pitch come with SOFT-67. Which
-            // stretcher is in use shows in the list of plugins.
-            Change::Rate(_) => inner.show_plugins(),
+            // Which stretcher is in use shows in the list of plugins.
+            Change::Rate(_) => {
+                inner.show_rate();
+                inner.show_plugins();
+                // A stretcher's own settings are part of the rate.
+                inner.show_panel();
+            }
             Change::Notice(notice) => inner.show_notice(notice),
             Change::Chain(_) | Change::Plugins(_) => {
                 inner.show_chain();

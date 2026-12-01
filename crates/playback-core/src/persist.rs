@@ -72,6 +72,8 @@ pub struct SavedPlugins {
     pub chain: Vec<SavedSlot>,
     pub visualizer: Visualizer,
     pub decoders: Vec<DecoderConfig>,
+    /// The values of the stretcher plugins' own parameters.
+    pub stretchers: Vec<PluginSettings>,
     pub presets: Vec<PluginPresets>,
 }
 
@@ -442,6 +444,8 @@ struct PluginsFile {
     slot: Vec<SlotFile>,
     #[serde(default)]
     decoder: Vec<DecoderFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stretcher: Vec<PluginValuesFile>,
     #[serde(default)]
     presets: Vec<PresetsFile>,
 }
@@ -485,6 +489,14 @@ pub fn plugins_to_text(plugins: &SavedPlugins) -> String {
                 plugin: decoder.plugin.clone(),
                 enabled: decoder.enabled,
                 params: values_to_file(&decoder.params),
+            })
+            .collect(),
+        stretcher: plugins
+            .stretchers
+            .iter()
+            .map(|settings| PluginValuesFile {
+                plugin: settings.plugin.clone(),
+                params: values_to_file(&settings.params),
             })
             .collect(),
         presets: plugins
@@ -547,6 +559,14 @@ pub fn plugins_from_text(text: &str) -> Result<SavedPlugins, LoadError> {
                 plugin: decoder.plugin,
                 enabled: decoder.enabled,
                 params: values_from_file(decoder.params),
+            })
+            .collect(),
+        stretchers: file
+            .stretcher
+            .into_iter()
+            .map(|settings| PluginSettings {
+                plugin: settings.plugin,
+                params: values_from_file(settings.params),
             })
             .collect(),
         presets: file
@@ -894,6 +914,10 @@ mod tests {
                 plugin: "com.example.flac".into(),
                 enabled: false,
                 params: Vec::new(),
+            }],
+            stretchers: vec![PluginSettings {
+                plugin: "com.example.stretch".into(),
+                params: vec![("quality".into(), ParamValue::Toggle(true))],
             }],
             presets: vec![PluginPresets {
                 plugin: "com.example.eq".into(),

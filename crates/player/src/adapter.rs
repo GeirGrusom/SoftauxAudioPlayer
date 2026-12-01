@@ -193,11 +193,12 @@ enum Done {
 }
 
 /// Loads a stretcher's package and makes what the engine needs to make
-/// instances of it, with the plugin's parameters at their defaults. Runs on
-/// a thread of its own.
+/// instances of it, with these values of the plugin's own parameters. Runs
+/// on a thread of its own.
 fn stretcher_source(
     installed: &Installed,
     workers: &CompileWorkers,
+    params: Vec<ParamValue>,
 ) -> Result<StretcherSource, String> {
     let limits = PackageLimits::default();
     let (plugin, component) =
@@ -213,7 +214,13 @@ fn stretcher_source(
     Ok(StretcherSource {
         plugin: plugin.manifest.id.clone(),
         component: loaded.component,
-        params: softaux_plugin_host::params::defaults(&plugin.manifest),
+        // Values for another version of the plugin's parameters than the one
+        // installed would not fit it.
+        params: if params.len() == plugin.manifest.params.len() {
+            params
+        } else {
+            softaux_plugin_host::params::defaults(&plugin.manifest)
+        },
         config: Box::new(move || {
             InstanceConfig::for_plugin(&plugin, package.clone(), &MemoryPolicy::default(), &limits)
         }),
@@ -651,7 +658,7 @@ impl EnginePort for EngineAdapter {
         self.engine.set_rate(tempo, pitch);
     }
 
-    fn set_stretcher(&mut self, plugin: Option<&str>) {
+    fn set_stretcher(&mut self, plugin: Option<&str>, params: &[ParamValue]) {
         self.stretcher_choice += 1;
         let installed = plugin
             .and_then(|plugin| self.installed.get(plugin))
@@ -666,10 +673,11 @@ impl EnginePort for EngineAdapter {
         let choice = self.stretcher_choice;
         let workers = Arc::clone(&self.workers);
         let done = self.done_sender.clone();
+        let params = params.to_vec();
         let _loader = thread::Builder::new()
             .name("stretcher".into())
             .spawn(move || {
-                let result = stretcher_source(&installed, &workers).map(Box::new);
+                let result = stretcher_source(&installed, &workers, params).map(Box::new);
                 let _ = done.send(Done::Stretcher {
                     plugin: installed.plugin.manifest.id.clone(),
                     choice,

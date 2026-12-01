@@ -127,6 +127,16 @@ impl Inner {
                     .map(|settings| settings.params.clone())
                     .unwrap_or_default(),
             )),
+            Target::Stretcher(id) => Some((
+                state.plugins.get(id)?.clone(),
+                state
+                    .rate
+                    .settings
+                    .iter()
+                    .find(|settings| settings.plugin == *id)
+                    .map(|settings| settings.params.clone())
+                    .unwrap_or_default(),
+            )),
             Target::Decoder(id) => Some((
                 state.plugins.get(id)?.clone(),
                 state

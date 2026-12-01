@@ -3,12 +3,15 @@
 
 use std::time::Duration;
 
-use crate::core::{Command, RATE_SETTLES, SAVE_DELAY};
+use crate::core::{Command, PluginCommand, RATE_SETTLES, SAVE_DELAY, Target};
 use crate::persist::{
     Saved, SavedFile, SavedRate, SavedSettings, settings_from_text, settings_to_text,
 };
 use crate::ports::{EngineReport, PluginReport};
-use crate::state::{Change, Notice, Origin, PluginInfo, PluginKind, Plugins, Rate};
+use crate::state::{
+    Change, Notice, Origin, Param, ParamKind, ParamValue, PluginInfo, PluginKind, PluginSettings,
+    Plugins, Rate,
+};
 use crate::testing::{Call, Rig, bare, rig, rig_of};
 
 fn stretcher(id: &str, origin: Origin) -> PluginInfo {
@@ -58,7 +61,7 @@ fn rates_given(rig: &Rig) -> Vec<Call> {
 fn stretchers_given(rig: &Rig) -> Vec<Call> {
     rig.calls()
         .into_iter()
-        .filter(|call| matches!(call, Call::SetStretcher(_)))
+        .filter(|call| matches!(call, Call::SetStretcher(..)))
         .collect()
 }
 
@@ -75,6 +78,7 @@ fn rate_of_a_new_core_is_unchanged_and_in_effect_with_no_stretcher() {
             in_effect: true,
             stretcher: None,
             chosen: None,
+            settings: Vec::new(),
         }
     );
 }
@@ -94,6 +98,7 @@ fn tempo_that_is_set_is_published_with_the_stretcher_and_as_in_effect() {
             in_effect: true,
             stretcher: Some("stretch".into()),
             chosen: None,
+            settings: Vec::new(),
         })]
     );
 }
@@ -356,7 +361,7 @@ fn only_stretcher_installed_is_the_one_given_to_the_engine() {
 
     assert_eq!(
         stretchers_given(&rig),
-        [Call::SetStretcher(Some("stretch".into()))]
+        [Call::SetStretcher(Some("stretch".into()), Vec::new())]
     );
 }
 
@@ -394,7 +399,7 @@ fn stretcher_the_listener_chose_is_used_before_one_that_came_with_the_player() {
 
     assert_eq!(
         stretchers_given(&rig),
-        [Call::SetStretcher(Some("theirs".into()))]
+        [Call::SetStretcher(Some("theirs".into()), Vec::new())]
     );
 }
 
@@ -439,7 +444,10 @@ fn stretcher_in_use_that_is_removed_leaves_the_engine_with_none() {
 
     scanned(&mut rig, Vec::new());
 
-    assert_eq!(stretchers_given(&rig), [Call::SetStretcher(None)]);
+    assert_eq!(
+        stretchers_given(&rig),
+        [Call::SetStretcher(None, Vec::new())]
+    );
 }
 
 // nornheim: SOFT-66/AC6
@@ -489,6 +497,7 @@ fn rate_is_published_as_not_in_effect_when_the_stretcher_has_failed() {
             in_effect: false,
             stretcher: Some("stretch".into()),
             chosen: None,
+            settings: Vec::new(),
         })
     );
 }
@@ -573,4 +582,120 @@ fn position_published_while_playing_at_a_tempo_is_the_engines_position_in_the_fi
     rig.advance(Duration::from_millis(10));
 
     assert_eq!(rig.core.state().transport.position, Duration::from_secs(2));
+}
+
+/// A core that has found one stretcher, "stretch", with a switch of its own
+/// that is off unless set.
+fn rig_with_a_stretcher_that_has_a_setting() -> Rig {
+    let mut rig = rig(1);
+    let mut plugin = stretcher("stretch", Origin::Bundled);
+    plugin.params = vec![Param {
+        id: "sharp".into(),
+        name: "Sharp".into(),
+        unit: None,
+        kind: ParamKind::Bool { default: false },
+    }];
+    scanned(&mut rig, vec![plugin]);
+    rig.shared.borrow_mut().calls.clear();
+    rig.published();
+    rig
+}
+
+fn set_sharp(rig: &mut Rig, on: bool) {
+    rig.core.command(Command::Plugin(PluginCommand::SetParam {
+        target: Target::Stretcher("stretch".into()),
+        param: "sharp".into(),
+        value: ParamValue::Toggle(on),
+    }));
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn stretcher_is_given_to_the_engine_with_its_parameters_at_their_defaults() {
+    let mut rig = rig(0);
+    let mut plugin = stretcher("stretch", Origin::Bundled);
+    plugin.params = vec![Param {
+        id: "sharp".into(),
+        name: "Sharp".into(),
+        unit: None,
+        kind: ParamKind::Bool { default: false },
+    }];
+
+    scanned(&mut rig, vec![plugin]);
+
+    assert_eq!(
+        stretchers_given(&rig),
+        [Call::SetStretcher(
+            Some("stretch".into()),
+            vec![ParamValue::Toggle(false)]
+        )]
+    );
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn parameter_of_a_stretcher_that_is_set_is_part_of_the_state() {
+    let mut rig = rig_with_a_stretcher_that_has_a_setting();
+
+    set_sharp(&mut rig, true);
+
+    assert_eq!(
+        rig.core.state().rate.settings,
+        [PluginSettings {
+            plugin: "stretch".into(),
+            params: vec![("sharp".into(), ParamValue::Toggle(true))],
+        }]
+    );
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn parameter_set_on_the_stretcher_in_use_gives_the_engine_the_stretcher_anew_once_it_rests() {
+    let mut rig = rig_with_a_stretcher_that_has_a_setting();
+    set_sharp(&mut rig, true);
+
+    rig.advance(RATE_SETTLES);
+
+    assert_eq!(
+        stretchers_given(&rig),
+        [Call::SetStretcher(
+            Some("stretch".into()),
+            vec![ParamValue::Toggle(true)]
+        )]
+    );
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn parameter_set_on_a_stretcher_is_kept_from_the_engine_until_it_rests() {
+    let mut rig = rig_with_a_stretcher_that_has_a_setting();
+
+    set_sharp(&mut rig, true);
+
+    assert_eq!(stretchers_given(&rig), []);
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn parameters_of_stretchers_are_written_with_the_plugins_once_they_stand_still() {
+    let mut rig = rig_with_a_stretcher_that_has_a_setting();
+    set_sharp(&mut rig, true);
+
+    rig.advance(SAVE_DELAY);
+
+    let text = rig
+        .shared
+        .borrow()
+        .saves
+        .iter()
+        .find(|(file, _)| *file == SavedFile::Plugins)
+        .map(|(_, text)| text.clone())
+        .expect("the plugins were written");
+    assert_eq!(
+        crate::persist::plugins_from_text(&text).unwrap().stretchers,
+        [PluginSettings {
+            plugin: "stretch".into(),
+            params: vec![("sharp".into(), ParamValue::Toggle(true))],
+        }]
+    );
 }

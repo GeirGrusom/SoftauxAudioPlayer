@@ -2,7 +2,7 @@
 
 import { Palette } from "std-widgets.slint";
 import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, ToolButton } from "common.slint";
-import { Transport, TransportBar } from "transport.slint";
+import { Transport, TransportBar, RateBar } from "transport.slint";
 import { QueueView, QueuePane } from "queue.slint";
 import { Notices, NoticeList } from "notices.slint";
 import { FilesView, FilesPane } from "files.slint";
@@ -201,6 +201,62 @@ export component AppWindow inherits Window {
                 checked: Transport.muted;
                 activated => {
                     Transport.toggle-mute();
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: @tr("Faster");
+                shortcut: @keys(Control + Shift + UpArrow);
+                enabled: Transport.rate-available;
+                activated => {
+                    Transport.set-tempo(min(2, round((Transport.tempo + 0.05) * 100) / 100));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Slower");
+                shortcut: @keys(Control + Shift + DownArrow);
+                enabled: Transport.rate-available;
+                activated => {
+                    Transport.set-tempo(max(0.5, round((Transport.tempo - 0.05) * 100) / 100));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Pitch up");
+                shortcut: @keys(Alt + Shift + UpArrow);
+                enabled: Transport.rate-available;
+                activated => {
+                    Transport.set-pitch(min(12, Transport.pitch + 1));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Pitch down");
+                shortcut: @keys(Alt + Shift + DownArrow);
+                enabled: Transport.rate-available;
+                activated => {
+                    Transport.set-pitch(max(-12, Transport.pitch - 1));
+                }
+            }
+
+            MenuItem {
+                title: @tr("Reset tempo and pitch");
+                shortcut: @keys(Control + "0");
+                activated => {
+                    Transport.reset-rate();
+                }
+            }
+
+            MenuItem {
+                title: @tr("Show tempo and pitch");
+                shortcut: @keys(Control + T);
+                checkable: true;
+                checked: Transport.rate-shown;
+                activated => {
+                    Transport.rate-shown = !Transport.rate-shown;
                 }
             }
 
@@ -435,6 +491,8 @@ export component AppWindow inherits Window {
                 if Shell.pane == "settings": SettingsPane { }
             }
         }
+
+        if Transport.rate-shown: RateBar { }
 
         TransportBar { }
     }

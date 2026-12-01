@@ -39,8 +39,9 @@ pub trait EnginePort {
     /// by; 1 is unchanged for both. What is playing carries on from where
     /// it is.
     fn set_rate(&mut self, tempo: f32, pitch: f32);
-    /// Sets the stretcher plugin that changes tempo and pitch, or none.
-    fn set_stretcher(&mut self, plugin: Option<&str>);
+    /// Sets the stretcher plugin that changes tempo and pitch, with the
+    /// values of its own parameters in their order, or none.
+    fn set_stretcher(&mut self, plugin: Option<&str>, params: &[ParamValue]);
     /// Sets the output up: the device, the buffer's length, and how
     /// ReplayGain is applied. What is as it was is left alone.
     fn set_audio(&mut self, audio: &AudioSettings);

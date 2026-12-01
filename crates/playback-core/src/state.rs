@@ -118,6 +118,9 @@ pub struct Rate {
     pub stretcher: Option<String>,
     /// The stretcher the listener chose, when they chose one.
     pub chosen: Option<String>,
+    /// The values of the stretcher plugins' own parameters, for each
+    /// stretcher the listener has changed any of.
+    pub settings: Vec<PluginSettings>,
 }
 
 impl Default for Rate {
@@ -128,6 +131,7 @@ impl Default for Rate {
             in_effect: true,
             stretcher: None,
             chosen: None,
+            settings: Vec::new(),
         }
     }
 }

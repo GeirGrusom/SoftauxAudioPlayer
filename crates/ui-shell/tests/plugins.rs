@@ -431,6 +431,103 @@ fn decoders_with_settings_are_the_ones_listed_as_having_them() {
     assert_eq!(with_settings, ["FLAC"]);
 }
 
+// A stretcher
+
+/// An effect and a stretcher with a setting, the stretcher in use.
+fn with_a_stretcher() -> Rig {
+    let mut state = State {
+        plugins: Plugins {
+            installed: vec![plugin(
+                "eq",
+                "Equalizer",
+                PluginKind::Dsp,
+                Origin::Installed,
+            )],
+            rejected: Vec::new(),
+        },
+        ..playing()
+    };
+    let mut stretcher = plugin(
+        "stretch",
+        "Time stretcher",
+        PluginKind::Stretcher,
+        Origin::Bundled,
+    );
+    stretcher.params = vec![softaux_playback_core::state::Param {
+        id: "sharp".into(),
+        name: "Sharp transients".into(),
+        unit: None,
+        kind: softaux_playback_core::state::ParamKind::Bool { default: false },
+    }];
+    state.plugins.installed.push(stretcher);
+    state.rate.stretcher = Some("stretch".into());
+    let rig = showing(state);
+    rig.activate("Plugins");
+    rig
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn stretcher_is_listed_among_the_effects_by_name() {
+    let rig = with_a_stretcher();
+
+    let effects: Vec<String> = rows(&rig)
+        .iter()
+        .filter(|row| row.r#type == ui::PluginType::Effect)
+        .map(|row| row.name.to_string())
+        .collect();
+    assert_eq!(effects, ["Equalizer", "Time stretcher"]);
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn stretcher_after_an_effect_is_under_the_same_heading() {
+    let rig = with_a_stretcher();
+
+    let headed: Vec<String> = rows(&rig)
+        .iter()
+        .filter(|row| row.first_of_type)
+        .map(|row| row.name.to_string())
+        .collect();
+    assert_eq!(headed, ["Equalizer"]);
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn stretcher_that_is_used_is_listed_as_in_use() {
+    let rig = with_a_stretcher();
+
+    assert_eq!(row(&rig, "Time stretcher").status, ui::PluginStatus::InUse);
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn settings_button_of_a_stretcher_shows_its_panel() {
+    let rig = with_a_stretcher();
+
+    rig.activate("Settings of Time stretcher");
+
+    assert_eq!(panel(&rig).get_title(), "Time stretcher");
+}
+
+// nornheim: SOFT-67/AC7
+#[test]
+fn switch_in_a_stretchers_panel_sets_the_stretchers_parameter() {
+    let rig = with_a_stretcher();
+    rig.activate("Settings of Time stretcher");
+
+    rig.activate("Sharp transients");
+
+    assert_eq!(
+        plugin_commands(&rig),
+        [PluginCommand::SetParam {
+            target: softaux_playback_core::core::Target::Stretcher("stretch".into()),
+            param: "sharp".into(),
+            value: softaux_playback_core::state::ParamValue::Toggle(true),
+        }]
+    );
+}
+
 // Plugin details
 
 fn figures() -> PluginDiagnostics {

@@ -227,6 +227,9 @@ pub struct Core<E, L> {
     rate_set_at: Option<Instant>,
     /// The stretcher failed and is out of use until the rate is set again.
     stretcher_failed: bool,
+    /// The parameters of the stretcher in use were changed, and the engine
+    /// has not been given them yet.
+    stretcher_params_changed: bool,
     /// True from a seek until the engine reports that the track is heard
     /// from the new position. Until then the engine's position is still
     /// that of the audio before the seek, and is not published.
@@ -282,6 +285,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             resume_at: None,
             rate_set_at: None,
             stretcher_failed: false,
+            stretcher_params_changed: false,
             seek_pending: false,
             pending_start: None,
             startup_notices: Vec::new(),
@@ -338,7 +342,12 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn publish(&mut self, change: Change) {
         // What is published is what is saved.
         match &change {
-            Change::Output(_) | Change::Rate(_) | Change::Settings(_) | Change::Audio(_) => {
+            // The stretchers' own settings are kept with the other plugins'.
+            Change::Rate(_) => {
+                self.mark_dirty(SavedFile::Settings);
+                self.mark_dirty(SavedFile::Plugins);
+            }
+            Change::Output(_) | Change::Settings(_) | Change::Audio(_) => {
                 self.mark_dirty(SavedFile::Settings);
             }
             Change::Queue(_) => self.mark_dirty(SavedFile::Queue),
@@ -405,8 +414,34 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             .is_some_and(|set| (self.clock)().duration_since(set) >= RATE_SETTLES)
         {
             self.rate_set_at = None;
+            if std::mem::take(&mut self.stretcher_params_changed) {
+                self.give_stretcher();
+            }
             let rate = &self.state.rate;
             self.engine.set_rate(rate.tempo, rate.pitch_factor());
+        }
+    }
+
+    /// Notes that a parameter of the stretcher in use was changed. The
+    /// engine is given the stretcher anew once the controls stand still.
+    pub(crate) fn stretcher_params_set(&mut self) {
+        self.stretcher_params_changed = true;
+        self.rate_was_set();
+    }
+
+    /// Gives the engine the stretcher in use with the values of its own
+    /// parameters, or none.
+    fn give_stretcher(&mut self) {
+        let chosen = self.state.rate.stretcher.clone().and_then(|id| {
+            let (plugin, stored) = self.target_values(&Target::Stretcher(id.clone()))?;
+            Some((
+                id,
+                softaux_plugin_host::params::in_order(&plugin.params, &stored),
+            ))
+        });
+        match chosen {
+            Some((id, params)) => self.engine.set_stretcher(Some(&id), &params),
+            None => self.engine.set_stretcher(None, &[]),
         }
     }
 
@@ -433,8 +468,8 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             .map(|plugin| plugin.id.clone());
         if picked != self.state.rate.stretcher {
             self.stretcher_failed = false;
-            self.engine.set_stretcher(picked.as_deref());
             self.update_rate(|rate| rate.stretcher = picked);
+            self.give_stretcher();
         }
     }
 

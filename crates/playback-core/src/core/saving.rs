@@ -63,6 +63,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     .collect(),
                 visualizer: state.visualizer.clone(),
                 decoders: state.decoders.clone(),
+                stretchers: state.rate.settings.clone(),
                 presets: state.presets.clone(),
             }),
             SavedFile::Queue => queue_to_text(&SavedQueue {
@@ -211,6 +212,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             }
             self.state.visualizer = plugins.visualizer;
             self.state.decoders = plugins.decoders;
+            self.state.rate.settings = plugins.stretchers;
             self.state.presets = plugins.presets;
         }
 

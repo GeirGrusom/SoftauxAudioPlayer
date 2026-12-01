@@ -162,6 +162,8 @@ export component ToolButton inherits Rectangle {
 // reported when it is let go.
 export component ValueBar inherits Rectangle {
     in property <float> value;
+    // The least the value can be.
+    in property <float> minimum: 0;
     in property <float> maximum: 1;
     // How far an arrow key moves the value.
     in property <float> step: 0.05;
@@ -174,7 +176,7 @@ export component ValueBar inherits Rectangle {
     out property <bool> held: touch.pressed;
     callback moved(float);
 
-    property <float> shown: held ? pointed : min(max(value, 0), maximum);
+    property <float> shown: held ? pointed : min(max(value, minimum), maximum);
     property <float> pointed: 0;
 
     height: 20px;
@@ -185,14 +187,14 @@ export component ValueBar inherits Rectangle {
     accessible-enabled: enabled;
     accessible-label: label;
     accessible-value: value-text;
-    accessible-value-minimum: 0;
+    accessible-value-minimum: minimum;
     accessible-value-maximum: maximum;
     accessible-value-step: step;
     accessible-action-increment => {
         root.moved(min(value + step, maximum));
     }
     accessible-action-decrement => {
-        root.moved(max(value - step, 0));
+        root.moved(max(value - step, minimum));
     }
 
     scope := FocusScope {
@@ -203,7 +205,7 @@ export component ValueBar inherits Rectangle {
                 return accept;
             }
             if event.text == Key.LeftArrow {
-                root.moved(max(value - step, 0));
+                root.moved(max(value - step, minimum));
                 return accept;
             }
             return reject;
@@ -213,7 +215,7 @@ export component ValueBar inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         function at(x: length) -> float {
-            return min(max(x / self.width, 0), 1) * maximum;
+            return minimum + min(max(x / self.width, 0), 1) * (maximum - minimum);
         }
         pointer-event(event) => {
             if event.kind == PointerEventKind.down {
@@ -241,14 +243,14 @@ export component ValueBar inherits Rectangle {
         background: Palette.border;
         Rectangle {
             x: 0;
-            width: maximum > 0 ? parent.width * shown / maximum : 0;
+            width: maximum > minimum ? parent.width * (shown - minimum) / (maximum - minimum) : 0;
             border-radius: 2px;
             background: Palette.accent-background;
         }
     }
 
     Rectangle {
-        x: (maximum > 0 ? (parent.width - self.width) * shown / maximum : 0);
+        x: (maximum > minimum ? (parent.width - self.width) * (shown - minimum) / (maximum - minimum) : 0);
         y: (parent.height - self.height) / 2;
         width: 12px;
         height: 12px;
