@@ -5,7 +5,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { ToolButton } from "common.slint";
 import { Panel, ParamPanel } from "panel.slint";
 
-export enum PluginType { decoder, effect, visualizer }
+export enum PluginType { decoder, effect, visualizer, stretcher }
 
 export enum PluginStatus { in-use, not-in-use, enabled, disabled, switched-off }
 
@@ -82,7 +82,8 @@ export global PluginsView {
     pure public function heading(type: PluginType) -> string {
         type == PluginType.decoder ? @tr("Decoders")
             : type == PluginType.effect ? @tr("Effects")
-            : @tr("Visualizers")
+            : type == PluginType.visualizer ? @tr("Visualizers")
+            : @tr("Stretchers")
     }
 
     pure public function status-text(row: PluginRow) -> string {

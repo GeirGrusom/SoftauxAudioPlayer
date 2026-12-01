@@ -14,6 +14,8 @@ with the player, are developed in their own projects.
 | `pcm-decoder` | Decoder | Uncompressed audio in a made-up container (SXPCM) with tags, a picture, a known length and exact seeking |
 | `tone-decoder` | Decoder | Synthesizes a tone at the output rate (SXTONE): no length, no seeking, several subsongs. Stands in for MIDI and tracker module players |
 | `faulty-decoder` | Decoder | Decodes one second of a constant value, or misbehaves: open fails, error or trap or hang mid-track, malformed block, too many frames, slower than real time |
+| `stretcher` | Stretcher | Changes the tempo by repeating frames or leaving them out, so that its output can be worked out exactly. Leaves the pitch alone |
+| `stretcher-extra-import` | Stretcher | Imports a WASI interface, which is outside its world. The player must refuse it |
 
 There is no visualizer fixture yet. It needs the GPU interface, which is a
 placeholder until SOFT-27.

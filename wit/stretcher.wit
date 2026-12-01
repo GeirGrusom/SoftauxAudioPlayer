@@ -1,0 +1,67 @@
+package softaux:plugin@0.1.0;
+
+/// A stretcher: changes how fast audio plays without changing its pitch, and
+/// its pitch without changing how fast it plays. The one kind of plugin that
+/// gives back another number of frames than it is given.
+///
+/// The player calls it where audio is decoded, well ahead of the listener,
+/// and not on the thread that feeds the device. It may allocate, and it may
+/// hold audio back for as long as its method needs.
+interface stretcher {
+    use types.{param-value, plugin-error};
+
+    record stretch-config {
+        sample-rate: u32,
+        channels: u32,
+        /// No block passed to `process` will have more frames than this.
+        max-block-frames: u32,
+    }
+
+    /// What the listener has set. It comes with every call and may differ
+    /// from one call to the next.
+    record rate {
+        /// How fast the audio is to play: 1 is unchanged, 2 is twice as fast,
+        /// which gives half as many frames out as in.
+        tempo: f32,
+        /// What every frequency is multiplied by: 1 is unchanged, 2 is an
+        /// octave up.
+        pitch: f32,
+    }
+
+    record stretched {
+        /// The frames that are ready, channel after channel: all frames of
+        /// channel 0, then all frames of channel 1, and so on. Any number of
+        /// frames, none included.
+        samples: list<f32>,
+        /// Where in the input the first of these frames is from: frames of
+        /// input counted since `prepare` or the last `reset`. It never goes
+        /// backwards and is never beyond the input given so far. The player
+        /// finds the listener's place in a file from it.
+        position: f64,
+    }
+
+    /// Allocate everything needed for this configuration.
+    /// `params` holds the current value of every parameter, in manifest order.
+    prepare: func(config: stretch-config, params: list<param-value>) -> result<_, plugin-error>;
+
+    /// Takes a block of input, laid out as `stretched.samples` is, and
+    /// returns the output that is ready. Over any stretch at one rate, the
+    /// frames returned are the frames given divided by the tempo.
+    process: func(samples: list<f32>, rate: rate) -> result<stretched, plugin-error>;
+
+    /// Returns output still held back, when no more input is coming. The
+    /// player calls it until it returns no frames.
+    drain: func(rate: rate) -> result<stretched, plugin-error>;
+
+    /// Forgets everything taken in, as after a seek. The next input is
+    /// counted from 0.
+    reset: func();
+
+    /// Sets one of the plugin's own parameters, by its index in the manifest.
+    set-param: func(param: u32, value: param-value);
+}
+
+world stretcher-plugin {
+    import host;
+    export stretcher;
+}

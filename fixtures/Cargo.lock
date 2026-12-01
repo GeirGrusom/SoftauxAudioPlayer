@@ -70,6 +70,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fixture-stretcher"
+version = "0.0.0"
+dependencies = [
+ "softaux-fixture-model",
+ "wit-bindgen",
+]
+
+[[package]]
+name = "fixture-stretcher-extra-import"
+version = "0.0.0"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "fixture-tone-decoder"
 version = "0.0.0"
 dependencies = [

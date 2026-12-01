@@ -10,6 +10,7 @@ pub mod faulty_decoder;
 pub mod faulty_dsp;
 pub mod gain;
 pub mod host_calls;
+pub mod stretcher;
 pub mod sxpcm;
 pub mod sxtone;
 pub mod visualizer;
