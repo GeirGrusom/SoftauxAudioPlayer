@@ -88,6 +88,7 @@ pub enum NoticeKind {
     StoppedAfterFailures,
     DropoutSlot,
     DropoutDecoder,
+    DropoutStretcher,
     DropoutSystem,
     PluginSwitchedOff,
     NoFormats,
@@ -154,6 +155,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
         Notice::Dropout(DropoutCause::Decoder(decoder)) => view(
             NoticeKind::DropoutDecoder,
             plugin_name(state, decoder),
+            String::new(),
+            NoticeTarget::Plugins,
+        ),
+        Notice::Dropout(DropoutCause::Stretcher(stretcher)) => view(
+            NoticeKind::DropoutStretcher,
+            plugin_name(state, stretcher),
             String::new(),
             NoticeTarget::Plugins,
         ),
@@ -375,6 +382,19 @@ mod tests {
         assert_eq!(
             (view.kind, view.subject.as_str()),
             (NoticeKind::DropoutDecoder, "org.example.slow")
+        );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn notice_of_a_dropout_put_down_to_a_stretcher_names_the_stretcher() {
+        let notice = Notice::Dropout(DropoutCause::Stretcher("org.example.stretch".into()));
+
+        let view = notice_view(&notice, &State::default());
+
+        assert_eq!(
+            (view.kind, view.subject.as_str()),
+            (NoticeKind::DropoutStretcher, "org.example.stretch")
         );
     }
 }

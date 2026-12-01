@@ -30,7 +30,9 @@ use softaux_plugin_host::package::{PACKAGE_EXTENSION, PackageLimits};
 use softaux_plugin_host::sandbox::{InstanceConfig, PluginRuntime};
 use softaux_plugin_host::stretcher::StretcherTimeLimits;
 use softaux_test_fixtures::Fixture;
-use softaux_test_fixtures::model::{faulty_decoder, gain, stretcher, sxpcm, sxtone};
+use softaux_test_fixtures::model::{
+    faulty_decoder, faulty_stretcher, gain, stretcher, sxpcm, sxtone,
+};
 use tempfile::TempDir;
 use wasmtime::component::Component;
 
@@ -397,6 +399,44 @@ impl Rig {
             params: vec![ParamValue::Integer(hold)],
             times: StretcherTimeLimits::default(),
         }));
+    }
+
+    /// Has the engine use the faulty stretcher fixture, which does what
+    /// `mode` says once it has taken `good_frames` frames of input.
+    fn use_the_faulty_stretcher(
+        &mut self,
+        mode: faulty_stretcher::Mode,
+        work: i32,
+        good_frames: i32,
+    ) {
+        self.engine.set_stretcher(Some(StretcherSource {
+            plugin: Fixture::FaultyStretcher.id().to_owned(),
+            component: Component::new(self.runtime.engine(), Fixture::FaultyStretcher.component())
+                .unwrap(),
+            config: Box::new(|| InstanceConfig {
+                kind: PluginKind::Stretcher,
+                plugin: Some(Fixture::FaultyStretcher.id().to_owned()),
+                memory_ceiling: 64 * 1024 * 1024,
+                assets: Assets::none(),
+            }),
+            params: vec![
+                ParamValue::Choice(mode.choice()),
+                ParamValue::Integer(work),
+                ParamValue::Integer(good_frames),
+            ],
+            times: StretcherTimeLimits {
+                process: Duration::from_secs(120),
+                ..StretcherTimeLimits::default()
+            },
+        }));
+    }
+
+    /// The failures of the stretcher the engine has reported.
+    fn stretcher_failures(&self) -> Vec<&EngineEvent> {
+        self.events
+            .iter()
+            .filter(|event| matches!(event, EngineEvent::StretcherFailed { .. }))
+            .collect()
     }
 
     fn gain_slot(&self, id: u64, gain: f32) -> Box<PreparedSlot> {
@@ -1759,5 +1799,210 @@ fn rate_that_is_already_set_leaves_what_is_playing_as_it_is() {
             },
             EngineEvent::EndOfAudio,
         ]
+    );
+}
+
+// nornheim: SOFT-65/AC3
+#[test]
+fn stretcher_that_breaks_its_contract_is_reported_with_its_plugin_and_the_reason() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::PositionBeyond, 0, 0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(4_096)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.stretcher_failures(),
+        [&EngineEvent::StretcherFailed {
+            plugin: Fixture::FaultyStretcher.id().to_owned(),
+            reason: format!(
+                "the stretcher returned a malformed block: a position of {}, when it has been given 4096 frames of input",
+                4096.0 + faulty_stretcher::BEYOND_BY
+            ),
+        }]
+    );
+}
+
+// nornheim: SOFT-65/AC1
+#[test]
+fn playback_goes_on_unstretched_from_the_place_in_the_file_where_the_stretcher_trapped() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 8_192);
+    rig.engine.set_rate(2.0, 1.0);
+    let samples = counting(30_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    // The first 8192 frames at double tempo, then the file as it is.
+    let all = as_f32(&samples);
+    let expected = [stretched(&all[..8_192 * 2], 2.0), all[8_192 * 2..].to_vec()].concat();
+    assert_eq!(first_difference(&played, &expected), None);
+}
+
+// nornheim: SOFT-65/AC1
+#[test]
+fn track_is_reported_as_going_on_from_the_place_where_the_stretcher_failed() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 8_192);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(30_000)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 8_192
+            },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+// nornheim: SOFT-65/AC1
+#[test]
+fn position_after_the_stretcher_failed_moves_at_the_files_own_tempo() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 8_192);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    rig.play_frames(3_000);
+
+    // 8192 frames of the file were heard in 4096 frames; the rest one for
+    // one.
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, 8_192 + rig.engine.frames_played() - 4_096))
+    );
+}
+
+// nornheim: SOFT-65/AC4
+#[test]
+fn rate_is_not_in_effect_once_the_stretcher_has_failed() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert!(!rig.engine.rate_in_effect());
+}
+
+// nornheim: SOFT-65/AC4
+#[test]
+fn rate_set_with_a_stretcher_that_works_is_in_effect() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    assert!(rig.engine.rate_in_effect());
+}
+
+// nornheim: SOFT-65/AC4
+#[test]
+fn rate_set_without_a_stretcher_is_not_in_effect() {
+    let mut rig = rig();
+
+    rig.engine.set_rate(2.0, 1.0);
+
+    assert!(!rig.engine.rate_in_effect());
+}
+
+// nornheim: SOFT-65/AC4
+#[test]
+fn rate_set_again_after_the_stretcher_failed_is_in_effect_until_it_fails_again() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    rig.engine.play(track);
+    rig.play_to_the_end();
+
+    rig.engine.set_rate(2.0, 1.0);
+
+    assert!(rig.engine.rate_in_effect());
+}
+
+// nornheim: SOFT-65/AC6
+#[test]
+fn track_played_after_the_stretcher_failed_reaches_the_device_bit_for_bit() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Trap, 0, 0);
+    rig.engine.set_rate(2.0, 1.0);
+    let first = rig.track("a.sxpcm", &pcm(RATE, &counting(10_000)));
+    rig.engine.play(first);
+    rig.play_to_the_end();
+    rig.events.clear();
+    let samples: Vec<i32> = counting(20_000).into_iter().rev().collect();
+    let second = rig.track("b.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(second);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// nornheim: SOFT-65/AC5
+#[test]
+fn underrun_while_a_slow_stretcher_is_behind_is_put_down_to_that_stretcher() {
+    let mut rig = rig();
+    rig.use_the_faulty_stretcher(faulty_stretcher::Mode::Slow, 60_000, 0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track(
+        "a.sxtone",
+        &sxtone::write_file(&[sxtone::Subsong {
+            period_at_48k: 96,
+            amplitude: 0.5,
+        }]),
+    );
+    rig.engine.play(track);
+
+    // The device takes audio as fast as it is given any, which a stretcher
+    // slower than real time cannot keep up with.
+    let deadline = Instant::now() + WAIT;
+    let cause = loop {
+        assert!(
+            Instant::now() < deadline,
+            "no underrun; events: {:?}",
+            rig.events
+        );
+        rig.device_takes_a_block();
+        let blamed_on_a_stretcher = rig.events.iter().rev().find_map(|event| match event {
+            EngineEvent::Underrun { cause } if matches!(cause, UnderrunCause::Stretcher { .. }) => {
+                Some(cause.clone())
+            }
+            _ => None,
+        });
+        if let Some(cause) = blamed_on_a_stretcher {
+            break cause;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+
+    assert_eq!(
+        cause,
+        UnderrunCause::Stretcher {
+            plugin: Fixture::FaultyStretcher.id().to_owned()
+        }
     );
 }

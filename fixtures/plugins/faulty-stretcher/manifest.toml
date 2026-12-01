@@ -5,7 +5,7 @@ version = "0.0.0"
 kind = "stretcher"
 api = "0.1"
 author = "Softaux"
-description = "Test fixture. Passes audio through, or misbehaves in the way its mode parameter selects."
+description = "Test fixture. Stretches as the stretcher fixture does, or misbehaves in the way its mode parameter selects."
 
 [limits]
 memory_mib = 16
@@ -23,4 +23,12 @@ name = "Work per frame in slow mode"
 type = "int"
 min = 0
 max = 1000000
+default = 0
+
+[[param]]
+id = "good-frames"
+name = "Frames of input taken before misbehaving"
+type = "int"
+min = 0
+max = 100000000
 default = 0

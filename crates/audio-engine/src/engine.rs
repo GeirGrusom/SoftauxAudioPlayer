@@ -39,6 +39,7 @@ use softaux_plugin_host::decoder::SourceInfo;
 use softaux_plugin_host::decoders::Decoders;
 use softaux_plugin_host::dsp::ParamChange;
 use softaux_plugin_host::sandbox::{Failure, PluginRuntime};
+use softaux_plugin_host::stretcher::StretchError;
 
 use crate::attribution::{UnderrunCause, UnderrunEvidence, attribute};
 use crate::chain::{ChainEvent, ChainUpdate, Retired, SwitchOffReason};
@@ -51,7 +52,7 @@ use crate::output::{
 };
 use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
-use crate::stretch::{SharedStretch, StretchSettings, StretcherSource, Tempo};
+use crate::stretch::{SharedStretch, StageError, StretchSettings, StretcherSource, Tempo};
 use crate::tap::{TapReader, tap};
 
 /// How much decoded audio is kept ahead of the render thread.
@@ -209,6 +210,7 @@ struct Pipeline {
     controls: Arc<OutputControls>,
     status: Arc<RenderStatus>,
     decode_progress: Arc<DecodeProgress>,
+    stretch_progress: Arc<DecodeProgress>,
     decode_commands: Sender<DecodeCommand>,
     decode_events: Receiver<DecodeEvent>,
     render_commands: rtrb::Producer<RenderCommand>,
@@ -272,6 +274,9 @@ pub struct Engine {
     /// The slot last taken out of the chain for being too slow, with the
     /// share of real time it took and when it was taken out.
     too_slow: Option<(u64, f32, Instant)>,
+    /// The stretcher last found to make audio more slowly than it plays, and
+    /// when. The buffer it starved takes a while to fill again.
+    lately_slow_stretcher: Option<(String, Instant)>,
     /// When the render thread was last seen to be short of decoded audio.
     starved_at: Option<Instant>,
     /// The tempo and pitch the listener has set and the stretcher for them,
@@ -310,6 +315,7 @@ impl Engine {
             slow_decoders: HashMap::new(),
             lately_slow_decoder: None,
             too_slow: None,
+            lately_slow_stretcher: None,
             starved_at: None,
             stretch: SharedStretch::default(),
             playing: false,
@@ -413,8 +419,10 @@ impl Engine {
             output: Arc::clone(&controls),
         });
         let decode_progress = Arc::new(DecodeProgress::default());
+        let stretch_progress = Arc::new(DecodeProgress::default());
         let decode_thread = decode::spawn(DecodeSetup {
             progress: Arc::clone(&decode_progress),
+            stretch_progress: Arc::clone(&stretch_progress),
             runtime: Arc::clone(&self.runtime),
             decoders: Arc::clone(&self.decoders),
             params: Arc::clone(&self.decoder_params),
@@ -435,6 +443,7 @@ impl Engine {
             controls,
             status,
             decode_progress,
+            stretch_progress,
             decode_commands,
             decode_events,
             render_commands,
@@ -653,7 +662,11 @@ impl Engine {
     /// Sets the stretcher plugin that changes tempo and pitch, or none.
     /// Without one, audio plays as it is whatever the rate is set to.
     pub fn set_stretcher(&mut self, source: Option<StretcherSource>) {
-        self.stretch_settings().source = source.map(Arc::new);
+        {
+            let mut settings = self.stretch_settings();
+            settings.source = source.map(Arc::new);
+            settings.failed = false;
+        }
         self.start_again_where_it_is();
     }
 
@@ -664,11 +677,13 @@ impl Engine {
     pub fn set_rate(&mut self, tempo: f32, pitch: f32) {
         {
             let mut settings = self.stretch_settings();
-            if settings.tempo == tempo && settings.pitch == pitch {
+            // A rate set again after the stretcher failed is another try.
+            if settings.tempo == tempo && settings.pitch == pitch && !settings.failed {
                 return;
             }
             settings.tempo = tempo;
             settings.pitch = pitch;
+            settings.failed = false;
         }
         self.start_again_where_it_is();
     }
@@ -677,6 +692,15 @@ impl Engine {
     pub fn rate(&self) -> (f32, f32) {
         let settings = self.stretch_settings();
         (settings.tempo, settings.pitch)
+    }
+
+    /// Whether what plays is at the tempo and pitch that are set: they are
+    /// unchanged, or there is a stretcher and it has not failed. A stretcher
+    /// that failed stays out of use until the rate or the stretcher is set
+    /// again.
+    pub fn rate_in_effect(&self) -> bool {
+        let settings = self.stretch_settings();
+        !settings.changed() || settings.wanted()
     }
 
     fn stretch_settings(&self) -> std::sync::MutexGuard<'_, StretchSettings> {
@@ -852,7 +876,18 @@ impl Engine {
                     failure,
                 }),
                 DecodeEvent::TrackDecoded { .. } => {}
+                DecodeEvent::StretcherSlow { plugin, .. } => {
+                    self.lately_slow_stretcher = Some((plugin, Instant::now()));
+                }
                 DecodeEvent::StretcherFailed { plugin, error } => {
+                    // A call that ran to its time limit kept the audio
+                    // waiting for as long.
+                    if matches!(
+                        error,
+                        StageError::Stretch(StretchError::Failed(Failure::TimeLimit { .. }))
+                    ) {
+                        self.lately_slow_stretcher = Some((plugin.clone(), Instant::now()));
+                    }
                     events.push(EngineEvent::StretcherFailed {
                         plugin,
                         reason: error.to_string(),
@@ -910,6 +945,15 @@ impl Engine {
         // The decoder being run may be too slow without having been
         // reported so yet: hung in a call, or only just started.
         let behind = pipeline.decode_progress.slow_decoder();
+        // The same goes for the stretcher.
+        if let Some(plugin) = pipeline.stretch_progress.behind() {
+            self.lately_slow_stretcher = Some((plugin, Instant::now()));
+        }
+        let slow_stretcher = self
+            .lately_slow_stretcher
+            .as_ref()
+            .filter(|(_, when)| when.elapsed() < REFILL_TIME)
+            .map(|(plugin, _)| plugin.as_str());
         let lately_slow = self
             .lately_slow_decoder
             .as_ref()
@@ -938,6 +982,7 @@ impl Engine {
                             .or(lately_slow)
                             .or(behind.as_ref())
                             .map(String::as_str),
+                        slow_stretcher,
                         lately_too_slow,
                     }),
                 },

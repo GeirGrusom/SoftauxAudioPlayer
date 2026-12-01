@@ -422,6 +422,7 @@ impl Inner {
                 NoticeKind::StoppedAfterFailures => ui::NoticeKind::StoppedAfterFailures,
                 NoticeKind::DropoutSlot => ui::NoticeKind::DropoutSlot,
                 NoticeKind::DropoutDecoder => ui::NoticeKind::DropoutDecoder,
+                NoticeKind::DropoutStretcher => ui::NoticeKind::DropoutStretcher,
                 NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
                 NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
                 NoticeKind::VisualizerStopped => ui::NoticeKind::VisualizerStopped,

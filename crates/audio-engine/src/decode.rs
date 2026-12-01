@@ -113,6 +113,13 @@ pub enum DecodeEvent {
     /// The stretcher could not be prepared or broke its contract, and is no
     /// longer used. What follows is not stretched.
     StretcherFailed { plugin: String, error: StageError },
+    /// The stretcher makes audio more slowly than it plays, and the
+    /// decoded-audio buffer has run empty because of it.
+    StretcherSlow {
+        plugin: String,
+        /// Audio made per unit of time spent stretching.
+        speed: f32,
+    },
     /// A track's decoder produces audio more slowly than it plays, and the
     /// decoded-audio buffer has run empty because of it.
     DecoderSlow {
@@ -242,6 +249,13 @@ impl DecodeProgress {
     /// no audio in hand, and the output runs dry long before such a decoder
     /// has fallen far behind.
     pub fn slow_decoder(&self) -> Option<String> {
+        self.behind()
+    }
+
+    /// The plugin being run, when it is what audio is being waited for. The
+    /// same account is kept of the stretcher as of the decoder, and this is
+    /// the judgement of either: see [`DecodeProgress::slow_decoder`].
+    pub fn behind(&self) -> Option<String> {
         let decoder = self.decoder.lock().ok()?.clone()?;
         let now = Self::micros(self.since.elapsed()) + 1;
         let in_call = match self.call_began.load(Relaxed) {
@@ -266,6 +280,9 @@ impl DecodeProgress {
 pub struct DecodeSetup {
     /// Where the thread says how the decoder it runs is doing.
     pub progress: Arc<DecodeProgress>,
+    /// Where it says how the stretcher is doing, while there is one: the
+    /// time spent in it against the audio it has made.
+    pub stretch_progress: Arc<DecodeProgress>,
     pub runtime: Arc<PluginRuntime>,
     pub decoders: Arc<RwLock<Decoders>>,
     pub params: DecoderParams,
@@ -300,6 +317,9 @@ struct Open {
     /// Where in the track its first decoded frame is, in frames at the
     /// pipeline's rate.
     start_position: u64,
+    /// Frames of the track, in the pipeline format, that have been given to
+    /// the stretcher.
+    converted_frames: u64,
     /// Time spent inside the decoder, and the audio it produced in that time.
     decode_time: Duration,
     audio_time: Duration,
@@ -320,6 +340,8 @@ struct Worker {
     stage: Option<Stage>,
     /// Converted audio on its way into the stretcher.
     converted: Vec<f32>,
+    /// The stretcher has been reported as slower than real time.
+    stretcher_slow_reported: bool,
     /// Audio waiting for room in the decoded-audio buffer.
     pending: Vec<f32>,
     /// How much of `pending` has been written.
@@ -348,6 +370,7 @@ impl Worker {
             next_request: None,
             stage: None,
             converted: Vec::new(),
+            stretcher_slow_reported: false,
             pending: Vec::new(),
             pending_written: 0,
             frames_written: 0,
@@ -474,6 +497,7 @@ impl Worker {
                     start_position,
                     decoder: source.decoder,
                     instance: source.instance,
+                    converted_frames: 0,
                     decode_time: Duration::ZERO,
                     audio_time: Duration::ZERO,
                     slow_reported: false,
@@ -559,11 +583,21 @@ impl Worker {
     }
 
     /// Takes the stretcher out of use after it failed, and says so. The
-    /// marks it had not placed are placed where the audio in hand ends.
+    /// marks it had not placed are placed where the audio in hand ends, and
+    /// the track being decoded is marked as going on from there at the
+    /// file's own tempo: what follows is not stretched, and the listener's
+    /// place in the file is counted accordingly. The stretcher stays out of
+    /// use until the listener sets the rate or the stretcher again.
     fn stage_failed(&mut self, error: StageError) {
         let Some(mut stage) = self.stage.take() else {
             return;
         };
+        self.setup.stretch_progress.track_closed();
+        self.setup
+            .stretch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .failed = true;
         let mut markers = Vec::new();
         // The stretcher is not used again, so whether it can still be reset
         // makes no difference.
@@ -571,10 +605,42 @@ impl Worker {
         for marker in markers {
             self.marker(marker);
         }
+        if let Some(open) = &self.current {
+            let marker = StreamMarker::TrackStart {
+                at_frame: self.stream_end(),
+                track: open.track,
+                position: open.start_position + open.converted_frames,
+                tempo: Tempo::UNCHANGED,
+            };
+            self.marker(marker);
+        }
         self.event(DecodeEvent::StretcherFailed {
             plugin: stage.plugin().to_owned(),
             error,
         });
+    }
+
+    /// Tells what the stretcher has spent and made, and reports it as slow
+    /// when it makes audio more slowly than it plays and the reader has
+    /// emptied the decoded-audio buffer.
+    fn judge_stretcher(&mut self) {
+        let Some(stage) = &self.stage else {
+            return;
+        };
+        let (spent, made) = (stage.spent(), stage.made());
+        self.setup.stretch_progress.call_ended(spent, made);
+        let buffer_empty = self.setup.decoded.slots() == self.setup.decoded.buffer().capacity();
+        if made >= SPEED_JUDGED_AFTER
+            && spent > made
+            && buffer_empty
+            && !self.stretcher_slow_reported
+        {
+            self.stretcher_slow_reported = true;
+            self.event(DecodeEvent::StretcherSlow {
+                plugin: stage.plugin().to_owned(),
+                speed: made.as_secs_f32() / spent.as_secs_f32(),
+            });
+        }
     }
 
     /// Has the stretcher give up the audio it holds, at the end of the
@@ -587,12 +653,18 @@ impl Worker {
             + ((self.pending.len() - self.pending_written)
                 / usize::from(self.setup.format.channels.max(1))) as u64;
         let mut markers = Vec::new();
+        self.setup.stretch_progress.call_begins();
         let drained = stage.drain(&mut self.pending, stream_end, &mut markers);
         for marker in markers {
             self.marker(marker);
         }
-        if let Err(error) = drained {
-            self.stage_failed(error.into());
+        match drained {
+            // Drained, the stretcher starts afresh, and so does its account.
+            Ok(()) => self
+                .setup
+                .stretch_progress
+                .call_ended(Duration::ZERO, Duration::ZERO),
+            Err(error) => self.stage_failed(error.into()),
         }
     }
 
@@ -605,10 +677,13 @@ impl Worker {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        self.stretcher_slow_reported = false;
         let Some(source) = settings.source.clone().filter(|_| settings.wanted()) else {
             self.stage = None;
+            self.setup.stretch_progress.track_closed();
             return;
         };
+        self.setup.stretch_progress.track_opened(&source.plugin);
         let rate = Rate {
             tempo: settings.tempo,
             pitch: settings.pitch,
@@ -620,7 +695,15 @@ impl Worker {
                 let plugin = source.plugin.clone();
                 match Stage::new(&self.setup.runtime, source, self.setup.format, rate) {
                     Ok(stage) => self.stage = Some(stage),
-                    Err(error) => self.event(DecodeEvent::StretcherFailed { plugin, error }),
+                    Err(error) => {
+                        self.setup.stretch_progress.track_closed();
+                        self.setup
+                            .stretch
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .failed = true;
+                        self.event(DecodeEvent::StretcherFailed { plugin, error });
+                    }
                 }
             }
         }
@@ -830,14 +913,25 @@ impl Worker {
         let stream_end =
             self.frames_written + ((self.pending.len() - self.pending_written) / channels) as u64;
         let mut markers = Vec::new();
+        self.setup.stretch_progress.call_begins();
         let pushed = stage.push(&self.converted, &mut self.pending, stream_end, &mut markers);
-        self.converted.clear();
         for marker in markers {
             self.marker(marker);
         }
-        if let Err(error) = pushed {
-            self.stage_failed(error.into());
+        let frames = (self.converted.len() / channels) as u64;
+        match pushed {
+            Ok(()) => self.judge_stretcher(),
+            Err(error) => {
+                // The audio the stretcher failed on is the first that plays
+                // as it is.
+                self.stage_failed(error.into());
+                self.pending.extend_from_slice(&self.converted);
+            }
         }
+        if let Some(open) = &mut self.current {
+            open.converted_frames += frames;
+        }
+        self.converted.clear();
     }
 
     /// Reports the current decoder as slow when it produces audio more slowly
@@ -978,8 +1072,11 @@ mod tests {
     use softaux_plugin_host::package::{PACKAGE_EXTENSION, PackageLimits};
     use softaux_plugin_host::sandbox::{Failure, InstanceConfig};
     use softaux_plugin_host::stretcher::StretcherTimeLimits;
+    use softaux_plugin_host::stretcher::{Malformed, StretchError};
     use softaux_test_fixtures::Fixture;
-    use softaux_test_fixtures::model::{faulty_decoder, stretcher, sxpcm, sxtone};
+    use softaux_test_fixtures::model::{
+        faulty_decoder, faulty_stretcher, stretcher, sxpcm, sxtone,
+    };
     use tempfile::TempDir;
     use wasmtime::component::Component;
 
@@ -1028,6 +1125,31 @@ mod tests {
         params: Vec<ParamValue>,
         tempo: f32,
         pitch: f32,
+        times: StretcherTimeLimits,
+    }
+
+    /// The faulty stretcher fixture at double tempo, which does what `mode`
+    /// says once it has taken `good_frames` frames.
+    fn faulty_stretching(mode: faulty_stretcher::Mode, good_frames: i32) -> Option<Stretching> {
+        Some(Stretching {
+            fixture: Fixture::FaultyStretcher,
+            params: vec![
+                ParamValue::Choice(mode.choice()),
+                ParamValue::Integer(0),
+                ParamValue::Integer(good_frames),
+            ],
+            tempo: 2.0,
+            pitch: 1.0,
+            times: StretcherTimeLimits::default(),
+        })
+    }
+
+    /// The failure of the stretcher among `events`.
+    fn stretcher_failure(events: &[DecodeEvent]) -> Option<(&str, &StageError)> {
+        events.iter().find_map(|event| match event {
+            DecodeEvent::StretcherFailed { plugin, error } => Some((plugin.as_str(), error)),
+            _ => None,
+        })
     }
 
     /// The stretcher fixture holding back `hold` frames, at `tempo`.
@@ -1037,6 +1159,7 @@ mod tests {
             params: vec![ParamValue::Integer(hold)],
             tempo,
             pitch: 1.0,
+            times: StretcherTimeLimits::default(),
         })
     }
 
@@ -1112,15 +1235,17 @@ mod tests {
                         assets: Assets::none(),
                     }),
                     params: stretching.params,
-                    times: StretcherTimeLimits::default(),
+                    times: stretching.times,
                 })),
                 tempo: stretching.tempo,
                 pitch: stretching.pitch,
+                failed: false,
             },
             None => StretchSettings::default(),
         };
         let thread = spawn(DecodeSetup {
             progress: Arc::default(),
+            stretch_progress: Arc::default(),
             runtime,
             decoders: Arc::new(RwLock::new(decoders)),
             params: Arc::new(move |id| {
@@ -2116,5 +2241,223 @@ mod tests {
                 tempo: Tempo::of(2.0),
             }
         );
+    }
+
+    // nornheim: SOFT-65/AC1
+    #[test]
+    fn stretcher_that_traps_is_reported_by_name_as_trapped() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Trap, 0),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 10_000)));
+
+        rig.send(DecodeCommand::Play(track));
+        let events = rig.events_until(is_end_of(1));
+
+        assert!(matches!(
+            stretcher_failure(&events),
+            Some((plugin, StageError::Stretch(StretchError::Failed(Failure::Trap(_)))))
+                if plugin == Fixture::FaultyStretcher.id()
+        ));
+    }
+
+    // nornheim: SOFT-65/AC2
+    #[test]
+    fn stretcher_call_that_does_not_return_is_reported_with_its_time_limit() {
+        let limit = Duration::from_millis(100);
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Hang, 0).map(|stretching| {
+                Stretching {
+                    times: StretcherTimeLimits {
+                        process: limit,
+                        ..StretcherTimeLimits::default()
+                    },
+                    ..stretching
+                }
+            }),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 10_000)));
+
+        rig.send(DecodeCommand::Play(track));
+        let events = rig.events_until(is_end_of(1));
+
+        assert_eq!(
+            stretcher_failure(&events),
+            Some((
+                Fixture::FaultyStretcher.id(),
+                &StageError::Stretch(StretchError::Failed(Failure::TimeLimit { limit }))
+            ))
+        );
+    }
+
+    // nornheim: SOFT-65/AC3
+    #[test]
+    fn stretcher_that_returns_part_of_a_frame_is_reported_with_the_malformed_block() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::PartFrame, 0),
+            ..RigOptions::default()
+        });
+        // One block of the decoder's, which at double tempo comes back as
+        // 2048 frames less a sample.
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 4096)));
+
+        rig.send(DecodeCommand::Play(track));
+        let events = rig.events_until(is_end_of(1));
+
+        assert_eq!(
+            stretcher_failure(&events),
+            Some((
+                Fixture::FaultyStretcher.id(),
+                &StageError::Stretch(StretchError::MalformedBlock(Malformed::PartFrame {
+                    samples: 4095,
+                    channels: 2
+                }))
+            ))
+        );
+    }
+
+    // nornheim: SOFT-65/AC3
+    #[test]
+    fn stretcher_whose_position_goes_backwards_is_reported_with_both_positions() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::PositionBackwards, 8192),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 20_000)));
+
+        rig.send(DecodeCommand::Play(track));
+        let events = rig.events_until(is_end_of(1));
+
+        assert_eq!(
+            stretcher_failure(&events),
+            Some((
+                Fixture::FaultyStretcher.id(),
+                &StageError::Stretch(StretchError::MalformedBlock(Malformed::PositionBackwards {
+                    position: 0.0,
+                    previous: 4096.0
+                }))
+            ))
+        );
+    }
+
+    // nornheim: SOFT-65/AC6
+    #[test]
+    fn file_reaches_the_buffer_bit_for_bit_when_the_stretcher_fails_at_its_first_block() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Trap, 0),
+            ..RigOptions::default()
+        });
+        let samples = stereo_ramp(16, 10_000);
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &samples));
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(
+            first_difference(&rig.stream().0, &as_f32(&samples, 16)),
+            None
+        );
+    }
+
+    // nornheim: SOFT-65/AC1
+    #[test]
+    fn audio_from_where_the_stretcher_failed_is_the_file_from_that_frame_on() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Trap, 8192),
+            ..RigOptions::default()
+        });
+        let samples = stereo_ramp(16, 20_000);
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &samples));
+
+        rig.send(DecodeCommand::Play(track));
+
+        // The first 8192 frames at double tempo, then the file as it is.
+        let all = as_f32(&samples, 16);
+        let expected = [stretched(&all[..8192 * 2], 2.0), all[8192 * 2..].to_vec()].concat();
+        assert_eq!(first_difference(&rig.stream().0, &expected), None);
+    }
+
+    // nornheim: SOFT-65/AC1
+    #[test]
+    fn track_is_marked_as_going_on_at_its_own_tempo_from_where_the_stretcher_failed() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Trap, 8192),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 20_000)));
+
+        rig.send(DecodeCommand::Play(track));
+
+        // 8192 frames of the file took 4096 frames of the stream.
+        assert_eq!(
+            rig.stream().1[2],
+            StreamMarker::TrackStart {
+                at_frame: 4096,
+                track: 1,
+                position: 8192,
+                tempo: Tempo::UNCHANGED,
+            }
+        );
+    }
+
+    // nornheim: SOFT-65/AC6
+    #[test]
+    fn track_played_after_the_stretcher_failed_reaches_the_buffer_bit_for_bit() {
+        let mut rig = rig(RigOptions {
+            stretch: faulty_stretching(faulty_stretcher::Mode::Trap, 0),
+            ..RigOptions::default()
+        });
+        let first = rig.track("a.sxpcm", &pcm(48_000, 2, 16, &stereo_ramp(16, 5_000)));
+        rig.send(DecodeCommand::Play(first));
+        rig.stream();
+        let samples = stereo_ramp(16, 9_000);
+        let second = rig.track("b.sxpcm", &pcm(48_000, 2, 16, &samples));
+
+        rig.send(DecodeCommand::Play(second));
+
+        assert_eq!(
+            first_difference(&rig.stream().0, &as_f32(&samples, 16)),
+            None
+        );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn stretcher_slower_than_real_time_with_the_buffer_empty_is_reported_by_name() {
+        let mut rig = rig(RigOptions {
+            // Read as it is written, so that the buffer is empty.
+            buffer_frames: 4096,
+            stretch: Some(Stretching {
+                fixture: Fixture::FaultyStretcher,
+                params: vec![
+                    ParamValue::Choice(faulty_stretcher::Mode::Slow.choice()),
+                    ParamValue::Integer(60_000),
+                    ParamValue::Integer(0),
+                ],
+                tempo: 2.0,
+                pitch: 1.0,
+                times: StretcherTimeLimits {
+                    process: Duration::from_secs(120),
+                    ..StretcherTimeLimits::default()
+                },
+            }),
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxtone", &tone());
+        rig.send(DecodeCommand::Play(track));
+
+        let deadline = Instant::now() + WAIT;
+        let slow = loop {
+            assert!(Instant::now() < deadline, "the stretcher was not reported");
+            rig.read_all();
+            if let Ok(DecodeEvent::StretcherSlow { plugin, .. }) =
+                rig.events.recv_timeout(Duration::from_millis(5))
+            {
+                break plugin;
+            }
+        };
+
+        assert_eq!(slow, Fixture::FaultyStretcher.id());
     }
 }

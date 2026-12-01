@@ -15,6 +15,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use softaux_plugin_host::decoder::ParamValue;
 use softaux_plugin_host::sandbox::{InstanceConfig, PluginRuntime};
@@ -75,6 +76,9 @@ pub struct StretchSettings {
     pub tempo: f32,
     /// 1 is unchanged.
     pub pitch: f32,
+    /// The stretcher failed and has been taken out of use. It stays out
+    /// until the rate or the stretcher is set again.
+    pub failed: bool,
 }
 
 impl Default for StretchSettings {
@@ -83,15 +87,21 @@ impl Default for StretchSettings {
             source: None,
             tempo: 1.0,
             pitch: 1.0,
+            failed: false,
         }
     }
 }
 
 impl StretchSettings {
-    /// Whether audio is to go through a stretcher: there is one, and the
-    /// tempo or the pitch is changed.
+    /// Whether the tempo or the pitch is changed.
+    pub fn changed(&self) -> bool {
+        self.tempo != 1.0 || self.pitch != 1.0
+    }
+
+    /// Whether audio is to go through a stretcher: there is one that has
+    /// not failed, and the tempo or the pitch is changed.
     pub fn wanted(&self) -> bool {
-        self.source.is_some() && (self.tempo != 1.0 || self.pitch != 1.0)
+        self.source.is_some() && !self.failed && self.changed()
     }
 }
 
@@ -127,6 +137,11 @@ pub struct Stage {
     marks: VecDeque<(u64, Mark)>,
     /// A block laid out for the stretcher, channel after channel.
     planar: Vec<f32>,
+    /// Time spent inside the stretcher, and how long the audio it has made
+    /// in that time lasts, since it was last started afresh.
+    spent: Duration,
+    made_frames: u64,
+    sample_rate: u32,
 }
 
 impl Stage {
@@ -158,6 +173,9 @@ impl Stage {
             given: 0,
             marks: VecDeque::new(),
             planar: Vec::new(),
+            spent: Duration::ZERO,
+            made_frames: 0,
+            sample_rate: format.sample_rate.max(1),
         })
     }
 
@@ -178,6 +196,16 @@ impl Stage {
 
     pub fn tempo(&self) -> Tempo {
         Tempo::of(self.rate.tempo)
+    }
+
+    /// Time spent inside the stretcher since it was last started afresh.
+    pub fn spent(&self) -> Duration {
+        self.spent
+    }
+
+    /// How long the audio the stretcher has made in that time lasts.
+    pub fn made(&self) -> Duration {
+        Duration::from_micros(self.made_frames * 1_000_000 / u64::from(self.sample_rate))
     }
 
     /// Notes that `mark` happens where the input now stands.
@@ -205,7 +233,10 @@ impl Stage {
                 self.planar
                     .extend(block.iter().skip(channel).step_by(self.channels));
             }
-            let stretched = self.instance.process(&self.planar, self.rate)?;
+            let began = Instant::now();
+            let stretched = self.instance.process(&self.planar, self.rate);
+            self.spent += began.elapsed();
+            let stretched = stretched?;
             self.given += count as u64;
             stream_end += self.take(&stretched, out, stream_end, markers);
         }
@@ -223,7 +254,10 @@ impl Stage {
     ) -> Result<(), StretchError> {
         let mut stream_end = stream_end;
         for _ in 0..DRAIN_CALLS {
-            let stretched = self.instance.drain(self.rate)?;
+            let began = Instant::now();
+            let stretched = self.instance.drain(self.rate);
+            self.spent += began.elapsed();
+            let stretched = stretched?;
             if stretched.samples.is_empty() {
                 break;
             }
@@ -247,6 +281,8 @@ impl Stage {
                 .map(|(_, mark)| placed(mark, stream_frame, tempo)),
         );
         self.given = 0;
+        self.spent = Duration::ZERO;
+        self.made_frames = 0;
         self.instance.reset()
     }
 
@@ -270,6 +306,7 @@ impl Stage {
         if count == 0 {
             return 0;
         }
+        self.made_frames += count as u64;
 
         // Frame `i` of the block is from `position + i * tempo` of the
         // input. A mark at a frame of the input belongs to the first frame
@@ -321,7 +358,7 @@ mod tests {
         let settings = StretchSettings {
             source: None,
             tempo: 2.0,
-            pitch: 1.0,
+            ..StretchSettings::default()
         };
 
         assert!(!settings.wanted());

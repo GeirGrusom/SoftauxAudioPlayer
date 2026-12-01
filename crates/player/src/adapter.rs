@@ -880,6 +880,7 @@ impl PolledEngine for EngineAdapter {
                     self.reports.push(EngineReport::Dropout(match cause {
                         UnderrunCause::Plugin { slot, .. } => DropoutCause::Slot(SlotId(slot)),
                         UnderrunCause::Decoder { decoder } => DropoutCause::Decoder(decoder),
+                        UnderrunCause::Stretcher { plugin } => DropoutCause::Stretcher(plugin),
                         UnderrunCause::System { .. } => DropoutCause::System,
                     }));
                 }

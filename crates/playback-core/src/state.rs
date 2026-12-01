@@ -101,6 +101,9 @@ pub enum DropoutCause {
     Slot(SlotId),
     /// The decoder plugin with this id is slower than real time.
     Decoder(String),
+    /// The stretcher plugin with this id makes audio more slowly than it
+    /// plays.
+    Stretcher(String),
     /// Neither: the machine was busy, or reading the file stalled.
     System,
 }

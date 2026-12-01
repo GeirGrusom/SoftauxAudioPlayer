@@ -640,7 +640,8 @@ mod tests {
         assert_eq!(
             result,
             Err(StretchError::MalformedBlock(Malformed::TooManyFrames {
-                frames: 100 * TOO_MANY_TIMES as u64,
+                // The block stretched to twice its length, many times over.
+                frames: 200 * TOO_MANY_TIMES as u64,
                 // Twice the input at half tempo, and a block of slack.
                 allowed: 200 + 512,
             }))

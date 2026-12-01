@@ -4,6 +4,10 @@
 pub const PARAM_MODE: u32 = 0;
 /// Index of the parameter giving the work per frame in `Mode::Slow`.
 pub const PARAM_WORK: u32 = 1;
+/// Index of the parameter giving the frames of input the fixture takes
+/// before it does what its mode says. Until then it behaves as in
+/// `Mode::Good`.
+pub const PARAM_GOOD_FRAMES: u32 = 2;
 
 /// How many times its input `Mode::TooManyFrames` returns.
 pub const TOO_MANY_TIMES: usize = 64;
@@ -13,11 +17,12 @@ pub const BEYOND_BY: f64 = 1000.0;
 
 /// What the fixture's `process` does: the values of its mode parameter, in
 /// the order of the parameter's choices in the manifest. In every mode that
-/// returns, the block comes back as it went in, whatever the rate, with the
-/// position of its first frame, unless the mode says otherwise.
+/// returns, the block is stretched as the stretcher fixture stretches it,
+/// holding nothing back (see [`crate::stretcher`]), unless the mode says
+/// otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Pass the block through.
+    /// Stretch the block.
     Good = 0,
     /// Abort, which traps.
     Trap = 1,
@@ -26,7 +31,7 @@ pub enum Mode {
     /// Return a block one sample short, which is not whole frames for more
     /// than one channel.
     PartFrame = 3,
-    /// Return the block [`TOO_MANY_TIMES`] times over.
+    /// Return the stretched block [`TOO_MANY_TIMES`] times over.
     TooManyFrames = 4,
     /// Give 0 as the position.
     PositionBackwards = 5,
