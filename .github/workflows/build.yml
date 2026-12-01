@@ -24,6 +24,12 @@ env:
   CARGO_TERM_COLOR: always
   # The commit the player reports as its version.
   SOFTAUX_BUILD_COMMIT: ${{ github.sha }}
+  # The runners have no GPU: Mesa's software Vulkan driver on Linux and
+  # the software adapter of Direct3D on Windows are what there is. Slint
+  # refuses to draw with an adapter that is not a GPU unless it is told
+  # that one will do, and the player is built with no other way to draw
+  # its window, so without this it cannot start here.
+  SLINT_WGPU_CPU: 1
   # What the build needs on Linux; see ci.yml.
   LINUX_BUILD_PACKAGES: >-
     pkg-config libfontconfig1-dev libwayland-dev libx11-dev libxkbcommon-dev
