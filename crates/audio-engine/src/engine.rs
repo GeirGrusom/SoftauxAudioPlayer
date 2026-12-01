@@ -51,6 +51,7 @@ use crate::output::{
 };
 use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
+use crate::stretch::{SharedStretch, StretchSettings, StretcherSource, Tempo};
 use crate::tap::{TapReader, tap};
 
 /// How much decoded audio is kept ahead of the render thread.
@@ -101,6 +102,8 @@ pub enum EngineEvent {
         decoder: Option<String>,
         failure: TrackFailure,
     },
+    /// The stretcher could not be used and has been taken out of use.
+    StretcherFailed { plugin: String, reason: String },
     /// The last audio has been heard. Nothing is playing.
     EndOfAudio,
     /// The output ran out of audio.
@@ -140,6 +143,8 @@ struct Audible {
     since_frame: u64,
     /// Where in the track that frame is.
     position: u64,
+    /// How fast the track plays from there.
+    tempo: Tempo,
 }
 
 /// What the callbacks of the output stream hand to the engine.
@@ -269,6 +274,9 @@ pub struct Engine {
     too_slow: Option<(u64, f32, Instant)>,
     /// When the render thread was last seen to be short of decoded audio.
     starved_at: Option<Instant>,
+    /// The tempo and pitch the listener has set and the stretcher for them,
+    /// as the decode thread reads them.
+    stretch: SharedStretch,
     /// Whether something is playing or paused, which keeps the device open.
     playing: bool,
     /// Playback on hold after the device was reopened.
@@ -303,6 +311,7 @@ impl Engine {
             lately_slow_decoder: None,
             too_slow: None,
             starved_at: None,
+            stretch: SharedStretch::default(),
             playing: false,
             held: None,
             retired_backlog: Vec::new(),
@@ -409,6 +418,7 @@ impl Engine {
             runtime: Arc::clone(&self.runtime),
             decoders: Arc::clone(&self.decoders),
             params: Arc::clone(&self.decoder_params),
+            stretch: Arc::clone(&self.stretch),
             format,
             decoded: decoded_in,
             markers: markers_in,
@@ -640,6 +650,50 @@ impl Engine {
         self.decode(DecodeCommand::SetNext(self.next.clone()));
     }
 
+    /// Sets the stretcher plugin that changes tempo and pitch, or none.
+    /// Without one, audio plays as it is whatever the rate is set to.
+    pub fn set_stretcher(&mut self, source: Option<StretcherSource>) {
+        self.stretch_settings().source = source.map(Arc::new);
+        self.start_again_where_it_is();
+    }
+
+    /// Sets how fast audio plays and what its frequencies are multiplied
+    /// by; 1 is unchanged for both. What is playing carries on from where
+    /// the listener is in the file, with a fade out and in as at a seek.
+    /// A rate that is already set changes nothing.
+    pub fn set_rate(&mut self, tempo: f32, pitch: f32) {
+        {
+            let mut settings = self.stretch_settings();
+            if settings.tempo == tempo && settings.pitch == pitch {
+                return;
+            }
+            settings.tempo = tempo;
+            settings.pitch = pitch;
+        }
+        self.start_again_where_it_is();
+    }
+
+    /// The tempo and pitch that are set.
+    pub fn rate(&self) -> (f32, f32) {
+        let settings = self.stretch_settings();
+        (settings.tempo, settings.pitch)
+    }
+
+    fn stretch_settings(&self) -> std::sync::MutexGuard<'_, StretchSettings> {
+        self.stretch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Has the track being heard decoded again from where the listener is in
+    /// it, which is when the decode thread takes up a new rate or stretcher.
+    /// The decoded-audio buffer holds seconds of audio made the old way.
+    fn start_again_where_it_is(&mut self) {
+        if let Some((_, position)) = self.position() {
+            self.seek(position);
+        }
+    }
+
     /// Fades out and holds. Both buffers are kept, so resuming is immediate.
     pub fn pause(&mut self) {
         self.paused = true;
@@ -728,7 +782,9 @@ impl Engine {
             .controls()?
             .frames_consumed()
             .saturating_sub(audible.since_frame);
-        Some((audible.track, audible.position + heard))
+        // A frame heard is as many frames of the file as the tempo says.
+        let of_the_file = (heard as f64 * audible.tempo.factor()).round() as u64;
+        Some((audible.track, audible.position + of_the_file))
     }
 
     /// A reader of the analysis tap: what is being played, for visualizers.
@@ -796,6 +852,12 @@ impl Engine {
                     failure,
                 }),
                 DecodeEvent::TrackDecoded { .. } => {}
+                DecodeEvent::StretcherFailed { plugin, error } => {
+                    events.push(EngineEvent::StretcherFailed {
+                        plugin,
+                        reason: error.to_string(),
+                    });
+                }
                 DecodeEvent::DecoderSlow { track, decoder, .. } => {
                     self.lately_slow_decoder = Some((decoder.clone(), None));
                     self.slow_decoders.insert(track, decoder);
@@ -902,7 +964,10 @@ impl Engine {
             self.timeline.pop_front();
             match timed {
                 Timed::Marker(StreamMarker::TrackStart {
-                    track, position, ..
+                    track,
+                    position,
+                    tempo,
+                    ..
                 }) => {
                     let followed = match (self.ended.take(), self.audible) {
                         (Some((ended, ended_at)), Some(audible))
@@ -916,6 +981,7 @@ impl Engine {
                         track,
                         since_frame: at_frame,
                         position,
+                        tempo,
                     });
                     events.push(match followed {
                         Some(from) => EngineEvent::TrackBoundary { from, to: track },

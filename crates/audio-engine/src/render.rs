@@ -549,6 +549,7 @@ mod tests {
 
     use super::*;
     use crate::chain::{PreparedSlot, UpdateEntry};
+    use crate::stretch::Tempo;
 
     const MONO: PipelineFormat = PipelineFormat {
         sample_rate: 48_000,
@@ -824,6 +825,7 @@ mod tests {
             at_frame: 100,
             track: 4,
             position: 0,
+            tempo: Tempo::UNCHANGED,
         };
         rig.markers.push(marker).unwrap();
 
@@ -993,6 +995,7 @@ mod tests {
             at_frame: 5000,
             track: 9,
             position: 123,
+            tempo: Tempo::UNCHANGED,
         };
         rig.markers.push(start).unwrap();
         // 3000 frames that were decoded but never rendered, then the new track.

@@ -14,6 +14,7 @@ use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, Retired, UpdateEntr
 use softaux_audio_engine::decode::{PipelineFormat, TrackFailure, TrackRequest};
 use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
 use softaux_audio_engine::output::{DEFAULT_BUFFER, RAMP};
+use softaux_audio_engine::stretch::StretcherSource;
 use softaux_platform::audio_device::{
     AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputBuffer,
     OutputFormat, OutputStream, SampleFormat, StreamCallbacks, StreamProblem,
@@ -27,8 +28,9 @@ use softaux_plugin_host::host_state::Assets;
 use softaux_plugin_host::manifest::PluginKind;
 use softaux_plugin_host::package::{PACKAGE_EXTENSION, PackageLimits};
 use softaux_plugin_host::sandbox::{InstanceConfig, PluginRuntime};
+use softaux_plugin_host::stretcher::StretcherTimeLimits;
 use softaux_test_fixtures::Fixture;
-use softaux_test_fixtures::model::{faulty_decoder, gain, sxpcm, sxtone};
+use softaux_test_fixtures::model::{faulty_decoder, gain, stretcher, sxpcm, sxtone};
 use tempfile::TempDir;
 use wasmtime::component::Component;
 
@@ -380,6 +382,23 @@ impl Rig {
             .collect()
     }
 
+    /// Has the engine use the stretcher fixture, holding back `hold` frames.
+    fn use_the_stretcher(&mut self, hold: i32) {
+        self.engine.set_stretcher(Some(StretcherSource {
+            plugin: Fixture::Stretcher.id().to_owned(),
+            component: Component::new(self.runtime.engine(), Fixture::Stretcher.component())
+                .unwrap(),
+            config: Box::new(|| InstanceConfig {
+                kind: PluginKind::Stretcher,
+                plugin: Some(Fixture::Stretcher.id().to_owned()),
+                memory_ceiling: 64 * 1024 * 1024,
+                assets: Assets::none(),
+            }),
+            params: vec![ParamValue::Integer(hold)],
+            times: StretcherTimeLimits::default(),
+        }));
+    }
+
     fn gain_slot(&self, id: u64, gain: f32) -> Box<PreparedSlot> {
         let component = Component::new(self.runtime.engine(), Fixture::Gain.component()).unwrap();
         let instance = DspInstance::prepare(
@@ -428,6 +447,19 @@ fn as_f32(samples: &[i32]) -> Vec<f32> {
     samples
         .iter()
         .map(|sample| sxpcm::sample_to_f32(*sample, 16))
+        .collect()
+}
+
+/// What the stretcher fixture makes of `samples`, stereo with the channels of
+/// each frame next to each other, at `tempo`.
+fn stretched(samples: &[f32], tempo: f64) -> Vec<f32> {
+    let planar: Vec<f32> = (0..2)
+        .flat_map(|channel| samples.iter().skip(channel).step_by(2).copied())
+        .collect();
+    let made = stretcher::Stretcher::new(2).process(&planar, tempo).samples;
+    let count = made.len() / 2;
+    (0..count)
+        .flat_map(|frame| [made[frame], made[count + frame]])
         .collect()
 }
 
@@ -1396,5 +1428,336 @@ fn track_played_when_the_device_has_another_rate_starts_once_told_to_carry_on() 
             track: 1,
             position: 0
         }
+    );
+}
+
+// nornheim: SOFT-64/AC1
+#[test]
+fn file_reaches_the_device_bit_for_bit_with_a_stretcher_chosen_and_the_rate_unchanged() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// nornheim: SOFT-64/AC2
+#[test]
+fn file_at_double_tempo_reaches_the_device_as_the_stretcher_gives_it() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(
+        first_difference(&played, &stretched(&as_f32(&samples), 2.0)),
+        None
+    );
+}
+
+// nornheim: SOFT-64/AC2
+#[test]
+fn rate_set_without_a_stretcher_leaves_the_file_as_it_is() {
+    let mut rig = rig();
+    rig.engine.set_rate(2.0, 1.0);
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// nornheim: SOFT-64/AC3
+#[test]
+fn position_at_double_tempo_is_twice_the_frames_the_device_has_taken() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, rig.engine.frames_played() * 2))
+    );
+}
+
+// nornheim: SOFT-64/AC3
+#[test]
+fn position_at_half_tempo_is_half_the_frames_the_device_has_taken() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(0.5, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, rig.engine.frames_played().div_ceil(2)))
+    );
+}
+
+// nornheim: SOFT-64/AC4
+#[test]
+fn gapless_transition_at_a_tempo_is_reported_as_a_boundary_between_the_two_tracks() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(8_000)));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
+}
+
+// nornheim: SOFT-64/AC4
+#[test]
+fn position_in_the_track_that_follows_at_a_tempo_counts_from_its_first_frame() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    rig.play_frames(3_000);
+
+    // The first track took 10 000 frames of the stream at double tempo.
+    assert_eq!(
+        rig.engine.position(),
+        Some((2, (rig.engine.frames_played() - 10_000) * 2))
+    );
+}
+
+// nornheim: SOFT-64/AC5
+#[test]
+fn two_tracks_at_a_tempo_reach_the_device_as_the_stretcher_gives_their_audio_joined() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(0.5, 1.0);
+    let first_samples = counting(20_001);
+    let second_samples: Vec<i32> = counting(8_000).into_iter().rev().collect();
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &first_samples));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &second_samples));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    let played = rig.play_to_the_end();
+
+    let joined = [first_samples, second_samples].concat();
+    assert_eq!(
+        first_difference(&played, &stretched(&as_f32(&joined), 0.5)),
+        None
+    );
+}
+
+// nornheim: SOFT-64/AC6
+#[test]
+fn seek_at_a_tempo_is_reported_as_the_track_starting_at_the_position_sought() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+
+    rig.engine.seek(40_000);
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    assert_eq!(
+        rig.heard()[1],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: 40_000
+        }
+    );
+}
+
+// nornheim: SOFT-64/AC6
+#[test]
+fn audio_after_a_seek_at_a_tempo_is_the_stretched_file_from_the_position_sought() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let samples = counting(60_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.seek(40_000);
+    rig.play_until(|rig| rig.engine.buffered_frames() == 0 || rig.heard().len() == 2);
+
+    let after =
+        rig.play_until(|rig| rig.heard().len() == 2 && rig.engine.position().unwrap().1 > 42_000);
+
+    // The last 200 frames heard are every other frame of the file up to
+    // where the position now stands, and the fade-in is long over.
+    let position = rig.engine.position().unwrap().1 as usize;
+    let expected: Vec<f32> = (position - 400..position)
+        .step_by(2)
+        .flat_map(|frame| as_f32(&samples[frame * 2..frame * 2 + 2]))
+        .collect();
+    assert_eq!(
+        first_difference(&after[after.len() - 400..], &expected),
+        None
+    );
+}
+
+// nornheim: SOFT-64/AC7
+#[test]
+fn audio_a_stretcher_holds_back_reaches_the_device_before_the_end_of_audio() {
+    let mut rig = rig();
+    rig.use_the_stretcher(3_000);
+    rig.engine.set_rate(2.0, 1.0);
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(
+        first_difference(&played, &stretched(&as_f32(&samples), 2.0)),
+        None
+    );
+}
+
+// nornheim: SOFT-64/AC8
+#[test]
+fn change_of_rate_while_playing_carries_on_from_the_position_reached() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    let reached = rig.engine.position().unwrap().1;
+
+    rig.engine.set_rate(2.0, 1.0);
+    rig.play_until(|rig| rig.heard().len() == 2);
+
+    assert_eq!(
+        rig.heard()[1],
+        EngineEvent::TrackStarted {
+            track: 1,
+            position: reached
+        }
+    );
+}
+
+// nornheim: SOFT-64/AC8
+#[test]
+fn position_after_a_change_of_rate_moves_at_the_new_tempo() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(200_000)));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.set_rate(2.0, 1.0);
+    rig.play_until(|rig| rig.heard().len() == 2);
+    let played_at_start = rig.engine.frames_played();
+    let position_at_start = rig.engine.position().unwrap().1;
+
+    rig.play_frames(3_000);
+
+    assert_eq!(
+        rig.engine.position().unwrap().1 - position_at_start,
+        (rig.engine.frames_played() - played_at_start) * 2
+    );
+}
+
+// nornheim: SOFT-64/AC8
+#[test]
+fn first_audio_after_a_change_of_rate_is_faded_in() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    // A file of one value, so that the fade is all that changes the audio.
+    let track = rig.track("a.sxpcm", &pcm(RATE, &vec![16_384; 400_000]));
+    rig.engine.play(track);
+    rig.play_frames(5_000);
+    rig.engine.set_rate(2.0, 1.0);
+    rig.play_until(|rig| rig.engine.buffered_frames() == 0 || rig.heard().len() == 2);
+
+    let after = rig.play_until(|rig| rig.heard().len() == 2 && rig.engine.frames_played() > 20_000);
+
+    let quietest = after.iter().fold(f32::MAX, |low, sample| low.min(*sample));
+    assert!(
+        quietest < 0.25 && after[after.len() - 1] == 0.5,
+        "the quietest sample was {quietest}, the last {}",
+        after[after.len() - 1]
+    );
+}
+
+// nornheim: SOFT-64/AC9
+#[test]
+fn track_set_as_next_before_a_change_of_rate_still_follows_after_it() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(4_000)));
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    rig.play_frames(5_000);
+
+    rig.engine.set_rate(2.0, 1.0);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard()[2..],
+        [
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio
+        ]
+    );
+}
+
+// nornheim: SOFT-64/AC8
+#[test]
+fn rate_that_is_already_set_leaves_what_is_playing_as_it_is() {
+    let mut rig = rig();
+    rig.use_the_stretcher(0);
+    rig.engine.set_rate(2.0, 1.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(20_000)));
+    rig.engine.play(track);
+    rig.play_frames(2_000);
+
+    rig.engine.set_rate(2.0, 1.0);
+    rig.play_to_the_end();
+
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::EndOfAudio,
+        ]
     );
 }

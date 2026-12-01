@@ -887,7 +887,9 @@ impl PolledEngine for EngineAdapter {
                 EngineEvent::Chain(ChainEvent::BlockSilenced { .. })
                 | EngineEvent::Recovered
                 | EngineEvent::Device(_)
-                | EngineEvent::DeviceUnavailable { .. } => {}
+                | EngineEvent::DeviceUnavailable { .. }
+                // Nothing sets a stretcher yet (SOFT-66).
+                | EngineEvent::StretcherFailed { .. } => {}
             }
         }
         if self.load_reported.elapsed() >= LOAD_INTERVAL
