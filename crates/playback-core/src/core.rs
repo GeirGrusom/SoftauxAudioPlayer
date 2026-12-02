@@ -10,9 +10,8 @@ use crate::ports::{
     EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
 use crate::state::{
-    AudioSettings, Change, EntryId, MAX_PITCH, MAX_TEMPO, MIN_TEMPO, Notice, Origin, Output,
-    ParamValue, PlayState, PluginKind, Queue, QueueEntry, Rate, Repeat, SlotId, State, TrackRef,
-    Transport,
+    AudioSettings, Change, EntryId, MAX_PITCH, MAX_TEMPO, MIN_TEMPO, Notice, Output, ParamValue,
+    PlayState, PluginKind, Queue, QueueEntry, Rate, Repeat, SlotId, State, TrackRef, Transport,
 };
 
 mod plugins;
@@ -445,27 +444,17 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         }
     }
 
-    /// Works out which stretcher is used from what is installed and what
-    /// the listener chose, and tells the engine when it is another than
-    /// before: the listener's choice while it is installed, and otherwise
-    /// one that came with the player before one that was installed.
+    /// Works out which stretcher is used, and tells the engine when it is
+    /// another than before: the one the listener added, while it is
+    /// installed. The player takes none into use by itself.
     pub(crate) fn pick_stretcher(&mut self) {
-        let stretchers = || {
+        let picked = self.state.rate.chosen.clone().filter(|chosen| {
             self.state
                 .plugins
                 .installed
                 .iter()
-                .filter(|plugin| plugin.kind == PluginKind::Stretcher)
-        };
-        let picked = self
-            .state
-            .rate
-            .chosen
-            .as_ref()
-            .and_then(|chosen| stretchers().find(|plugin| plugin.id == *chosen))
-            .or_else(|| stretchers().find(|plugin| plugin.origin == Origin::Bundled))
-            .or_else(|| stretchers().next())
-            .map(|plugin| plugin.id.clone());
+                .any(|plugin| plugin.kind == PluginKind::Stretcher && plugin.id == *chosen)
+        });
         if picked != self.state.rate.stretcher {
             self.stretcher_failed = false;
             self.update_rate(|rate| rate.stretcher = picked);

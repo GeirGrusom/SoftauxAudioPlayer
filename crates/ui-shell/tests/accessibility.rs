@@ -114,36 +114,6 @@ fn position_and_volume_are_sliders() {
     );
 }
 
-// nornheim: SOFT-67/AC6
-#[test]
-fn tempo_and_pitch_are_sliders() {
-    let rig = showing(playing());
-    rig.shell
-        .window()
-        .global::<ui::Transport>()
-        .set_rate_shown(true);
-
-    assert_eq!(
-        roles(&rig, &["Tempo", "Pitch"]),
-        [Some(AccessibleRole::Slider); 2]
-    );
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn reset_of_tempo_and_pitch_is_a_button() {
-    let rig = showing(playing());
-    rig.shell
-        .window()
-        .global::<ui::Transport>()
-        .set_rate_shown(true);
-
-    assert_eq!(
-        rig.control("Reset tempo and pitch").accessible_role(),
-        Some(AccessibleRole::Button)
-    );
-}
-
 // nornheim: SOFT-35/AC4
 #[test]
 fn generated_control_for_a_number_is_a_slider_named_for_its_parameter() {

@@ -30,9 +30,10 @@ fn stretched(samples: &[f32], tempo: f64) -> Vec<f32> {
         .collect()
 }
 
-/// A player that has found `stretcher` and taken it into use.
+/// A player that has found `stretcher`, which the listener has added.
 fn player_with(stretcher: Fixture) -> Player {
     let mut player = Player::start(&[Fixture::PcmDecoder, stretcher]);
+    player.command(Command::ChooseStretcher(Some(stretcher.id().to_owned())));
     player.wait("the stretcher to be found", |state| {
         state.rate.stretcher.is_some()
     });
@@ -45,9 +46,9 @@ fn set_tempo(player: &mut Player, tempo: f32) {
     player.run_for(Duration::from_millis(500));
 }
 
-// nornheim: SOFT-66/AC5
+// nornheim: SOFT-71/AC2
 #[test]
-fn stretcher_installed_is_the_one_the_player_uses() {
+fn stretcher_added_is_the_one_the_player_uses() {
     let player = player_with(Fixture::Stretcher);
 
     assert_eq!(

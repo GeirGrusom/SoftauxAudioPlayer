@@ -39,11 +39,13 @@ fn scanned(rig: &mut Rig, installed: Vec<PluginInfo>) {
         })));
 }
 
-/// A core that has found one stretcher, "stretch", with what that changed
-/// out of the way.
+/// A core that has found one stretcher, "stretch", which the listener has
+/// added, with what that changed out of the way.
 fn rig_with_a_stretcher() -> Rig {
     let mut rig = rig(1);
     scanned(&mut rig, vec![stretcher("stretch", Origin::Bundled)]);
+    rig.core
+        .command(Command::ChooseStretcher(Some("stretch".into())));
     rig.shared.borrow_mut().calls.clear();
     rig.published();
     rig
@@ -97,7 +99,7 @@ fn tempo_that_is_set_is_published_with_the_stretcher_and_as_in_effect() {
             pitch: 0,
             in_effect: true,
             stretcher: Some("stretch".into()),
-            chosen: None,
+            chosen: Some("stretch".into()),
             settings: Vec::new(),
         })]
     );
@@ -229,7 +231,7 @@ fn tempo_and_pitch_are_written_to_the_settings_once_they_stand_still() {
         SavedRate {
             tempo: 0.75,
             pitch: 5,
-            stretcher: None,
+            stretcher: Some("stretch".into()),
         }
     );
 }
@@ -341,7 +343,7 @@ fn restored_rate_is_in_effect_once_a_stretcher_has_been_found() {
     let mut rig = restored(SavedRate {
         tempo: 0.5,
         pitch: 0,
-        stretcher: None,
+        stretcher: Some("stretch".into()),
     });
 
     scanned(&mut rig, vec![stretcher("stretch", Origin::Bundled)]);
@@ -352,38 +354,32 @@ fn restored_rate_is_in_effect_once_a_stretcher_has_been_found() {
     );
 }
 
-// nornheim: SOFT-66/AC5
+// nornheim: SOFT-71/AC7
 #[test]
-fn only_stretcher_installed_is_the_one_given_to_the_engine() {
+fn stretcher_installed_and_not_added_leaves_the_rate_with_none_in_use() {
     let mut rig = rig(0);
 
-    scanned(&mut rig, vec![stretcher("stretch", Origin::Installed)]);
+    scanned(&mut rig, vec![stretcher("stretch", Origin::Bundled)]);
+
+    assert_eq!(rig.core.state().rate.stretcher, None);
+}
+
+// nornheim: SOFT-71/AC5
+#[test]
+fn stretcher_that_is_taken_out_of_use_leaves_the_engine_with_none() {
+    let mut rig = rig_with_a_stretcher();
+
+    rig.core.command(Command::ChooseStretcher(None));
 
     assert_eq!(
         stretchers_given(&rig),
-        [Call::SetStretcher(Some("stretch".into()), Vec::new())]
+        [Call::SetStretcher(None, Vec::new())]
     );
 }
 
-// nornheim: SOFT-66/AC5
+// nornheim: SOFT-71/AC2
 #[test]
-fn stretcher_that_came_with_the_player_is_used_before_one_that_was_installed() {
-    let mut rig = rig(0);
-
-    scanned(
-        &mut rig,
-        vec![
-            stretcher("theirs", Origin::Installed),
-            stretcher("ours", Origin::Bundled),
-        ],
-    );
-
-    assert_eq!(rig.core.state().rate.stretcher.as_deref(), Some("ours"));
-}
-
-// nornheim: SOFT-66/AC5
-#[test]
-fn stretcher_the_listener_chose_is_used_before_one_that_came_with_the_player() {
+fn stretcher_the_listener_added_is_the_one_given_to_the_engine() {
     let mut rig = rig(0);
     scanned(
         &mut rig,
@@ -403,9 +399,9 @@ fn stretcher_the_listener_chose_is_used_before_one_that_came_with_the_player() {
     );
 }
 
-// nornheim: SOFT-66/AC5
+// nornheim: SOFT-71/AC7
 #[test]
-fn stretcher_the_listener_chose_is_the_one_used_after_a_restart() {
+fn stretcher_the_listener_added_is_the_one_used_after_a_restart() {
     let mut rig = restored(SavedRate {
         tempo: 1.0,
         pitch: 0,
@@ -423,9 +419,9 @@ fn stretcher_the_listener_chose_is_the_one_used_after_a_restart() {
     assert_eq!(rig.core.state().rate.stretcher.as_deref(), Some("theirs"));
 }
 
-// nornheim: SOFT-66/AC5
+// nornheim: SOFT-71/AC7
 #[test]
-fn chosen_stretcher_that_is_no_longer_installed_gives_way_to_one_that_is() {
+fn added_stretcher_that_is_no_longer_installed_leaves_the_rate_with_none_in_use() {
     let mut rig = restored(SavedRate {
         tempo: 1.0,
         pitch: 0,
@@ -434,7 +430,7 @@ fn chosen_stretcher_that_is_no_longer_installed_gives_way_to_one_that_is() {
 
     scanned(&mut rig, vec![stretcher("ours", Origin::Bundled)]);
 
-    assert_eq!(rig.core.state().rate.stretcher.as_deref(), Some("ours"));
+    assert_eq!(rig.core.state().rate.stretcher, None);
 }
 
 // nornheim: SOFT-66/AC5
@@ -496,7 +492,7 @@ fn rate_is_published_as_not_in_effect_when_the_stretcher_has_failed() {
             pitch: 0,
             in_effect: false,
             stretcher: Some("stretch".into()),
-            chosen: None,
+            chosen: Some("stretch".into()),
             settings: Vec::new(),
         })
     );
@@ -596,6 +592,8 @@ fn rig_with_a_stretcher_that_has_a_setting() -> Rig {
         kind: ParamKind::Bool { default: false },
     }];
     scanned(&mut rig, vec![plugin]);
+    rig.core
+        .command(Command::ChooseStretcher(Some("stretch".into())));
     rig.shared.borrow_mut().calls.clear();
     rig.published();
     rig
@@ -622,6 +620,8 @@ fn stretcher_is_given_to_the_engine_with_its_parameters_at_their_defaults() {
     }];
 
     scanned(&mut rig, vec![plugin]);
+    rig.core
+        .command(Command::ChooseStretcher(Some("stretch".into())));
 
     assert_eq!(
         stretchers_given(&rig),

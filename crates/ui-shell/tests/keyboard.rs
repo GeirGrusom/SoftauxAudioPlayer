@@ -207,16 +207,6 @@ fn control_zero_sets_tempo_and_pitch_back() {
     assert_eq!(rig.commands(), [Command::ResetRate]);
 }
 
-// nornheim: SOFT-67/AC6
-#[test]
-fn control_t_shows_the_controls_for_tempo_and_pitch() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(&rig, &control("t"));
-
-    assert_eq!(rig.controls("Reset tempo and pitch").len(), 1);
-}
-
 // nornheim: SOFT-35/AC1
 #[test]
 fn control_m_mutes() {
