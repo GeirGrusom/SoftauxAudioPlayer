@@ -5,7 +5,8 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
-    ParamValue, ParamValues, PluginInfo, PluginKind, Preset, SlotId, SlotStatus,
+    MAX_PITCH, MAX_TEMPO, MIN_TEMPO, Param, ParamKind, ParamValue, ParamValues, PluginInfo,
+    PluginKind, Preset, Scale, SlotId, SlotStatus,
 };
 
 use super::Inner;
@@ -23,27 +24,86 @@ fn row(index: i32) -> Option<usize> {
     usize::try_from(index).ok()
 }
 
+/// The ids the panel knows tempo and pitch by, among the parameters of a
+/// stretcher. No manifest can give a parameter either: an id in a manifest
+/// has no control characters.
+const TEMPO_PARAM: &str = "\u{1}tempo";
+const PITCH_PARAM: &str = "\u{1}pitch";
+
+/// Tempo and pitch as the panel shows them: before a stretcher's own
+/// parameters, and set like them.
+fn rate_params() -> [Param; 2] {
+    [
+        Param {
+            id: TEMPO_PARAM.into(),
+            name: "Tempo".into(),
+            unit: Some("×".into()),
+            kind: ParamKind::Float {
+                min: MIN_TEMPO,
+                max: MAX_TEMPO,
+                default: 1.0,
+                scale: Scale::Linear,
+                step: Some(0.05),
+            },
+        },
+        Param {
+            id: PITCH_PARAM.into(),
+            name: "Pitch".into(),
+            unit: Some("semitones".into()),
+            kind: ParamKind::Int {
+                min: -MAX_PITCH,
+                max: MAX_PITCH,
+                default: 0,
+                step: None,
+            },
+        },
+    ]
+}
+
 impl Inner {
     fn plugin_command(&self, command: PluginCommand) {
         self.send(Command::Plugin(command));
     }
 
-    fn slot_at(&self, index: i32) -> Option<SlotId> {
-        self.state
-            .borrow()
-            .chain
-            .get(row(index)?)
-            .map(|slot| slot.id)
+    /// The stretcher the listener has added, which has the first row of
+    /// the effects: it works on the audio before any slot of the chain
+    /// does.
+    fn stretcher_added(&self) -> Option<String> {
+        self.state.borrow().rate.chosen.clone()
     }
 
-    /// The effects that can be added: the DSP plugins installed.
+    /// How many rows there are before the first slot of the chain.
+    fn rows_before_slots(&self) -> usize {
+        usize::from(self.stretcher_added().is_some())
+    }
+
+    fn slot_at(&self, index: i32) -> Option<SlotId> {
+        let index = row(index)?.checked_sub(self.rows_before_slots())?;
+        self.state.borrow().chain.get(index).map(|slot| slot.id)
+    }
+
+    /// What a row of the effects is: the stretcher, or a slot.
+    fn target_at(&self, index: i32) -> Option<Target> {
+        match self.stretcher_added() {
+            Some(stretcher) if index == 0 => Some(Target::Stretcher(stretcher)),
+            _ => self.slot_at(index).map(Target::Slot),
+        }
+    }
+
+    /// The effects that can be added: the DSP plugins installed, and the
+    /// stretchers while none has been added, since only one is used.
     fn effects(&self) -> Vec<PluginInfo> {
+        let stretcher_added = self.stretcher_added().is_some();
         self.state
             .borrow()
             .plugins
             .installed
             .iter()
-            .filter(|plugin| plugin.kind == PluginKind::Dsp)
+            .filter(|plugin| match plugin.kind {
+                PluginKind::Dsp => true,
+                PluginKind::Stretcher => !stretcher_added,
+                _ => false,
+            })
             .cloned()
             .collect()
     }
@@ -53,10 +113,29 @@ impl Inner {
         let Some(window) = self.window() else { return };
         let view = window.global::<ui::ChainView>();
         let state = self.state.borrow();
-        let rows: Vec<ui::SlotRow> = state
-            .chain
-            .iter()
-            .map(|slot| {
+        let stretcher = state.rate.chosen.as_ref().map(|id| {
+            let installed = state.plugins.get(id);
+            ui::SlotRow {
+                name: plain(
+                    installed.map_or(id.as_str(), |plugin| plugin.name.as_str()),
+                    NAME_CHARS,
+                )
+                .into(),
+                state: if installed.is_some() {
+                    ui::SlotState::Active
+                } else {
+                    ui::SlotState::Missing
+                },
+                reason: "".into(),
+                bypassed: false,
+                load: "".into(),
+                locked: true,
+            }
+        });
+        let locked = usize::from(stretcher.is_some());
+        let rows: Vec<ui::SlotRow> = stretcher
+            .into_iter()
+            .chain(state.chain.iter().map(|slot| {
                 let name = state
                     .plugins
                     .get(&slot.plugin)
@@ -82,10 +161,12 @@ impl Inner {
                         .map(|(_, share)| percent(share))
                         .unwrap_or_default()
                         .into(),
+                    locked: false,
                 }
-            })
+            }))
             .collect();
-        let has_slots = !rows.is_empty();
+        let has_slots = !state.chain.is_empty();
+        view.set_locked(locked as i32);
         self.slot_rows.set_vec(rows);
         let load = if has_slots {
             percent(state.chain_load.total)
@@ -94,16 +175,22 @@ impl Inner {
         };
         view.set_load(load.into());
         // A slot that is gone is no longer picked.
-        if row(view.get_selected()).is_some_and(|picked| picked >= state.chain.len()) {
+        if row(view.get_selected()).is_some_and(|picked| picked >= state.chain.len() + locked) {
             view.set_selected(-1);
         }
         drop(state);
-        self.effect_names.set_vec(
-            self.effects()
-                .iter()
-                .map(|plugin| SharedString::from(plain(&plugin.name, NAME_CHARS)))
-                .collect::<Vec<_>>(),
-        );
+        let names: Vec<SharedString> = self
+            .effects()
+            .iter()
+            .map(|plugin| SharedString::from(plain(&plugin.name, NAME_CHARS)))
+            .collect();
+        // What is offered changes when a stretcher is added or removed. The
+        // box is then given a list of its own and shows the first effect
+        // offered: the place it showed may be another effect's now, or none.
+        if view.get_available().iter().ne(names.iter().cloned()) {
+            view.set_available(ModelRc::from(Rc::new(VecModel::from(names))));
+            view.set_choice(0);
+        }
     }
 
     /// The plugin the panel is for, with the values its parameters have.
@@ -127,16 +214,29 @@ impl Inner {
                     .map(|settings| settings.params.clone())
                     .unwrap_or_default(),
             )),
-            Target::Stretcher(id) => Some((
-                state.plugins.get(id)?.clone(),
-                state
-                    .rate
-                    .settings
-                    .iter()
-                    .find(|settings| settings.plugin == *id)
-                    .map(|settings| settings.params.clone())
-                    .unwrap_or_default(),
-            )),
+            // Tempo and pitch are set as a stretcher's parameters are, and
+            // come before its own.
+            Target::Stretcher(id) => {
+                let mut plugin = state.plugins.get(id)?.clone();
+                plugin.params.splice(0..0, rate_params());
+                let mut values = vec![
+                    (TEMPO_PARAM.to_owned(), ParamValue::Number(state.rate.tempo)),
+                    (
+                        PITCH_PARAM.to_owned(),
+                        ParamValue::Integer(state.rate.pitch),
+                    ),
+                ];
+                values.extend(
+                    state
+                        .rate
+                        .settings
+                        .iter()
+                        .find(|settings| settings.plugin == *id)
+                        .map(|settings| settings.params.clone())
+                        .unwrap_or_default(),
+                );
+                Some((plugin, values))
+            }
             Target::Decoder(id) => Some((
                 state.plugins.get(id)?.clone(),
                 state
@@ -263,12 +363,15 @@ impl Inner {
         let Some(param) = row(param).and_then(|index| plugin.params.get(index)) else {
             return;
         };
-        if let Some(value) = value(param) {
-            self.plugin_command(PluginCommand::SetParam {
+        match (param.id.as_str(), value(param)) {
+            (TEMPO_PARAM, Some(ParamValue::Number(tempo))) => self.send(Command::SetTempo(tempo)),
+            (PITCH_PARAM, Some(ParamValue::Integer(pitch))) => self.send(Command::SetPitch(pitch)),
+            (TEMPO_PARAM | PITCH_PARAM, _) | (_, None) => {}
+            (_, Some(value)) => self.plugin_command(PluginCommand::SetParam {
                 target,
                 param: param.id.clone(),
                 value,
-            });
+            }),
         }
     }
 
@@ -277,28 +380,35 @@ impl Inner {
         view.on_add({
             let inner = Rc::clone(self);
             move |index| {
-                if let Some(plugin) =
-                    row(index).and_then(|index| inner.effects().get(index).cloned())
-                {
-                    inner.plugin_command(PluginCommand::AddSlot {
+                match row(index).and_then(|index| inner.effects().get(index).cloned()) {
+                    // A stretcher is not a slot of the chain: it is taken
+                    // into use, before the chain.
+                    Some(plugin) if plugin.kind == PluginKind::Stretcher => {
+                        inner.send(Command::ChooseStretcher(Some(plugin.id)));
+                    }
+                    Some(plugin) => inner.plugin_command(PluginCommand::AddSlot {
                         plugin: plugin.id,
                         at: None,
-                    });
+                    }),
+                    None => {}
                 }
             }
         });
         view.on_remove({
             let inner = Rc::clone(self);
-            move |index| {
-                if let Some(slot) = inner.slot_at(index) {
-                    inner.plugin_command(PluginCommand::RemoveSlot(slot));
-                }
+            move |index| match inner.target_at(index) {
+                Some(Target::Stretcher(_)) => inner.send(Command::ChooseStretcher(None)),
+                Some(Target::Slot(slot)) => inner.plugin_command(PluginCommand::RemoveSlot(slot)),
+                _ => {}
             }
         });
         view.on_move({
             let inner = Rc::clone(self);
             move |from, to| {
-                if let (Some(slot), Some(to)) = (inner.slot_at(from), row(to)) {
+                // The place is one among the slots: the stretcher's row
+                // is before them all and is not one.
+                let to = row(to).and_then(|to| to.checked_sub(inner.rows_before_slots()));
+                if let (Some(slot), Some(to)) = (inner.slot_at(from), to) {
                     inner.plugin_command(PluginCommand::MoveSlot { slot, to });
                 }
             }
@@ -321,7 +431,7 @@ impl Inner {
         });
         view.on_picked({
             let inner = Rc::clone(self);
-            move |index| inner.set_panel_target(inner.slot_at(index).map(Target::Slot))
+            move |index| inner.set_panel_target(inner.target_at(index))
         });
 
         let panel = window.global::<ui::Panel>();

@@ -95,6 +95,9 @@ fn parse(line: &str) -> Option<Command> {
         ("tempo", Some(tempo)) => Command::SetTempo(tempo.parse().ok()?),
         // In semitones.
         ("pitch", Some(pitch)) => Command::SetPitch(pitch.parse().ok()?),
+        // The stretcher plugin to use, by id, or "none".
+        ("stretcher", Some("none")) => Command::ChooseStretcher(None),
+        ("stretcher", Some(plugin)) => Command::ChooseStretcher(Some(plugin.to_owned())),
         _ => return None,
     };
     Some(command)

@@ -113,10 +113,11 @@ pub struct Rate {
     /// Whether what plays is at this tempo and pitch. It is not when they
     /// are changed and there is no stretcher, or the stretcher failed.
     pub in_effect: bool,
-    /// The stretcher plugin in use. None when none is installed, and then
-    /// tempo and pitch cannot be changed.
+    /// The stretcher plugin in use: the one the listener added, while it
+    /// is installed. With none, tempo and pitch cannot be changed.
     pub stretcher: Option<String>,
-    /// The stretcher the listener chose, when they chose one.
+    /// The stretcher the listener added to the effects, when they have
+    /// added one.
     pub chosen: Option<String>,
     /// The values of the stretcher plugins' own parameters, for each
     /// stretcher the listener has changed any of.

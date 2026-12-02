@@ -2,7 +2,7 @@
 
 import { Palette } from "std-widgets.slint";
 import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, ToolButton } from "common.slint";
-import { Transport, TransportBar, RateBar } from "transport.slint";
+import { Transport, TransportBar } from "transport.slint";
 import { QueueView, QueuePane } from "queue.slint";
 import { Notices, NoticeList } from "notices.slint";
 import { FilesView, FilesPane } from "files.slint";
@@ -250,16 +250,6 @@ export component AppWindow inherits Window {
                 }
             }
 
-            MenuItem {
-                title: @tr("Show tempo and pitch");
-                shortcut: @keys(Control + T);
-                checkable: true;
-                checked: Transport.rate-shown;
-                activated => {
-                    Transport.rate-shown = !Transport.rate-shown;
-                }
-            }
-
             MenuSeparator { }
 
             MenuItem {
@@ -491,8 +481,6 @@ export component AppWindow inherits Window {
                 if Shell.pane == "settings": SettingsPane { }
             }
         }
-
-        if Transport.rate-shown: RateBar { }
 
         TransportBar { }
     }

@@ -279,7 +279,6 @@ struct Inner {
     /// The folder the files view starts in.
     music_folder: PathBuf,
     slot_rows: Rc<VecModel<ui::SlotRow>>,
-    effect_names: Rc<VecModel<slint::SharedString>>,
     /// The plugin the parameter panel is for.
     panel_target: RefCell<Option<softaux_playback_core::core::Target>>,
     control_rows: Rc<VecModel<ui::ControlRow>>,
@@ -419,7 +418,6 @@ impl Inner {
         transport.set_tempo(state.rate.tempo);
         transport.set_pitch(state.rate.pitch);
         transport.set_rate_available(state.rate.stretcher.is_some());
-        transport.set_rate_in_effect(state.rate.in_effect);
     }
 
     fn show_queue(&self) {
@@ -550,7 +548,6 @@ impl Shell {
         let playlist_names = Rc::new(VecModel::default());
         let playlist_rows = Rc::new(VecModel::default());
         let slot_rows = Rc::new(VecModel::default());
-        let effect_names = Rc::new(VecModel::default());
         let control_rows = Rc::new(VecModel::default());
         let preset_rows = Rc::new(VecModel::default());
         let inner = Rc::new(Inner {
@@ -578,7 +575,6 @@ impl Shell {
             playlists_folder: parts.playlists_folder,
             music_folder: parts.music_folder,
             slot_rows: Rc::clone(&slot_rows),
-            effect_names: Rc::clone(&effect_names),
             panel_target: RefCell::new(None),
             control_rows: Rc::clone(&control_rows),
             preset_rows: Rc::clone(&preset_rows),
@@ -599,7 +595,6 @@ impl Shell {
         inner.connect_plugins(&window);
         let chain_view = window.global::<ui::ChainView>();
         chain_view.set_slots(ModelRc::from(slot_rows));
-        chain_view.set_available(ModelRc::from(effect_names));
         let panel = window.global::<ui::Panel>();
         panel.set_controls(ModelRc::from(control_rows));
         panel.set_presets(ModelRc::from(preset_rows));
@@ -813,6 +808,9 @@ impl Shell {
             // Which stretcher is in use shows in the list of plugins.
             Change::Rate(_) => {
                 inner.show_rate();
+                // The stretcher that is added has the first row of the
+                // effects.
+                inner.show_chain();
                 inner.show_plugins();
                 // A stretcher's own settings are part of the rate.
                 inner.show_panel();
