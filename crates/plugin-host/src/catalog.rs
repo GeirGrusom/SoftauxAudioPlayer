@@ -232,6 +232,20 @@ mod tests {
         assert_eq!(plugin.manifest.kind, PluginKind::Decoder);
     }
 
+    // nornheim: SOFT-63/AC9
+    #[test]
+    fn stretcher_package_is_listed_as_a_validated_stretcher() {
+        let installed = TempDir::new().unwrap();
+        install(installed.path(), "stretch", Fixture::Stretcher.package());
+
+        let catalog = scanned(None, &installed);
+
+        let EntryState::Validated(plugin) = &catalog.entries()[0].state else {
+            panic!("the stretcher fixture validates");
+        };
+        assert_eq!(plugin.manifest.kind, PluginKind::Stretcher);
+    }
+
     // nornheim: SOFT-6
     #[test]
     fn file_without_the_package_extension_is_not_listed() {

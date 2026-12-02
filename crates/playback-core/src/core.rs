@@ -10,8 +10,9 @@ use crate::ports::{
     EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
 };
 use crate::state::{
-    AudioSettings, Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry,
-    Repeat, SlotId, State, TrackRef, Transport,
+    AudioSettings, Change, EntryId, MAX_PITCH, MAX_TEMPO, MIN_TEMPO, Notice, Origin, Output,
+    ParamValue, PlayState, PluginKind, Queue, QueueEntry, Rate, Repeat, SlotId, State, TrackRef,
+    Transport,
 };
 
 mod plugins;
@@ -36,6 +37,11 @@ pub enum Place {
     /// Directly after the current entry, to be played next.
     Next,
 }
+
+/// How long the tempo and pitch have to stand still before the engine is
+/// given them. The engine starts the track again from where it is at each
+/// change, so a control being dragged is not passed on until it rests.
+pub const RATE_SETTLES: Duration = Duration::from_millis(150);
 
 /// What the listener, or the operating system on the listener's behalf, asks
 /// for.
@@ -85,6 +91,18 @@ pub enum Command {
     SetRepeat(Repeat),
     SetVolume(f32),
     SetMuted(bool),
+    /// Sets how fast audio plays: 1 is as the file has it. Brought into its
+    /// range. Does nothing when no stretcher plugin is installed.
+    SetTempo(f32),
+    /// Sets how many semitones the pitch is raised, or lowered when
+    /// negative. Brought into its range. Does nothing when no stretcher
+    /// plugin is installed.
+    SetPitch(i32),
+    /// Sets tempo and pitch back to what the file has.
+    ResetRate,
+    /// Chooses the stretcher plugin to use, or leaves the choice to the
+    /// player.
+    ChooseStretcher(Option<String>),
     /// Sets the output up: the device, the buffer's length, and how
     /// ReplayGain is applied. Values are brought into their ranges.
     SetAudio(AudioSettings),
@@ -204,6 +222,14 @@ pub struct Core<E, L> {
     /// Where the current entry is to be picked up: the position restored
     /// when the player started, until something is played.
     resume_at: Option<Duration>,
+    /// When the tempo or pitch was last set, while the engine has not been
+    /// told yet. It is told when they have stood still for a moment.
+    rate_set_at: Option<Instant>,
+    /// The stretcher failed and is out of use until the rate is set again.
+    stretcher_failed: bool,
+    /// The parameters of the stretcher in use were changed, and the engine
+    /// has not been given them yet.
+    stretcher_params_changed: bool,
     /// True from a seek until the engine reports that the track is heard
     /// from the new position. Until then the engine's position is still
     /// that of the audio before the seek, and is not published.
@@ -257,6 +283,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             dirty: Vec::new(),
             position_saved: Instant::now(),
             resume_at: None,
+            rate_set_at: None,
+            stretcher_failed: false,
+            stretcher_params_changed: false,
             seek_pending: false,
             pending_start: None,
             startup_notices: Vec::new(),
@@ -313,6 +342,11 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
     fn publish(&mut self, change: Change) {
         // What is published is what is saved.
         match &change {
+            // The stretchers' own settings are kept with the other plugins'.
+            Change::Rate(_) => {
+                self.mark_dirty(SavedFile::Settings);
+                self.mark_dirty(SavedFile::Plugins);
+            }
             Change::Output(_) | Change::Settings(_) | Change::Audio(_) => {
                 self.mark_dirty(SavedFile::Settings);
             }
@@ -349,6 +383,93 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         update(&mut self.state.queue);
         if self.state.queue != before {
             self.publish(Change::Queue(self.state.queue.clone()));
+        }
+    }
+
+    /// Changes the tempo and pitch part of the state. Whether they are in
+    /// effect is worked out afterwards.
+    pub(crate) fn update_rate(&mut self, update: impl FnOnce(&mut Rate)) {
+        let before = self.state.rate.clone();
+        update(&mut self.state.rate);
+        let rate = &mut self.state.rate;
+        rate.in_effect = !rate.changed() || (rate.stretcher.is_some() && !self.stretcher_failed);
+        if self.state.rate != before {
+            self.publish(Change::Rate(self.state.rate.clone()));
+        }
+    }
+
+    /// Notes that the listener has set the tempo or the pitch. The engine
+    /// is told once they have stood still for [`RATE_SETTLES`]; setting
+    /// them is also another try with a stretcher that failed.
+    fn rate_was_set(&mut self) {
+        self.stretcher_failed = false;
+        self.rate_set_at = Some((self.clock)());
+    }
+
+    /// Gives the engine the tempo and pitch when they have stood still for
+    /// long enough.
+    fn give_rate_when_settled(&mut self) {
+        if self
+            .rate_set_at
+            .is_some_and(|set| (self.clock)().duration_since(set) >= RATE_SETTLES)
+        {
+            self.rate_set_at = None;
+            if std::mem::take(&mut self.stretcher_params_changed) {
+                self.give_stretcher();
+            }
+            let rate = &self.state.rate;
+            self.engine.set_rate(rate.tempo, rate.pitch_factor());
+        }
+    }
+
+    /// Notes that a parameter of the stretcher in use was changed. The
+    /// engine is given the stretcher anew once the controls stand still.
+    pub(crate) fn stretcher_params_set(&mut self) {
+        self.stretcher_params_changed = true;
+        self.rate_was_set();
+    }
+
+    /// Gives the engine the stretcher in use with the values of its own
+    /// parameters, or none.
+    fn give_stretcher(&mut self) {
+        let chosen = self.state.rate.stretcher.clone().and_then(|id| {
+            let (plugin, stored) = self.target_values(&Target::Stretcher(id.clone()))?;
+            Some((
+                id,
+                softaux_plugin_host::params::in_order(&plugin.params, &stored),
+            ))
+        });
+        match chosen {
+            Some((id, params)) => self.engine.set_stretcher(Some(&id), &params),
+            None => self.engine.set_stretcher(None, &[]),
+        }
+    }
+
+    /// Works out which stretcher is used from what is installed and what
+    /// the listener chose, and tells the engine when it is another than
+    /// before: the listener's choice while it is installed, and otherwise
+    /// one that came with the player before one that was installed.
+    pub(crate) fn pick_stretcher(&mut self) {
+        let stretchers = || {
+            self.state
+                .plugins
+                .installed
+                .iter()
+                .filter(|plugin| plugin.kind == PluginKind::Stretcher)
+        };
+        let picked = self
+            .state
+            .rate
+            .chosen
+            .as_ref()
+            .and_then(|chosen| stretchers().find(|plugin| plugin.id == *chosen))
+            .or_else(|| stretchers().find(|plugin| plugin.origin == Origin::Bundled))
+            .or_else(|| stretchers().next())
+            .map(|plugin| plugin.id.clone());
+        if picked != self.state.rate.stretcher {
+            self.stretcher_failed = false;
+            self.update_rate(|rate| rate.stretcher = picked);
+            self.give_stretcher();
         }
     }
 
@@ -954,6 +1075,36 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 self.engine.set_muted(muted);
                 self.update_output(|output| output.muted = muted);
             }
+            Command::SetTempo(tempo) => {
+                if self.state.rate.stretcher.is_none() {
+                    return;
+                }
+                let tempo = if tempo.is_finite() {
+                    tempo.clamp(MIN_TEMPO, MAX_TEMPO)
+                } else {
+                    1.0
+                };
+                self.rate_was_set();
+                self.update_rate(|rate| rate.tempo = tempo);
+            }
+            Command::SetPitch(pitch) => {
+                if self.state.rate.stretcher.is_none() {
+                    return;
+                }
+                self.rate_was_set();
+                self.update_rate(|rate| rate.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH));
+            }
+            Command::ResetRate => {
+                self.rate_was_set();
+                self.update_rate(|rate| {
+                    rate.tempo = 1.0;
+                    rate.pitch = 0;
+                });
+            }
+            Command::ChooseStretcher(chosen) => {
+                self.update_rate(|rate| rate.chosen = chosen);
+                self.pick_stretcher();
+            }
             Command::SetUiSetting { key, value } => {
                 let before = self.state.settings.clone();
                 let ui = &mut self.state.settings.ui;
@@ -1141,6 +1292,11 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             EngineReport::Dropout(cause) => {
                 self.publish(Change::Notice(Notice::Dropout(cause)));
             }
+            EngineReport::StretcherFailed { plugin, reason } => {
+                self.stretcher_failed = true;
+                self.update_rate(|_| {});
+                self.publish(Change::Notice(Notice::StretcherFailed { plugin, reason }));
+            }
             EngineReport::NoOutput { reason } => {
                 // Whoever starts listening later is told as well.
                 let notice = Notice::NoAudioOutput { reason };
@@ -1186,6 +1342,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             let position = self.frames_to_duration(frames);
             self.update_transport(|transport| transport.position = position);
         }
+        self.give_rate_when_settled();
         self.save_due();
     }
 }

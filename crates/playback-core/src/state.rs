@@ -94,6 +94,67 @@ impl Default for Output {
     }
 }
 
+/// The slowest and the fastest tempo that can be set: half and double.
+pub const MIN_TEMPO: f32 = 0.5;
+pub const MAX_TEMPO: f32 = 2.0;
+/// How many semitones up or down the pitch can be set: an octave.
+pub const MAX_PITCH: i32 = 12;
+
+/// How fast what plays is played and how high, apart from each other, and
+/// the stretcher plugin that does it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rate {
+    /// How fast audio plays: 1 is as the file has it, 2 twice as fast.
+    /// From [`MIN_TEMPO`] to [`MAX_TEMPO`].
+    pub tempo: f32,
+    /// How many semitones the pitch is raised; lowered when negative. From
+    /// [`MAX_PITCH`] down to as many up.
+    pub pitch: i32,
+    /// Whether what plays is at this tempo and pitch. It is not when they
+    /// are changed and there is no stretcher, or the stretcher failed.
+    pub in_effect: bool,
+    /// The stretcher plugin in use. None when none is installed, and then
+    /// tempo and pitch cannot be changed.
+    pub stretcher: Option<String>,
+    /// The stretcher the listener chose, when they chose one.
+    pub chosen: Option<String>,
+    /// The values of the stretcher plugins' own parameters, for each
+    /// stretcher the listener has changed any of.
+    pub settings: Vec<PluginSettings>,
+}
+
+impl Default for Rate {
+    fn default() -> Self {
+        Self {
+            tempo: 1.0,
+            pitch: 0,
+            in_effect: true,
+            stretcher: None,
+            chosen: None,
+            settings: Vec::new(),
+        }
+    }
+}
+
+impl Rate {
+    /// Whether the tempo or the pitch is changed.
+    pub fn changed(&self) -> bool {
+        self.tempo != 1.0 || self.pitch != 0
+    }
+
+    /// How fast the position in a track moves: the tempo while it is in
+    /// effect, and otherwise as the clock does.
+    pub fn speed(&self) -> f32 {
+        if self.in_effect { self.tempo } else { 1.0 }
+    }
+
+    /// What every frequency is multiplied by: a semitone is the twelfth
+    /// root of two.
+    pub fn pitch_factor(&self) -> f32 {
+        2f32.powf(self.pitch as f32 / 12.0)
+    }
+}
+
 /// What a dropout is put down to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DropoutCause {
@@ -101,6 +162,9 @@ pub enum DropoutCause {
     Slot(SlotId),
     /// The decoder plugin with this id is slower than real time.
     Decoder(String),
+    /// The stretcher plugin with this id makes audio more slowly than it
+    /// plays.
+    Stretcher(String),
     /// Neither: the machine was busy, or reading the file stalled.
     System,
 }
@@ -129,6 +193,9 @@ pub enum Notice {
     NoAudioOutput { reason: String },
     /// The visualizer could not be started, or was stopped.
     VisualizerStopped { plugin: String, reason: String },
+    /// The stretcher failed and was taken out of use. What plays is at its
+    /// own tempo and pitch until either is set again.
+    StretcherFailed { plugin: String, reason: String },
     /// A plugin package could not be installed.
     PluginInstallFailed { package: PathBuf, reason: String },
     /// A plugin could not be removed.
@@ -353,6 +420,8 @@ pub struct State {
     pub transport: Transport,
     pub queue: Queue,
     pub output: Output,
+    /// The tempo and pitch.
+    pub rate: Rate,
     /// The DSP chain's slots, in the order the audio passes through them.
     pub chain: Vec<ChainSlot>,
     pub visualizer: Visualizer,
@@ -379,6 +448,7 @@ impl State {
             Change::Transport(transport) => self.transport = transport.clone(),
             Change::Queue(queue) => self.queue = queue.clone(),
             Change::Output(output) => self.output = output.clone(),
+            Change::Rate(rate) => self.rate = rate.clone(),
             Change::Chain(chain) => self.chain.clone_from(chain),
             Change::Visualizer(visualizer) => self.visualizer = visualizer.clone(),
             Change::Decoders(decoders) => self.decoders.clone_from(decoders),
@@ -401,6 +471,7 @@ pub enum Change {
     Transport(Transport),
     Queue(Queue),
     Output(Output),
+    Rate(Rate),
     Chain(Vec<ChainSlot>),
     Visualizer(Visualizer),
     Decoders(Vec<DecoderConfig>),

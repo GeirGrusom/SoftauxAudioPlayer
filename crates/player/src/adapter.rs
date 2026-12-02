@@ -12,6 +12,7 @@ use softaux_audio_engine::attribution::UnderrunCause;
 use softaux_audio_engine::chain::{ChainEvent, ChainUpdate, PreparedSlot, Retired, UpdateEntry};
 use softaux_audio_engine::decode::TrackRequest;
 use softaux_audio_engine::engine::{Engine, EngineEvent};
+use softaux_audio_engine::stretch::StretcherSource;
 use softaux_library::TrackRef;
 use softaux_library::metadata::{ReplayGain, TrackMetadata};
 use softaux_library::tags::TagSource;
@@ -31,6 +32,7 @@ use softaux_plugin_host::dsp::{DspInstance, DspTimeLimits, ParamChange, StreamCo
 use softaux_plugin_host::manifest::PluginKind;
 use softaux_plugin_host::package::PackageLimits;
 use softaux_plugin_host::sandbox::{InstanceConfig, MemoryPolicy, PluginRuntime};
+use softaux_plugin_host::stretcher::StretcherTimeLimits;
 
 use softaux_visualization_host::supervisor::{Budgets, StopReason};
 use softaux_visualization_host::visualizer::VisualizerTimes;
@@ -176,11 +178,54 @@ enum Done {
     },
     /// The visualizer chosen could not be loaded.
     VisualizerFailed(String),
+    /// The stretcher chosen has been loaded, or could not be.
+    Stretcher {
+        plugin: String,
+        /// Which choice of stretcher this is the answer to.
+        choice: u64,
+        result: Result<Box<StretcherSource>, String>,
+    },
     /// The loudness adjustments stored with a track have been read.
     Gain {
         entry: u64,
         stored: ReplayGain,
     },
+}
+
+/// Loads a stretcher's package and makes what the engine needs to make
+/// instances of it, with these values of the plugin's own parameters. Runs
+/// on a thread of its own.
+fn stretcher_source(
+    installed: &Installed,
+    workers: &CompileWorkers,
+    params: Vec<ParamValue>,
+) -> Result<StretcherSource, String> {
+    let limits = PackageLimits::default();
+    let (plugin, component) =
+        load_package(&installed.package, &limits).map_err(|rejection| rejection.to_string())?;
+    let precompiled =
+        (installed.origin == Origin::Bundled).then(|| precompiled_beside(&installed.package));
+    let loaded = workers
+        .load(component, precompiled)
+        .recv()
+        .map_err(|_| "the compile workers have stopped".to_owned())?
+        .map_err(|error| error.to_string())?;
+    let package = installed.package.clone();
+    Ok(StretcherSource {
+        plugin: plugin.manifest.id.clone(),
+        component: loaded.component,
+        // Values for another version of the plugin's parameters than the one
+        // installed would not fit it.
+        params: if params.len() == plugin.manifest.params.len() {
+            params
+        } else {
+            softaux_plugin_host::params::defaults(&plugin.manifest)
+        },
+        config: Box::new(move || {
+            InstanceConfig::for_plugin(&plugin, package.clone(), &MemoryPolicy::default(), &limits)
+        }),
+        times: StretcherTimeLimits::default(),
+    })
 }
 
 /// Makes the instance a request asks for. Runs on the prepare worker.
@@ -266,6 +311,9 @@ pub struct EngineAdapter {
     /// Counts the choices of visualizer, so that one that takes long to
     /// compile does not arrive after a later choice.
     visualizer_choice: Arc<AtomicU64>,
+    /// Counts the choices of stretcher, so that one loaded for an earlier
+    /// choice is not taken up.
+    stretcher_choice: u64,
 }
 
 impl EngineAdapter {
@@ -325,6 +373,7 @@ impl EngineAdapter {
             gains: HashMap::new(),
             heard: None,
             visualizer_choice: Arc::default(),
+            stretcher_choice: 0,
         };
         if let Some(reason) = setup.no_output {
             adapter.reports.push(EngineReport::NoOutput { reason });
@@ -530,6 +579,22 @@ impl EngineAdapter {
                 Done::VisualizerFailed(reason) => {
                     self.report(PluginReport::VisualizerStopped { reason });
                 }
+                Done::Stretcher {
+                    plugin,
+                    choice,
+                    result,
+                } => {
+                    // Another stretcher has been chosen in the meantime.
+                    if choice != self.stretcher_choice {
+                        continue;
+                    }
+                    match result {
+                        Ok(source) => self.engine.set_stretcher(Some(*source)),
+                        Err(reason) => self
+                            .reports
+                            .push(EngineReport::StretcherFailed { plugin, reason }),
+                    }
+                }
                 Done::Gain { entry, stored } => {
                     self.gains.insert(entry, stored);
                     if self.heard == Some(entry) {
@@ -587,6 +652,38 @@ impl EnginePort for EngineAdapter {
 
     fn set_muted(&mut self, muted: bool) {
         self.engine.set_muted(muted);
+    }
+
+    fn set_rate(&mut self, tempo: f32, pitch: f32) {
+        self.engine.set_rate(tempo, pitch);
+    }
+
+    fn set_stretcher(&mut self, plugin: Option<&str>, params: &[ParamValue]) {
+        self.stretcher_choice += 1;
+        let installed = plugin
+            .and_then(|plugin| self.installed.get(plugin))
+            .filter(|installed| installed.plugin.manifest.kind == PluginKind::Stretcher)
+            .cloned();
+        let Some(installed) = installed else {
+            self.engine.set_stretcher(None);
+            return;
+        };
+        // Reading the package and compiling it take time: done on a thread
+        // of their own, and given to the engine when ready.
+        let choice = self.stretcher_choice;
+        let workers = Arc::clone(&self.workers);
+        let done = self.done_sender.clone();
+        let params = params.to_vec();
+        let _loader = thread::Builder::new()
+            .name("stretcher".into())
+            .spawn(move || {
+                let result = stretcher_source(&installed, &workers, params).map(Box::new);
+                let _ = done.send(Done::Stretcher {
+                    plugin: installed.plugin.manifest.id.clone(),
+                    choice,
+                    result,
+                });
+            });
     }
 
     fn set_audio(&mut self, audio: &AudioSettings) {
@@ -880,6 +977,7 @@ impl PolledEngine for EngineAdapter {
                     self.reports.push(EngineReport::Dropout(match cause {
                         UnderrunCause::Plugin { slot, .. } => DropoutCause::Slot(SlotId(slot)),
                         UnderrunCause::Decoder { decoder } => DropoutCause::Decoder(decoder),
+                        UnderrunCause::Stretcher { plugin } => DropoutCause::Stretcher(plugin),
                         UnderrunCause::System { .. } => DropoutCause::System,
                     }));
                 }
@@ -888,6 +986,10 @@ impl PolledEngine for EngineAdapter {
                 | EngineEvent::Recovered
                 | EngineEvent::Device(_)
                 | EngineEvent::DeviceUnavailable { .. } => {}
+                EngineEvent::StretcherFailed { plugin, reason } => {
+                    self.reports
+                        .push(EngineReport::StretcherFailed { plugin, reason });
+                }
             }
         }
         if self.load_reported.elapsed() >= LOAD_INTERVAL

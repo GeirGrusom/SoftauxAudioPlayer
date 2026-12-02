@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::core::{Command, POSITION_INTERVAL, PluginCommand, SAVE_DELAY};
 use crate::persist::{
-    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSettings, SavedSlot, Unreadable,
-    plugins_from_text, queue_from_text, session_from_text, settings_from_text,
+    Saved, SavedFile, SavedPlugins, SavedQueue, SavedRate, SavedSession, SavedSettings, SavedSlot,
+    Unreadable, plugins_from_text, queue_from_text, session_from_text, settings_from_text,
 };
 use crate::ports::{EngineReport, PluginReport};
 use crate::state::AudioSettings;
@@ -372,6 +372,7 @@ fn restored_volume_and_audio_settings_are_given_to_the_engine() {
         Saved {
             settings: Some(SavedSettings {
                 audio: audio.clone(),
+                rate: SavedRate::default(),
                 output: Output {
                     volume: 0.25,
                     muted: true,
@@ -555,6 +556,7 @@ fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
         Saved {
             settings: Some(SavedSettings {
                 audio: AudioSettings::default(),
+                rate: SavedRate::default(),
                 output: Output::default(),
                 ui: vec![("pane".into(), "files".into())],
             }),

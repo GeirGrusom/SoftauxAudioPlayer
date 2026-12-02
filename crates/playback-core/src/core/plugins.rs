@@ -25,6 +25,8 @@ pub enum Target {
     Visualizer(String),
     /// A decoder plugin, by id.
     Decoder(String),
+    /// A stretcher plugin, by id.
+    Stretcher(String),
 }
 
 /// What the listener asks for about plugins.
@@ -221,7 +223,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
 
     /// The parameter values stored for the target, and the plugin they
     /// belong to.
-    fn target_values(&self, target: &Target) -> Option<(&PluginInfo, ParamValues)> {
+    pub(super) fn target_values(&self, target: &Target) -> Option<(&PluginInfo, ParamValues)> {
         match target {
             Target::Slot(slot) => {
                 let slot = self.slot(*slot)?;
@@ -233,6 +235,18 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 let stored = self
                     .state
                     .visualizer
+                    .settings
+                    .iter()
+                    .find(|settings| settings.plugin == *id)
+                    .map(|settings| settings.params.clone())
+                    .unwrap_or_default();
+                Some((plugin, stored))
+            }
+            Target::Stretcher(id) => {
+                let plugin = self.plugin_of_kind(id, PluginKind::Stretcher)?;
+                let stored = self
+                    .state
+                    .rate
                     .settings
                     .iter()
                     .find(|settings| settings.plugin == *id)
@@ -303,6 +317,28 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     self.engine.set_visualizer_param(index, value);
                 }
             }
+            Target::Stretcher(id) => {
+                let id = id.clone();
+                let in_use = self.state.rate.stretcher.as_ref() == Some(&id);
+                self.update_rate(|rate| {
+                    match rate
+                        .settings
+                        .iter_mut()
+                        .find(|settings| settings.plugin == id)
+                    {
+                        Some(settings) => settings.params = values,
+                        None => rate.settings.push(PluginSettings {
+                            plugin: id,
+                            params: values,
+                        }),
+                    }
+                });
+                // The engine makes its stretcher anew with the values, and
+                // starts what is playing again: not while a control moves.
+                if in_use {
+                    self.stretcher_params_set();
+                }
+            }
             Target::Decoder(id) => {
                 if let Some(decoder) = self
                     .state
@@ -348,6 +384,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.state.plugins = plugins;
             self.publish(Change::Plugins(self.state.plugins.clone()));
         }
+        self.pick_stretcher();
 
         // Without a decoder nothing can be played, and the listener is
         // told so: now, and whoever starts listening later.

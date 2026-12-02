@@ -33,6 +33,15 @@ pub enum Fixture {
     /// Visualizer that fills the target with a colour worked out from the
     /// audio, or misbehaves. See [`model::visualizer`].
     Visualizer,
+    /// Stretcher: changes the tempo by repeating frames or leaving them out.
+    /// See [`model::stretcher`].
+    Stretcher,
+    /// Stretcher: passes audio through or misbehaves. See
+    /// [`model::faulty_stretcher`].
+    FaultyStretcher,
+    /// Stretcher: imports a WASI interface, which is outside its world, and
+    /// must be rejected.
+    StretcherExtraImport,
 }
 
 macro_rules! built {
@@ -59,7 +68,7 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 8] = [
+    pub const ALL: [Fixture; 11] = [
         Fixture::Gain,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
@@ -68,6 +77,9 @@ impl Fixture {
         Fixture::ToneDecoder,
         Fixture::FaultyDecoder,
         Fixture::Visualizer,
+        Fixture::Stretcher,
+        Fixture::FaultyStretcher,
+        Fixture::StretcherExtraImport,
     ];
 
     fn built(self) -> Built {
@@ -80,6 +92,9 @@ impl Fixture {
             Fixture::ToneDecoder => built!("tone-decoder"),
             Fixture::FaultyDecoder => built!("faulty-decoder"),
             Fixture::Visualizer => built!("visualizer"),
+            Fixture::Stretcher => built!("stretcher"),
+            Fixture::FaultyStretcher => built!("faulty-stretcher"),
+            Fixture::StretcherExtraImport => built!("stretcher-extra-import"),
         }
     }
 

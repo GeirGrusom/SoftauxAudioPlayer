@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -113,6 +114,32 @@ impl Install {
         drop(stdin);
         player.wait().unwrap();
         lines
+    }
+}
+
+impl Drop for Install {
+    fn drop(&mut self) {
+        // The bundled plugins are staged where nothing may be written, and
+        // a directory like that cannot be emptied: left as it is, the tree
+        // would stay behind when the temporary directory is removed.
+        let mut directories = vec![self.directory.path().to_path_buf()];
+        while let Some(directory) = directories.pop() {
+            let Ok(metadata) = std::fs::metadata(&directory) else {
+                continue;
+            };
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() | 0o700);
+            let _ = std::fs::set_permissions(&directory, permissions);
+            let Ok(entries) = std::fs::read_dir(&directory) else {
+                continue;
+            };
+            directories.extend(
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path()),
+            );
+        }
     }
 }
 

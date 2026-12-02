@@ -17,6 +17,7 @@ pub enum PluginKind {
     Decoder,
     Dsp,
     Visualizer,
+    Stretcher,
 }
 
 impl PluginKind {
@@ -26,6 +27,7 @@ impl PluginKind {
             Self::Decoder => "decoder",
             Self::Dsp => "dsp",
             Self::Visualizer => "visualizer",
+            Self::Stretcher => "stretcher",
         }
     }
 }
@@ -378,11 +380,12 @@ impl Manifest {
             "decoder" => PluginKind::Decoder,
             "dsp" => PluginKind::Dsp,
             "visualizer" => PluginKind::Visualizer,
+            "stretcher" => PluginKind::Stretcher,
             other => {
                 return Err(invalid(
                     "plugin.kind",
                     other,
-                    "the kind is decoder, dsp or visualizer",
+                    "the kind is decoder, dsp, visualizer or stretcher",
                 ));
             }
         };
@@ -740,6 +743,15 @@ kind = "decoder"
 api = "0.1"
 "#;
 
+    const STRETCHER: &str = r#"
+[plugin]
+id = "com.example.stretch"
+name = "Stretch"
+version = "1.0.0"
+kind = "stretcher"
+api = "0.1"
+"#;
+
     fn with(base: &str, addition: &str) -> Result<Manifest, ManifestError> {
         Manifest::parse(&format!("{base}\n{addition}"))
     }
@@ -848,7 +860,7 @@ api = "0.1"
             Err(invalid(
                 "plugin.kind",
                 "output",
-                "the kind is decoder, dsp or visualizer"
+                "the kind is decoder, dsp, visualizer or stretcher"
             ))
         );
     }
@@ -933,6 +945,65 @@ api = "0.1"
                 section: "decoder",
                 kind: PluginKind::Decoder,
                 actual: PluginKind::Dsp,
+            })
+        );
+    }
+
+    // nornheim: SOFT-62/AC2
+    #[test]
+    fn manifest_of_kind_stretcher_parses_as_a_stretcher() {
+        let manifest = Manifest::parse(STRETCHER).unwrap();
+
+        assert_eq!(manifest.kind, PluginKind::Stretcher);
+    }
+
+    // nornheim: SOFT-62/AC2
+    #[test]
+    fn stretcher_manifest_with_parameters_keeps_them() {
+        let manifest = with(
+            STRETCHER,
+            "[[param]]\nid = \"quality\"\nname = \"Quality\"\ntype = \"bool\"\ndefault = true",
+        )
+        .unwrap();
+
+        assert_eq!(manifest.params[0].id, "quality");
+    }
+
+    // nornheim: SOFT-62/AC2
+    #[test]
+    fn dsp_section_in_a_stretcher_manifest_is_rejected_naming_the_section() {
+        assert_eq!(
+            with(STRETCHER, "[dsp]\nchannels = \"any\""),
+            Err(ManifestError::SectionForOtherKind {
+                section: "dsp",
+                kind: PluginKind::Dsp,
+                actual: PluginKind::Stretcher,
+            })
+        );
+    }
+
+    // nornheim: SOFT-62/AC2
+    #[test]
+    fn decoder_section_in_a_stretcher_manifest_is_rejected_naming_the_section() {
+        assert_eq!(
+            with(STRETCHER, "[decoder]\nextensions = [\"flac\"]"),
+            Err(ManifestError::SectionForOtherKind {
+                section: "decoder",
+                kind: PluginKind::Decoder,
+                actual: PluginKind::Stretcher,
+            })
+        );
+    }
+
+    // nornheim: SOFT-62/AC2
+    #[test]
+    fn gpu_memory_limit_in_a_stretcher_manifest_is_rejected_naming_the_limit() {
+        assert_eq!(
+            with(STRETCHER, "[limits]\ngpu_memory_mib = 64"),
+            Err(ManifestError::SectionForOtherKind {
+                section: "limits.gpu_memory_mib",
+                kind: PluginKind::Visualizer,
+                actual: PluginKind::Stretcher,
             })
         );
     }

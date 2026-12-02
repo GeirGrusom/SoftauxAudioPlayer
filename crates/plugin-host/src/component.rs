@@ -84,6 +84,7 @@ fn allowed_imports(kind: PluginKind) -> &'static [&'static str] {
         PluginKind::Decoder => &["types", "host", "io"],
         PluginKind::Dsp => &["types", "host"],
         PluginKind::Visualizer => &["types", "host", "gpu"],
+        PluginKind::Stretcher => &["types", "host"],
     }
 }
 
@@ -220,6 +221,58 @@ mod tests {
                 Fixture::PcmDecoder.component()
             ),
             Ok(())
+        );
+    }
+
+    // nornheim: SOFT-62/AC3
+    #[test]
+    fn stretcher_fixture_passes_for_its_own_manifest() {
+        assert_eq!(
+            check_component(
+                &manifest(Fixture::Stretcher),
+                Fixture::Stretcher.component()
+            ),
+            Ok(())
+        );
+    }
+
+    // nornheim: SOFT-62/AC3
+    #[test]
+    fn dsp_component_under_a_stretcher_manifest_is_rejected_naming_both_kinds() {
+        assert_eq!(
+            check_component(&manifest(Fixture::Stretcher), Fixture::Gain.component()),
+            Err(ComponentError::WrongKind {
+                manifest: PluginKind::Stretcher,
+                exported: "dsp".into(),
+            })
+        );
+    }
+
+    // nornheim: SOFT-62/AC3
+    #[test]
+    fn stretcher_component_under_a_dsp_manifest_is_rejected_naming_both_kinds() {
+        assert_eq!(
+            check_component(&manifest(Fixture::Gain), Fixture::Stretcher.component()),
+            Err(ComponentError::WrongKind {
+                manifest: PluginKind::Dsp,
+                exported: "stretcher".into(),
+            })
+        );
+    }
+
+    // nornheim: SOFT-62/AC3
+    #[test]
+    fn stretcher_component_importing_wasi_is_rejected_naming_the_import() {
+        assert_eq!(
+            check_component(
+                &manifest(Fixture::StretcherExtraImport),
+                Fixture::StretcherExtraImport.component()
+            ),
+            Err(ComponentError::ForeignImports {
+                kind: PluginKind::Stretcher,
+                imports: "wasi:clocks/monotonic-clock@0.2.0".into(),
+                hint: WASI_HINT,
+            })
         );
     }
 

@@ -23,6 +23,33 @@ export global Transport {
     in property <RepeatMode> repeat;
     // Whether there is anything to play.
     in property <bool> has-entries;
+    // How fast what plays is played: 1 is as the file has it.
+    in property <float> tempo: 1;
+    // How many semitones the pitch is raised; lowered when negative.
+    in property <int> pitch;
+    // Whether there is a stretcher plugin to change tempo and pitch with.
+    in property <bool> rate-available;
+    // Whether what plays is at the tempo and pitch that are set.
+    in property <bool> rate-in-effect: true;
+    // Whether the controls for tempo and pitch are shown.
+    in-out property <bool> rate-shown;
+    pure public function tempo-text() -> string {
+        return round(tempo * 100) + " %";
+    }
+    pure public function pitch-text() -> string {
+        return pitch == 0 ? @tr("unchanged")
+            : pitch == 1 ? @tr("1 semitone up")
+            : pitch == -1 ? @tr("1 semitone down")
+            : pitch > 0 ? @tr("{} semitones up", pitch)
+            : @tr("{} semitones down", -pitch);
+    }
+    // What is to be said about the controls for tempo and pitch, when
+    // anything is.
+    pure public function rate-note() -> string {
+        return !rate-available ? @tr("No stretcher plugin is installed")
+            : !rate-in-effect ? @tr("Not in effect: the stretcher failed")
+            : "";
+    }
 
     callback toggle-play();
     callback stop();
@@ -34,6 +61,109 @@ export global Transport {
     callback toggle-mute();
     callback set-shuffle(bool);
     callback cycle-repeat();
+    // As a factor: 1 is as the file has it.
+    callback set-tempo(float);
+    // In semitones.
+    callback set-pitch(int);
+    callback reset-rate();
+}
+
+// The controls for tempo and pitch: a strip under the transport bar.
+export component RateBar inherits Rectangle {
+    background: Palette.alternate-background;
+    height: 40px;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        // The control beside it carries the name for a screen reader.
+        Text {
+            text: @tr("Tempo");
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ValueBar {
+                width: 180px;
+                label: @tr("Tempo");
+                value-text: Transport.tempo-text();
+                value: Transport.tempo;
+                minimum: 0.5;
+                maximum: 2;
+                step: 0.05;
+                enabled: Transport.rate-available;
+                moved(to) => {
+                    // To a whole number of hundredths.
+                    Transport.set-tempo(round(to * 100) / 100);
+                }
+            }
+        }
+
+        Text {
+            text: Transport.tempo-text();
+            accessible-role: none;
+            vertical-alignment: center;
+            min-width: 44px;
+        }
+
+        // The control beside it carries the name for a screen reader.
+        Text {
+            text: @tr("Pitch");
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ValueBar {
+                width: 180px;
+                label: @tr("Pitch");
+                value-text: Transport.pitch-text();
+                value: Transport.pitch;
+                minimum: -12;
+                maximum: 12;
+                step: 1;
+                enabled: Transport.rate-available;
+                moved(to) => {
+                    Transport.set-pitch(round(to));
+                }
+            }
+        }
+
+        Text {
+            text: Transport.pitch-text();
+            accessible-role: none;
+            vertical-alignment: center;
+            min-width: 110px;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            ToolButton {
+                label: @tr("Reset tempo and pitch");
+                text: @tr("Reset");
+                enabled: Transport.tempo != 1 || Transport.pitch != 0;
+                clicked => {
+                    Transport.reset-rate();
+                }
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: Transport.rate-note();
+            vertical-alignment: center;
+            overflow: elide;
+            color: Palette.foreground.transparentize(35%);
+            accessible-role: text;
+            accessible-label: @tr("Tempo and pitch");
+            accessible-value: self.text;
+        }
+    }
 }
 
 export component TransportBar inherits Rectangle {
@@ -190,6 +320,18 @@ export component TransportBar inherits Rectangle {
                     checked: Transport.repeat != RepeatMode.off;
                     clicked => {
                         Transport.cycle-repeat();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                ToolButton {
+                    label: @tr("Show tempo and pitch");
+                    text: Transport.tempo != 1 ? Transport.tempo-text() : @tr("Tempo");
+                    checked: Transport.rate-shown;
+                    clicked => {
+                        Transport.rate-shown = !Transport.rate-shown;
                     }
                 }
             }

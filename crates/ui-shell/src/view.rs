@@ -52,18 +52,21 @@ pub fn track_lines(track: &TrackRef, metadata: Option<&TrackMetadata>) -> (Strin
 }
 
 /// Where playback is now, given where it was reported to be a while ago.
-/// While a track plays the position moves on with the clock, up to the
-/// track's length; otherwise it stays where it was reported.
+/// While a track plays the position moves on with the clock, `speed` times
+/// as fast, up to the track's length; otherwise it stays where it was
+/// reported. The speed is the tempo: at double tempo a second of the clock
+/// is two of the track.
 pub fn displayed_position(
     reported: Duration,
     since_report: Duration,
     playing: bool,
+    speed: f32,
     length: Option<Duration>,
 ) -> Duration {
     if !playing {
         return reported;
     }
-    let position = reported + since_report;
+    let position = reported + since_report.mul_f32(speed.max(0.0));
     length.map_or(position, |length| position.min(length))
 }
 
@@ -88,11 +91,13 @@ pub enum NoticeKind {
     StoppedAfterFailures,
     DropoutSlot,
     DropoutDecoder,
+    DropoutStretcher,
     DropoutSystem,
     PluginSwitchedOff,
     NoFormats,
     NoAudioOutput,
     VisualizerStopped,
+    StretcherFailed,
     InstallFailed,
     RemoveFailed,
     StateUnreadable,
@@ -157,6 +162,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             String::new(),
             NoticeTarget::Plugins,
         ),
+        Notice::Dropout(DropoutCause::Stretcher(stretcher)) => view(
+            NoticeKind::DropoutStretcher,
+            plugin_name(state, stretcher),
+            String::new(),
+            NoticeTarget::Plugins,
+        ),
         Notice::Dropout(DropoutCause::System) => view(
             NoticeKind::DropoutSystem,
             String::new(),
@@ -183,6 +194,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             NoticeKind::NoFormats,
             String::new(),
             String::new(),
+            NoticeTarget::Plugins,
+        ),
+        Notice::StretcherFailed { plugin, reason } => view(
+            NoticeKind::StretcherFailed,
+            plugin_name(state, plugin),
+            reason.clone(),
             NoticeTarget::Plugins,
         ),
         Notice::VisualizerStopped { plugin, reason } => view(
@@ -286,7 +303,7 @@ mod tests {
     // nornheim: SOFT-30/AC4
     #[test]
     fn position_moves_on_with_the_clock_while_playing() {
-        let shown = displayed_position(10 * SECOND, SECOND / 4, true, Some(60 * SECOND));
+        let shown = displayed_position(10 * SECOND, SECOND / 4, true, 1.0, Some(60 * SECOND));
 
         assert_eq!(shown, Duration::from_millis(10_250));
     }
@@ -294,7 +311,7 @@ mod tests {
     // nornheim: SOFT-30/AC4
     #[test]
     fn position_stays_where_it_was_reported_while_not_playing() {
-        let shown = displayed_position(10 * SECOND, 5 * SECOND, false, Some(60 * SECOND));
+        let shown = displayed_position(10 * SECOND, 5 * SECOND, false, 1.0, Some(60 * SECOND));
 
         assert_eq!(shown, 10 * SECOND);
     }
@@ -302,7 +319,7 @@ mod tests {
     // nornheim: SOFT-30/AC4
     #[test]
     fn position_does_not_pass_the_end_of_the_track() {
-        let shown = displayed_position(59 * SECOND, 5 * SECOND, true, Some(60 * SECOND));
+        let shown = displayed_position(59 * SECOND, 5 * SECOND, true, 1.0, Some(60 * SECOND));
 
         assert_eq!(shown, 60 * SECOND);
     }
@@ -310,7 +327,7 @@ mod tests {
     // nornheim: SOFT-30/AC4
     #[test]
     fn position_of_a_track_without_a_length_moves_on_without_end() {
-        let shown = displayed_position(59 * SECOND, 5 * SECOND, true, None);
+        let shown = displayed_position(59 * SECOND, 5 * SECOND, true, 1.0, None);
 
         assert_eq!(shown, 64 * SECOND);
     }
@@ -376,5 +393,54 @@ mod tests {
             (view.kind, view.subject.as_str()),
             (NoticeKind::DropoutDecoder, "org.example.slow")
         );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn notice_of_a_dropout_put_down_to_a_stretcher_names_the_stretcher() {
+        let notice = Notice::Dropout(DropoutCause::Stretcher("org.example.stretch".into()));
+
+        let view = notice_view(&notice, &State::default());
+
+        assert_eq!(
+            (view.kind, view.subject.as_str()),
+            (NoticeKind::DropoutStretcher, "org.example.stretch")
+        );
+    }
+
+    // nornheim: SOFT-66/AC7
+    #[test]
+    fn notice_of_a_stretcher_that_failed_names_the_stretcher_and_the_reason() {
+        let notice = Notice::StretcherFailed {
+            plugin: "org.example.stretch".into(),
+            reason: "it trapped".into(),
+        };
+
+        let view = notice_view(&notice, &State::default());
+
+        assert_eq!(
+            (view.kind, view.subject.as_str(), view.detail.as_str()),
+            (
+                NoticeKind::StretcherFailed,
+                "org.example.stretch",
+                "it trapped"
+            )
+        );
+    }
+
+    // nornheim: SOFT-67/AC3
+    #[test]
+    fn position_at_double_tempo_moves_on_two_seconds_for_each_second_that_passes() {
+        let shown = displayed_position(10 * SECOND, 3 * SECOND, true, 2.0, Some(60 * SECOND));
+
+        assert_eq!(shown, 16 * SECOND);
+    }
+
+    // nornheim: SOFT-67/AC3
+    #[test]
+    fn position_at_half_tempo_moves_on_half_a_second_for_each_second_that_passes() {
+        let shown = displayed_position(10 * SECOND, 4 * SECOND, true, 0.5, None);
+
+        assert_eq!(shown, 12 * SECOND);
     }
 }

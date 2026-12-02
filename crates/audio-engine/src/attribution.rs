@@ -16,6 +16,9 @@ pub enum UnderrunCause {
     /// The render thread was waiting for audio, and the decoder named here is
     /// slower than real time.
     Decoder { decoder: String },
+    /// The render thread was waiting for audio, and the stretcher named here
+    /// makes it more slowly than it plays.
+    Stretcher { plugin: String },
     /// Neither a plugin nor a decoder was too slow: the machine was
     /// overloaded, or reading the file stalled. The figures show that the
     /// plugins were within their time.
@@ -42,6 +45,9 @@ pub struct UnderrunEvidence<'a> {
     /// The decoder of the playing track, if it has been reported as slower
     /// than real time.
     pub slow_decoder: Option<&'a str>,
+    /// The stretcher, if it makes audio more slowly than it plays or did so
+    /// lately.
+    pub slow_stretcher: Option<&'a str>,
     /// A slot that was taken out of the chain for being too slow so lately
     /// that the buffer it emptied has not had time to fill again, with the
     /// share of real time it took.
@@ -80,6 +86,15 @@ pub fn attribute(evidence: &UnderrunEvidence<'_>) -> UnderrunCause {
     {
         return UnderrunCause::Plugin { slot, load };
     }
+    // The stretcher comes after the decoder, and audio that is late for
+    // want of the stretcher is late whatever the decoder does.
+    if (evidence.waiting_for_decoder || evidence.starved_lately)
+        && let Some(plugin) = evidence.slow_stretcher
+    {
+        return UnderrunCause::Stretcher {
+            plugin: plugin.to_owned(),
+        };
+    }
     if (evidence.waiting_for_decoder || evidence.starved_lately)
         && let Some(decoder) = evidence.slow_decoder
     {
@@ -104,6 +119,7 @@ mod tests {
             waiting_for_decoder: false,
             starved_lately: false,
             slow_decoder: None,
+            slow_stretcher: None,
             lately_too_slow: None,
         }
     }
@@ -250,5 +266,52 @@ mod tests {
                 waiting_for_decoder: false,
             }
         );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn slow_stretcher_while_the_render_thread_waits_puts_the_underrun_down_to_the_stretcher() {
+        let cause = attribute(&UnderrunEvidence {
+            waiting_for_decoder: true,
+            slow_stretcher: Some("org.example.stretch"),
+            ..evidence(0.2, Some((7, 0.2)))
+        });
+
+        assert_eq!(
+            cause,
+            UnderrunCause::Stretcher {
+                plugin: "org.example.stretch".into()
+            }
+        );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn slow_stretcher_is_blamed_before_a_slow_decoder() {
+        let cause = attribute(&UnderrunEvidence {
+            starved_lately: true,
+            slow_decoder: Some("org.example.flac"),
+            slow_stretcher: Some("org.example.stretch"),
+            ..evidence(0.0, None)
+        });
+
+        assert_eq!(
+            cause,
+            UnderrunCause::Stretcher {
+                plugin: "org.example.stretch".into()
+            }
+        );
+    }
+
+    // nornheim: SOFT-65/AC5
+    #[test]
+    fn slow_chain_is_blamed_before_a_slow_stretcher() {
+        let cause = attribute(&UnderrunEvidence {
+            waiting_for_decoder: true,
+            slow_stretcher: Some("org.example.stretch"),
+            ..evidence(1.4, Some((7, 1.3)))
+        });
+
+        assert_eq!(cause, UnderrunCause::Plugin { slot: 7, load: 1.3 });
     }
 }
