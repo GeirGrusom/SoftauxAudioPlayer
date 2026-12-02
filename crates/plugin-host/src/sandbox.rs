@@ -372,6 +372,7 @@ mod tests {
         sample_rate: 48_000,
         channels: 1,
         max_block_frames: 512,
+        max_output_frames: 512,
     };
 
     fn runtime() -> PluginRuntime {
@@ -444,6 +445,7 @@ mod tests {
                 plugin
                     .softaux_plugin_dsp()
                     .call_process(store, samples, changes)
+                    .map(|processed| processed.samples)
             })
         }
 
@@ -848,7 +850,7 @@ mod tests {
 
     fn manifest(memory: &str) -> Manifest {
         Manifest::parse(&format!(
-            "[plugin]\nid = \"com.example.eq\"\nname = \"EQ\"\nversion = \"1.0.0\"\nkind = \"dsp\"\napi = \"0.1\"\n{memory}"
+            "[plugin]\nid = \"com.example.eq\"\nname = \"EQ\"\nversion = \"1.0.0\"\nkind = \"dsp\"\napi = \"2.0\"\n{memory}"
         ))
         .unwrap()
     }

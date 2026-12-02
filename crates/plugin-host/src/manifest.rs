@@ -731,7 +731,7 @@ id = "com.example.eq"
 name = "EQ"
 version = "1.2.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 "#;
 
     const DECODER: &str = r#"
@@ -740,7 +740,7 @@ id = "com.example.flac"
 name = "FLAC"
 version = "1.0.0"
 kind = "decoder"
-api = "0.1"
+api = "2.0"
 "#;
 
     const STRETCHER: &str = r#"
@@ -749,7 +749,7 @@ id = "com.example.stretch"
 name = "Stretch"
 version = "1.0.0"
 kind = "stretcher"
-api = "0.1"
+api = "2.0"
 "#;
 
     fn with(base: &str, addition: &str) -> Result<Manifest, ManifestError> {
@@ -782,7 +782,7 @@ api = "0.1"
             (
                 "com.example.eq",
                 PluginKind::Dsp,
-                ApiVersion::new(0, 1),
+                ApiVersion::new(2, 0),
                 Version::new(1, 2, 0)
             )
         );
@@ -868,7 +868,7 @@ api = "0.1"
     // nornheim: SOFT-6/AC2
     #[test]
     fn api_without_a_minor_number_is_rejected_naming_it() {
-        let error = replaced("api = \"0.1\"", "api = \"1\"").unwrap_err();
+        let error = replaced("api = \"2.0\"", "api = \"1\"").unwrap_err();
 
         assert!(matches!(
             error,

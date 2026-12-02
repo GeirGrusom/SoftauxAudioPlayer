@@ -1,4 +1,4 @@
-package softaux:plugin@0.1.0;
+package softaux:plugin@2.0.0;
 
 /// Functions every plugin may import.
 interface host {

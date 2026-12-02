@@ -639,6 +639,7 @@ mod tests {
                     sample_rate: self.format.sample_rate,
                     channels: channels as u32,
                     max_block_frames: BLOCK as u32,
+                    max_output_frames: BLOCK as u32,
                 },
                 &[ParamValue::Number(gain)],
                 DspTimeLimits::default(),

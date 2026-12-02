@@ -3,7 +3,7 @@ id = "org.softaux.fixture.faulty-decoder"
 name = "Fixture: faulty decoder"
 version = "0.0.0"
 kind = "decoder"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Decodes one second of a constant value, or misbehaves in the way its mode parameter selects."
 

@@ -454,6 +454,7 @@ impl Rig {
                 sample_rate: RATE,
                 channels: 2,
                 max_block_frames: 512,
+                max_output_frames: 512,
             },
             &[ParamValue::Number(gain)],
             DspTimeLimits::default(),

@@ -181,6 +181,18 @@ impl std::fmt::Display for SwitchOffReason {
                 formatter,
                 "it kept returning blocks of the wrong length, the last of {returned} samples"
             ),
+            Self::UnusableOutput(BlockOutcome::SilencedPartFrame { returned }) => write!(
+                formatter,
+                "it kept returning blocks that are not whole frames, the last of {returned} samples"
+            ),
+            Self::UnusableOutput(BlockOutcome::SilencedTooManyFrames { returned, room }) => write!(
+                formatter,
+                "it kept returning more frames than there is room for, the last time {returned} where there is room for {room}"
+            ),
+            Self::UnusableOutput(BlockOutcome::SilencedReadBeyondInput { read, given }) => write!(
+                formatter,
+                "it kept saying it read more frames than it was given, the last time {read} of {given}"
+            ),
             Self::UnusableOutput(BlockOutcome::Processed) => {
                 write!(formatter, "its output could not be used")
             }
@@ -755,6 +767,7 @@ mod tests {
                     sample_rate: RATE,
                     channels: 1,
                     max_block_frames: BLOCK as u32,
+                    max_output_frames: BLOCK as u32,
                 },
                 params,
                 DspTimeLimits::default(),

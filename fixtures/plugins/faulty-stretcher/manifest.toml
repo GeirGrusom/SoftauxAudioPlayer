@@ -3,7 +3,7 @@ id = "org.softaux.fixture.faulty-stretcher"
 name = "Fixture: faulty stretcher"
 version = "0.0.0"
 kind = "stretcher"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Stretches as the stretcher fixture does, or misbehaves in the way its mode parameter selects."
 

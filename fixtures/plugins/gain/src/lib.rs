@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 
-use bindings::exports::softaux::plugin::dsp::{Guest, StreamConfig, StreamInfo};
+use bindings::exports::softaux::plugin::dsp::{Guest, Processed, StreamConfig, StreamInfo};
 use bindings::softaux::plugin::types::{ParamChange, ParamValue, PluginError};
 use softaux_fixture_model::gain::{Channel, LATENCY_FRAMES, TAIL_FRAMES};
 
@@ -64,9 +64,9 @@ impl Guest for Plugin {
         })
     }
 
-    fn process(mut samples: Vec<f32>, changes: Vec<ParamChange>) -> Vec<f32> {
-        STATE.with_borrow_mut(|state| {
-            let Some(state) = state else { return };
+    fn process(mut samples: Vec<f32>, changes: Vec<ParamChange>) -> Processed {
+        let frames = STATE.with_borrow_mut(|state| {
+            let Some(state) = state else { return 0 };
             let frames = samples.len() / state.channels.len();
             let gain_at_start = state.gain;
 
@@ -93,9 +93,13 @@ impl Guest for Plugin {
                 .filter_map(|change| gain_of(&change.value))
                 .next_back()
                 .unwrap_or(gain_at_start);
+            frames
         });
         // The block the host wrote into the arena is returned in place.
-        samples
+        Processed {
+            samples,
+            frames_read: frames as u32,
+        }
     }
 
     fn reset() {

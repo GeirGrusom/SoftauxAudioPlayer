@@ -1,4 +1,4 @@
-package softaux:plugin@0.1.0;
+package softaux:plugin@2.0.0;
 
 /// Read-only access to the one file a decoder was asked to open.
 interface io {

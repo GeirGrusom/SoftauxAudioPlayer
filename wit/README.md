@@ -17,8 +17,9 @@ against the same files.
 | `gpu.wit` | **Placeholder** for the pinned WebGPU interface (SOFT-27) |
 
 The authoritative description of the interface is "Plugin SDK Design" in
-Nornheim Architect. The version is `0.x` and may change freely until the first
-player release, when it becomes `1.0.0`.
+Nornheim Architect. The version is `2.0.0`, the major version of the player
+it came with: a player loads a plugin built against its own major version and
+its own minor version or an older one.
 
 ## Checking a change
 

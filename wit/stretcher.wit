@@ -1,4 +1,4 @@
-package softaux:plugin@0.1.0;
+package softaux:plugin@2.0.0;
 
 /// A stretcher: changes how fast audio plays without changing its pitch, and
 /// its pitch without changing how fast it plays. The one kind of plugin that

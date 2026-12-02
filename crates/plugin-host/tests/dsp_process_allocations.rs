@@ -84,6 +84,7 @@ fn a_run_of_process_calls_makes_no_allocation_on_the_calling_thread() {
             sample_rate: 48_000,
             channels: 2,
             max_block_frames: 1024,
+            max_output_frames: 1024,
         },
         &[ParamValue::Number(0.5)],
         DspTimeLimits::default(),

@@ -764,6 +764,7 @@ impl PluginPort for EngineAdapter {
                 sample_rate: format.sample_rate,
                 channels: u32::from(format.channels),
                 max_block_frames: self.block_frames() as u32,
+                max_output_frames: self.block_frames() as u32,
             },
             params: params.to_vec(),
             state: state.map(<[u8]>::to_vec),

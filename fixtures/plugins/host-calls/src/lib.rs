@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use bindings::exports::softaux::plugin::dsp::{Guest, StreamConfig, StreamInfo};
+use bindings::exports::softaux::plugin::dsp::{Guest, Processed, StreamConfig, StreamInfo};
 use bindings::softaux::plugin::host::{LogLevel, asset, log};
 use bindings::softaux::plugin::types::{ParamChange, ParamValue, PluginError};
 use softaux_fixture_model::host_calls::{
@@ -16,6 +16,7 @@ thread_local! {
     static ASSET_AT_PREPARE: Cell<f32> = const { Cell::new(-1.0) };
     static LINES: Cell<u32> = const { Cell::new(0) };
     static LINE_LENGTH: Cell<u32> = const { Cell::new(0) };
+    static CHANNELS: Cell<usize> = const { Cell::new(1) };
 }
 
 fn apply(param: u32, value: &ParamValue) {
@@ -31,10 +32,11 @@ fn apply(param: u32, value: &ParamValue) {
 struct Plugin;
 
 impl Guest for Plugin {
-    fn prepare(_config: StreamConfig, params: Vec<ParamValue>) -> Result<StreamInfo, PluginError> {
+    fn prepare(config: StreamConfig, params: Vec<ParamValue>) -> Result<StreamInfo, PluginError> {
         for (index, value) in params.iter().enumerate() {
             apply(index as u32, value);
         }
+        CHANNELS.set(config.channels.max(1) as usize);
         match asset(ASSET_NAME) {
             Some(contents) => {
                 ASSET_AT_PREPARE.set(contents.first().map_or(-1.0, |byte| f32::from(*byte)));
@@ -48,7 +50,7 @@ impl Guest for Plugin {
         })
     }
 
-    fn process(mut samples: Vec<f32>, changes: Vec<ParamChange>) -> Vec<f32> {
+    fn process(mut samples: Vec<f32>, changes: Vec<ParamChange>) -> Processed {
         for change in &changes {
             apply(change.param, &change.value);
         }
@@ -68,7 +70,10 @@ impl Guest for Plugin {
         if let Some(sample) = samples.get_mut(SAMPLE_ASSET_IN_PROCESS) {
             *sample = asset_in_process;
         }
-        samples
+        Processed {
+            frames_read: (samples.len() / CHANNELS.get()) as u32,
+            samples,
+        }
     }
 
     fn reset() {}

@@ -162,7 +162,7 @@ def main():
             sys.exit(f"`{name}` was left out but is still referred to")
 
     header = [
-        "package softaux:plugin@0.1.0;",
+        "package softaux:plugin@2.0.0;",
         "",
         "/// What a visualizer draws through: a reduced copy of the WebGPU interface",
         "/// proposed for WASI.",

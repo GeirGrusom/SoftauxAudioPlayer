@@ -3,7 +3,7 @@ id = "org.softaux.fixture.stretcher"
 name = "Fixture: stretcher"
 version = "0.0.0"
 kind = "stretcher"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Changes the tempo by repeating frames or leaving them out, and leaves the pitch alone."
 

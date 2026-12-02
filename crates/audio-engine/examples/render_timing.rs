@@ -44,6 +44,7 @@ fn main() {
             sample_rate: SAMPLE_RATE,
             channels: CHANNELS as u32,
             max_block_frames: 1024,
+            max_output_frames: 1024,
         },
         &[ParamValue::Number(0.5)],
         DspTimeLimits::default(),
