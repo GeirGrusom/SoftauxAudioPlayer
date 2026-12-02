@@ -44,45 +44,19 @@ pub struct TrackDescription {
 }
 
 /// What the desktop is told about playback.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NowPlaying {
     pub status: PlaybackStatus,
     pub track: Option<TrackDescription>,
     pub position: Duration,
     /// Linear, 0 to 1.
     pub volume: f64,
-    /// How fast the position moves: 1 is as the clock does.
-    pub rate: f64,
-    /// The slowest and the fastest rate that can be set. Both are 1 when
-    /// the rate cannot be changed.
-    pub minimum_rate: f64,
-    pub maximum_rate: f64,
     pub shuffle: bool,
     pub loop_status: LoopStatus,
     pub can_play: bool,
     pub can_go_next: bool,
     pub can_go_previous: bool,
     pub can_seek: bool,
-}
-
-impl Default for NowPlaying {
-    fn default() -> Self {
-        Self {
-            status: PlaybackStatus::default(),
-            track: None,
-            position: Duration::ZERO,
-            volume: 0.0,
-            rate: 1.0,
-            minimum_rate: 1.0,
-            maximum_rate: 1.0,
-            shuffle: false,
-            loop_status: LoopStatus::default(),
-            can_play: false,
-            can_go_next: false,
-            can_go_previous: false,
-            can_seek: false,
-        }
-    }
 }
 
 /// What the desktop asks of the player.
@@ -103,8 +77,6 @@ pub enum MediaCommand {
         position: Duration,
     },
     SetVolume(f64),
-    /// Play this many times as fast as the clock.
-    SetRate(f64),
     SetShuffle(bool),
     SetLoop(LoopStatus),
     /// Play what is at this URL.

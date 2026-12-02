@@ -8,7 +8,7 @@ use std::time::Duration;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, SharedString};
 use softaux_playback_core::core::Command;
-use softaux_playback_core::state::{Change, EntryId, Output, PlayState, Rate, State, Transport};
+use softaux_playback_core::state::{EntryId, Output, PlayState, State, Transport};
 use softaux_ui_shell::shell::Dialog;
 use softaux_ui_shell::ui;
 
@@ -139,72 +139,6 @@ fn control_down_turns_the_volume_down_a_step() {
     press(&rig, &control(Key::DownArrow));
 
     assert_eq!(rig.commands(), [Command::SetVolume(0.45)]);
-}
-
-/// As `mid_track`, with a stretcher installed.
-fn mid_track_with_a_stretcher() -> Rig {
-    let rig = mid_track();
-    rig.shell.apply(&Change::Rate(Rate {
-        stretcher: Some("org.example.stretch".into()),
-        ..Rate::default()
-    }));
-    rig
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn control_shift_up_makes_the_tempo_a_step_faster() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(&rig, &control_shift(Key::UpArrow));
-
-    assert_eq!(rig.commands(), [Command::SetTempo(1.05)]);
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn control_shift_down_makes_the_tempo_a_step_slower() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(&rig, &control_shift(Key::DownArrow));
-
-    assert_eq!(rig.commands(), [Command::SetTempo(0.95)]);
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn alt_shift_up_raises_the_pitch_a_semitone() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(
-        &rig,
-        &[Key::Alt.into(), Key::Shift.into(), Key::UpArrow.into()],
-    );
-
-    assert_eq!(rig.commands(), [Command::SetPitch(1)]);
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn alt_shift_down_lowers_the_pitch_a_semitone() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(
-        &rig,
-        &[Key::Alt.into(), Key::Shift.into(), Key::DownArrow.into()],
-    );
-
-    assert_eq!(rig.commands(), [Command::SetPitch(-1)]);
-}
-
-// nornheim: SOFT-67/AC6
-#[test]
-fn control_zero_sets_tempo_and_pitch_back() {
-    let rig = mid_track_with_a_stretcher();
-
-    press(&rig, &control("0"));
-
-    assert_eq!(rig.commands(), [Command::ResetRate]);
 }
 
 // nornheim: SOFT-35/AC1

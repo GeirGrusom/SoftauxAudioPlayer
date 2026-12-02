@@ -9,7 +9,6 @@ use wasmtime::component::Component;
 
 const DSP: &str = "softaux:plugin/dsp@2.0.0";
 const DECODER: &str = "softaux:plugin/decoder@2.0.0";
-const STRETCHER: &str = "softaux:plugin/stretcher@2.0.0";
 
 fn exports(fixture: Fixture) -> Vec<String> {
     let engine = Engine::default();
@@ -92,36 +91,6 @@ fn pcm_decoder_component_imports_the_input_stream_and_the_shared_types() {
 fn extra_import_component_imports_a_wasi_interface() {
     assert_eq!(
         imports(Fixture::ExtraImport),
-        [
-            "softaux:plugin/types@2.0.0",
-            "wasi:clocks/monotonic-clock@0.2.0"
-        ]
-    );
-}
-
-// nornheim: SOFT-62/AC1
-#[test]
-fn stretcher_component_exports_the_stretcher_interface() {
-    assert_eq!(exports(Fixture::Stretcher), [STRETCHER]);
-}
-
-// nornheim: SOFT-62/AC1
-#[test]
-fn stretcher_component_imports_only_the_shared_types() {
-    assert_eq!(imports(Fixture::Stretcher), ["softaux:plugin/types@2.0.0"]);
-}
-
-// nornheim: SOFT-63/AC8
-#[test]
-fn faulty_stretcher_component_exports_the_stretcher_interface() {
-    assert_eq!(exports(Fixture::FaultyStretcher), [STRETCHER]);
-}
-
-// nornheim: SOFT-62/AC3
-#[test]
-fn stretcher_extra_import_component_imports_a_wasi_interface() {
-    assert_eq!(
-        imports(Fixture::StretcherExtraImport),
         [
             "softaux:plugin/types@2.0.0",
             "wasi:clocks/monotonic-clock@0.2.0"

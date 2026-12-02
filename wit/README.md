@@ -1,7 +1,7 @@
 # Plugin interface package
 
 The WIT package `softaux:plugin`: the contract between the player and decoder,
-DSP, visualizer and stretcher plugins. The Plugin Host generates its host bindings from
+DSP and visualizer plugins. The Plugin Host generates its host bindings from
 these files (`crates/plugin-host/src/bindings.rs`), and plugin projects build
 against the same files.
 
@@ -13,7 +13,6 @@ against the same files.
 | `decoder.wit` | The decoder interface and the `decoder-plugin` world |
 | `dsp.wit` | The DSP interface and the `dsp-plugin` world |
 | `visualizer.wit` | The visualizer interface and the `visualizer-plugin` world |
-| `stretcher.wit` | The stretcher interface and the `stretcher-plugin` world |
 | `gpu.wit` | **Placeholder** for the pinned WebGPU interface (SOFT-27) |
 
 The authoritative description of the interface is "Plugin SDK Design" in

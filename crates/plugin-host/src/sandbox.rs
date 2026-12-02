@@ -66,9 +66,7 @@ impl MemoryPolicy {
     pub fn ceiling(&self, manifest: &Manifest) -> usize {
         let (default, cap) = match manifest.kind {
             PluginKind::Decoder => (self.decoder_default_mib, self.decoder_cap_mib),
-            // A stretcher holds what an effect holds: some audio and what
-            // it has worked out from it.
-            PluginKind::Dsp | PluginKind::Stretcher => (self.dsp_default_mib, self.dsp_cap_mib),
+            PluginKind::Dsp => (self.dsp_default_mib, self.dsp_cap_mib),
             PluginKind::Visualizer => (self.visualizer_default_mib, self.visualizer_cap_mib),
         };
         manifest.memory_mib.unwrap_or(default).min(cap) as usize * MIB
@@ -229,8 +227,7 @@ impl PluginRuntime {
         store.limiter(|state| &mut state.memory);
         store.set_epoch_deadline(ticks(INSTANTIATION_LIMIT));
         let linker = match config.kind {
-            // The stretcher's world imports what the DSP world imports.
-            PluginKind::Dsp | PluginKind::Stretcher => &self.dsp,
+            PluginKind::Dsp => &self.dsp,
             PluginKind::Decoder => &self.decoder,
             PluginKind::Visualizer => &self.visualizer,
         };

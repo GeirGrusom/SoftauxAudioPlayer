@@ -23,13 +23,6 @@ export global Transport {
     in property <RepeatMode> repeat;
     // Whether there is anything to play.
     in property <bool> has-entries;
-    // How fast what plays is played: 1 is as the file has it.
-    in property <float> tempo: 1;
-    // How many semitones the pitch is raised; lowered when negative.
-    in property <int> pitch;
-    // Whether a stretcher has been added to the effects, to change tempo
-    // and pitch with. They are set in its settings there.
-    in property <bool> rate-available;
 
     callback toggle-play();
     callback stop();
@@ -41,11 +34,6 @@ export global Transport {
     callback toggle-mute();
     callback set-shuffle(bool);
     callback cycle-repeat();
-    // As a factor: 1 is as the file has it.
-    callback set-tempo(float);
-    // In semitones.
-    callback set-pitch(int);
-    callback reset-rate();
 }
 
 export component TransportBar inherits Rectangle {

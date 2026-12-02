@@ -36,11 +36,16 @@ pub use visualization::{NoVisualization, Placement, SETTLE, VisualizationPort, p
 
 use crate::ui;
 use crate::view::{
-    NoticeKind, NoticeTarget, NoticeView, displayed_position, format_time, notice_view, track_lines,
+    NoticeKind, NoticeTarget, NoticeView, displayed_position, format_time, notice_view,
+    speed_between, track_lines,
 };
 
 /// How often the position shown is moved on while a track plays.
 pub const POSITION_TICK: Duration = Duration::from_millis(100);
+
+/// The least time between two reports of the position for how fast it
+/// moves to be worked out from them.
+const SPEED_REPORTS_APART: Duration = Duration::from_millis(100);
 
 /// How many notices are kept on screen. An older one makes way for a new.
 pub const NOTICES_SHOWN: usize = 5;
@@ -256,6 +261,11 @@ struct Inner {
     notice_rows: Rc<VecModel<ui::NoticeRow>>,
     /// The position as last reported, and when.
     reported: Cell<(Duration, Instant)>,
+    /// How fast the position has been moving between reports, and the
+    /// entry those were of. An effect that plays audio faster or slower
+    /// makes it another than 1.
+    speed: Cell<f32>,
+    reported_of: Cell<Option<EntryId>>,
     /// The track the transport shows, to tell when it becomes another.
     shown_track: RefCell<Option<TrackRef>>,
     /// The ticket of the request for the picture the transport waits for.
@@ -330,7 +340,7 @@ impl Inner {
             reported,
             now.saturating_duration_since(at),
             state.transport.state == PlayState::Playing,
-            state.rate.speed(),
+            self.speed.get(),
             state.transport.duration,
         );
         let transport = window.global::<ui::Transport>();
@@ -365,7 +375,24 @@ impl Inner {
                 Repeat::All => ui::RepeatMode::All,
                 Repeat::One => ui::RepeatMode::One,
             });
-            self.reported.set((playing.position, Instant::now()));
+            let now = Instant::now();
+            let (before, at) = self.reported.get();
+            let same_track =
+                self.reported_of.get() == playing.current && playing.state == PlayState::Playing;
+            if !same_track {
+                self.speed.set(1.0);
+            } else if playing.position != before
+                && now.saturating_duration_since(at) >= SPEED_REPORTS_APART
+            {
+                // Half of the way to what the latest two reports say, so
+                // that one report that came late does not show.
+                let measured =
+                    speed_between(before, playing.position, now.saturating_duration_since(at));
+                self.speed
+                    .set(self.speed.get() + (measured - self.speed.get()) / 2.0);
+            }
+            self.reported_of.set(playing.current);
+            self.reported.set((playing.position, now));
         }
         self.show_position(&window, Instant::now());
 
@@ -410,16 +437,6 @@ impl Inner {
         transport.set_muted(state.output.muted);
     }
 
-    /// Shows the tempo and pitch, and whether they can be set.
-    fn show_rate(&self) {
-        let Some(window) = self.window() else { return };
-        let transport = window.global::<ui::Transport>();
-        let state = self.state.borrow();
-        transport.set_tempo(state.rate.tempo);
-        transport.set_pitch(state.rate.pitch);
-        transport.set_rate_available(state.rate.stretcher.is_some());
-    }
-
     fn show_queue(&self) {
         self.queue.set_entries(&self.state.borrow().queue.entries);
     }
@@ -432,11 +449,9 @@ impl Inner {
                 NoticeKind::StoppedAfterFailures => ui::NoticeKind::StoppedAfterFailures,
                 NoticeKind::DropoutSlot => ui::NoticeKind::DropoutSlot,
                 NoticeKind::DropoutDecoder => ui::NoticeKind::DropoutDecoder,
-                NoticeKind::DropoutStretcher => ui::NoticeKind::DropoutStretcher,
                 NoticeKind::DropoutSystem => ui::NoticeKind::DropoutSystem,
                 NoticeKind::PluginSwitchedOff => ui::NoticeKind::PluginSwitchedOff,
                 NoticeKind::VisualizerStopped => ui::NoticeKind::VisualizerStopped,
-                NoticeKind::StretcherFailed => ui::NoticeKind::StretcherFailed,
                 NoticeKind::NoFormats => ui::NoticeKind::NoFormats,
                 NoticeKind::NoAudioOutput => ui::NoticeKind::NoAudioOutput,
                 NoticeKind::InstallFailed => ui::NoticeKind::InstallFailed,
@@ -559,6 +574,8 @@ impl Shell {
             notices: RefCell::new(Vec::new()),
             notice_rows: Rc::clone(&notice_rows),
             reported: Cell::new((Duration::ZERO, Instant::now())),
+            speed: Cell::new(1.0),
+            reported_of: Cell::new(None),
             shown_track: RefCell::new(None),
             cover_ticket: Cell::new(0),
             // Above the tickets Playback Core uses with the same Library.
@@ -639,18 +656,6 @@ impl Shell {
         transport.on_set_volume({
             let inner = Rc::clone(&inner);
             move |volume| inner.send(Command::SetVolume(volume))
-        });
-        transport.on_set_tempo({
-            let inner = Rc::clone(&inner);
-            move |tempo| inner.send(Command::SetTempo(tempo))
-        });
-        transport.on_set_pitch({
-            let inner = Rc::clone(&inner);
-            move |pitch| inner.send(Command::SetPitch(pitch))
-        });
-        transport.on_reset_rate({
-            let inner = Rc::clone(&inner);
-            move || inner.send(Command::ResetRate)
         });
         transport.on_toggle_mute({
             let inner = Rc::clone(&inner);
@@ -785,7 +790,6 @@ impl Shell {
                 inner.show_queue();
                 inner.show_transport();
                 inner.show_output();
-                inner.show_rate();
                 inner.show_chain();
                 inner.show_visualizers();
                 inner.show_plugins();
@@ -805,16 +809,6 @@ impl Shell {
                 inner.show_details();
             }
             Change::Output(_) => inner.show_output(),
-            // Which stretcher is in use shows in the list of plugins.
-            Change::Rate(_) => {
-                inner.show_rate();
-                // The stretcher that is added has the first row of the
-                // effects.
-                inner.show_chain();
-                inner.show_plugins();
-                // A stretcher's own settings are part of the rate.
-                inner.show_panel();
-            }
             Change::Notice(notice) => inner.show_notice(notice),
             Change::Chain(_) | Change::Plugins(_) => {
                 inner.show_chain();

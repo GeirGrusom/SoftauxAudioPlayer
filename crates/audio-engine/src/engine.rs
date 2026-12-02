@@ -39,7 +39,6 @@ use softaux_plugin_host::decoder::SourceInfo;
 use softaux_plugin_host::decoders::Decoders;
 use softaux_plugin_host::dsp::ParamChange;
 use softaux_plugin_host::sandbox::{Failure, PluginRuntime};
-use softaux_plugin_host::stretcher::StretchError;
 
 use crate::attribution::{UnderrunCause, UnderrunEvidence, attribute};
 use crate::chain::{ChainEvent, ChainUpdate, Retired, SwitchOffReason};
@@ -52,7 +51,6 @@ use crate::output::{
 };
 use crate::output_device::OutputDevice;
 use crate::render::{self, RenderCommand, RenderEvent, RenderSetup, RenderStatus};
-use crate::stretch::{SharedStretch, StageError, StretchSettings, StretcherSource, Tempo};
 use crate::tap::{TapReader, tap};
 
 /// How much decoded audio is kept ahead of the render thread.
@@ -103,8 +101,6 @@ pub enum EngineEvent {
         decoder: Option<String>,
         failure: TrackFailure,
     },
-    /// The stretcher could not be used and has been taken out of use.
-    StretcherFailed { plugin: String, reason: String },
     /// The last audio has been heard. Nothing is playing.
     EndOfAudio,
     /// The output ran out of audio.
@@ -144,8 +140,6 @@ struct Audible {
     since_decoded: u64,
     /// Where in the track that frame is.
     position: u64,
-    /// How fast the track plays from there.
-    tempo: Tempo,
 }
 
 /// What the callbacks of the output stream hand to the engine.
@@ -210,7 +204,6 @@ struct Pipeline {
     controls: Arc<OutputControls>,
     status: Arc<RenderStatus>,
     decode_progress: Arc<DecodeProgress>,
-    stretch_progress: Arc<DecodeProgress>,
     decode_commands: Sender<DecodeCommand>,
     decode_events: Receiver<DecodeEvent>,
     render_commands: rtrb::Producer<RenderCommand>,
@@ -274,14 +267,8 @@ pub struct Engine {
     /// The slot last taken out of the chain for being too slow, with the
     /// share of real time it took and when it was taken out.
     too_slow: Option<(u64, f32, Instant)>,
-    /// The stretcher last found to make audio more slowly than it plays, and
-    /// when. The buffer it starved takes a while to fill again.
-    lately_slow_stretcher: Option<(String, Instant)>,
     /// When the render thread was last seen to be short of decoded audio.
     starved_at: Option<Instant>,
-    /// The tempo and pitch the listener has set and the stretcher for them,
-    /// as the decode thread reads them.
-    stretch: SharedStretch,
     /// Whether something is playing or paused, which keeps the device open.
     playing: bool,
     /// Playback on hold after the device was reopened.
@@ -315,9 +302,7 @@ impl Engine {
             slow_decoders: HashMap::new(),
             lately_slow_decoder: None,
             too_slow: None,
-            lately_slow_stretcher: None,
             starved_at: None,
-            stretch: SharedStretch::default(),
             playing: false,
             held: None,
             retired_backlog: Vec::new(),
@@ -419,14 +404,11 @@ impl Engine {
             output: Arc::clone(&controls),
         });
         let decode_progress = Arc::new(DecodeProgress::default());
-        let stretch_progress = Arc::new(DecodeProgress::default());
         let decode_thread = decode::spawn(DecodeSetup {
             progress: Arc::clone(&decode_progress),
-            stretch_progress: Arc::clone(&stretch_progress),
             runtime: Arc::clone(&self.runtime),
             decoders: Arc::clone(&self.decoders),
             params: Arc::clone(&self.decoder_params),
-            stretch: Arc::clone(&self.stretch),
             format,
             decoded: decoded_in,
             markers: markers_in,
@@ -443,7 +425,6 @@ impl Engine {
             controls,
             status,
             decode_progress,
-            stretch_progress,
             decode_commands,
             decode_events,
             render_commands,
@@ -659,76 +640,6 @@ impl Engine {
         self.decode(DecodeCommand::SetNext(self.next.clone()));
     }
 
-    /// Sets the stretcher plugin that changes tempo and pitch, or none.
-    /// Without one, audio plays as it is whatever the rate is set to.
-    pub fn set_stretcher(&mut self, source: Option<StretcherSource>) {
-        let affects_what_plays = {
-            let mut settings = self.stretch_settings();
-            let stretched = settings.wanted();
-            settings.source = source.map(Arc::new);
-            settings.failed = false;
-            // With the rate unchanged, what plays is the same with any
-            // stretcher or none.
-            stretched || settings.wanted()
-        };
-        if affects_what_plays {
-            self.start_again_where_it_is();
-        }
-    }
-
-    /// Sets how fast audio plays and what its frequencies are multiplied
-    /// by; 1 is unchanged for both. What is playing carries on from where
-    /// the listener is in the file, with a fade out and in as at a seek.
-    /// A rate that is already set changes nothing.
-    pub fn set_rate(&mut self, tempo: f32, pitch: f32) {
-        {
-            let mut settings = self.stretch_settings();
-            // A rate set again after the stretcher failed is another try.
-            if settings.tempo == tempo && settings.pitch == pitch && !settings.failed {
-                return;
-            }
-            let stretched = settings.wanted();
-            settings.tempo = tempo;
-            settings.pitch = pitch;
-            settings.failed = false;
-            // Without a stretcher what plays is the same at any rate.
-            if !stretched && !settings.wanted() {
-                return;
-            }
-        }
-        self.start_again_where_it_is();
-    }
-
-    /// The tempo and pitch that are set.
-    pub fn rate(&self) -> (f32, f32) {
-        let settings = self.stretch_settings();
-        (settings.tempo, settings.pitch)
-    }
-
-    /// Whether what plays is at the tempo and pitch that are set: they are
-    /// unchanged, or there is a stretcher and it has not failed. A stretcher
-    /// that failed stays out of use until the rate or the stretcher is set
-    /// again.
-    pub fn rate_in_effect(&self) -> bool {
-        let settings = self.stretch_settings();
-        !settings.changed() || settings.wanted()
-    }
-
-    fn stretch_settings(&self) -> std::sync::MutexGuard<'_, StretchSettings> {
-        self.stretch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Has the track being heard decoded again from where the listener is in
-    /// it, which is when the decode thread takes up a new rate or stretcher.
-    /// The decoded-audio buffer holds seconds of audio made the old way.
-    fn start_again_where_it_is(&mut self) {
-        if let Some((_, position)) = self.position() {
-            self.seek(position);
-        }
-    }
-
     /// Fades out and holds. Both buffers are kept, so resuming is immediate.
     pub fn pause(&mut self) {
         self.paused = true;
@@ -820,10 +731,7 @@ impl Engine {
             .render_status()?
             .decoded_at(self.controls()?.frames_consumed())
             .saturating_sub(audible.since_decoded);
-        // A frame of the decoded stream is as many frames of the file as
-        // the tempo it was stretched at says.
-        let of_the_file = (heard as f64 * audible.tempo.factor()).round() as u64;
-        Some((audible.track, audible.position + of_the_file))
+        Some((audible.track, audible.position + heard))
     }
 
     /// A reader of the analysis tap: what is being played, for visualizers.
@@ -891,23 +799,6 @@ impl Engine {
                     failure,
                 }),
                 DecodeEvent::TrackDecoded { .. } => {}
-                DecodeEvent::StretcherSlow { plugin, .. } => {
-                    self.lately_slow_stretcher = Some((plugin, Instant::now()));
-                }
-                DecodeEvent::StretcherFailed { plugin, error } => {
-                    // A call that ran to its time limit kept the audio
-                    // waiting for as long.
-                    if matches!(
-                        error,
-                        StageError::Stretch(StretchError::Failed(Failure::TimeLimit { .. }))
-                    ) {
-                        self.lately_slow_stretcher = Some((plugin.clone(), Instant::now()));
-                    }
-                    events.push(EngineEvent::StretcherFailed {
-                        plugin,
-                        reason: error.to_string(),
-                    });
-                }
                 DecodeEvent::DecoderSlow { track, decoder, .. } => {
                     self.lately_slow_decoder = Some((decoder.clone(), None));
                     self.slow_decoders.insert(track, decoder);
@@ -960,15 +851,6 @@ impl Engine {
         // The decoder being run may be too slow without having been
         // reported so yet: hung in a call, or only just started.
         let behind = pipeline.decode_progress.slow_decoder();
-        // The same goes for the stretcher.
-        if let Some(plugin) = pipeline.stretch_progress.behind() {
-            self.lately_slow_stretcher = Some((plugin, Instant::now()));
-        }
-        let slow_stretcher = self
-            .lately_slow_stretcher
-            .as_ref()
-            .filter(|(_, when)| when.elapsed() < REFILL_TIME)
-            .map(|(plugin, _)| plugin.as_str());
         let lately_slow = self
             .lately_slow_decoder
             .as_ref()
@@ -997,7 +879,6 @@ impl Engine {
                             .or(lately_slow)
                             .or(behind.as_ref())
                             .map(String::as_str),
-                        slow_stretcher,
                         lately_too_slow,
                     }),
                 },
@@ -1027,7 +908,6 @@ impl Engine {
                     at_frame: since_decoded,
                     track,
                     position,
-                    tempo,
                 }) => {
                     let followed = match (self.ended.take(), self.audible) {
                         (Some((ended, ended_at)), Some(audible))
@@ -1041,7 +921,6 @@ impl Engine {
                         track,
                         since_decoded,
                         position,
-                        tempo,
                     });
                     events.push(match followed {
                         Some(from) => EngineEvent::TrackBoundary { from, to: track },

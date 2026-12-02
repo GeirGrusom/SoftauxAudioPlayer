@@ -91,13 +91,6 @@ fn parse(line: &str) -> Option<Command> {
         }
         ("entry", Some(number)) => Command::PlayEntry(EntryId(number.parse().ok()?)),
         ("volume", Some(volume)) => Command::SetVolume(volume.parse().ok()?),
-        // As a factor: 1 is as the file has it.
-        ("tempo", Some(tempo)) => Command::SetTempo(tempo.parse().ok()?),
-        // In semitones.
-        ("pitch", Some(pitch)) => Command::SetPitch(pitch.parse().ok()?),
-        // The stretcher plugin to use, by id, or "none".
-        ("stretcher", Some("none")) => Command::ChooseStretcher(None),
-        ("stretcher", Some(plugin)) => Command::ChooseStretcher(Some(plugin.to_owned())),
         _ => return None,
     };
     Some(command)
@@ -189,18 +182,6 @@ pub fn run(
                         .map(|plugin| plugin.id.as_str())
                         .collect();
                     let _ = writeln!(output, "plugins: {}", ids.join(" "));
-                    let _ = output.flush();
-                    None
-                }
-                Change::Rate(rate) => {
-                    let _ = writeln!(
-                        output,
-                        "rate: tempo={} pitch={} in-effect={} stretcher={}",
-                        rate.tempo,
-                        rate.pitch,
-                        rate.in_effect,
-                        rate.stretcher.as_deref().unwrap_or("none")
-                    );
                     let _ = output.flush();
                     None
                 }

@@ -35,13 +35,6 @@ pub trait EnginePort {
     fn stop(&mut self);
     fn set_volume(&mut self, volume: f32);
     fn set_muted(&mut self, muted: bool);
-    /// Sets how fast audio plays and what its frequencies are multiplied
-    /// by; 1 is unchanged for both. What is playing carries on from where
-    /// it is.
-    fn set_rate(&mut self, tempo: f32, pitch: f32);
-    /// Sets the stretcher plugin that changes tempo and pitch, with the
-    /// values of its own parameters in their order, or none.
-    fn set_stretcher(&mut self, plugin: Option<&str>, params: &[ParamValue]);
     /// Sets the output up: the device, the buffer's length, and how
     /// ReplayGain is applied. What is as it was is left alone.
     fn set_audio(&mut self, audio: &AudioSettings);
@@ -80,9 +73,6 @@ pub enum EngineReport {
     NoOutput { reason: String },
     /// The output ran out of audio for a moment.
     Dropout(DropoutCause),
-    /// The stretcher failed and has been taken out of use. What plays is
-    /// not stretched until the rate or the stretcher is set again.
-    StretcherFailed { plugin: String, reason: String },
     /// Something about plugins.
     Plugin(PluginReport),
 }

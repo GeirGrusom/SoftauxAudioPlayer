@@ -67,9 +67,7 @@ pub fn memory_text(bytes: u64) -> String {
 }
 
 /// The plugins in the order they are listed: decoders in the listener's
-/// order of preference, then effects and visualizers, each by name. A
-/// stretcher is listed among the effects: what it does to the sound is an
-/// effect to the listener, whatever the player does with it inside.
+/// order of preference, then effects and visualizers, each by name.
 fn listed(state: &State) -> Vec<PluginInfo> {
     let place = |plugin: &PluginInfo| {
         state
@@ -78,12 +76,12 @@ fn listed(state: &State) -> Vec<PluginInfo> {
             .position(|decoder| decoder.plugin == plugin.id)
             .unwrap_or(usize::MAX)
     };
-    let of_kind = |kinds: &[PluginKind]| {
+    let of_kind = |kind: PluginKind| {
         let mut plugins: Vec<PluginInfo> = state
             .plugins
             .installed
             .iter()
-            .filter(|plugin| kinds.contains(&plugin.kind))
+            .filter(|plugin| plugin.kind == kind)
             .cloned()
             .collect();
         plugins.sort_by(|a, b| {
@@ -91,14 +89,10 @@ fn listed(state: &State) -> Vec<PluginInfo> {
         });
         plugins
     };
-    [
-        &[PluginKind::Decoder][..],
-        &[PluginKind::Dsp, PluginKind::Stretcher],
-        &[PluginKind::Visualizer],
-    ]
-    .into_iter()
-    .flat_map(of_kind)
-    .collect()
+    [PluginKind::Decoder, PluginKind::Dsp, PluginKind::Visualizer]
+        .into_iter()
+        .flat_map(of_kind)
+        .collect()
 }
 
 /// What a plugin is doing, and why it was switched off if it was.
@@ -135,10 +129,6 @@ fn status(state: &State, plugin: &PluginInfo) -> (ui::PluginStatus, String) {
             used(state.visualizer.selected.as_deref() == Some(plugin.id.as_str())),
             String::new(),
         ),
-        PluginKind::Stretcher => (
-            used(state.rate.stretcher.as_deref() == Some(plugin.id.as_str())),
-            String::new(),
-        ),
     }
 }
 
@@ -167,7 +157,7 @@ fn row_of(
     ui::PluginRow {
         r#type: match plugin.kind {
             PluginKind::Decoder => ui::PluginType::Decoder,
-            PluginKind::Dsp | PluginKind::Stretcher => ui::PluginType::Effect,
+            PluginKind::Dsp => ui::PluginType::Effect,
             PluginKind::Visualizer => ui::PluginType::Visualizer,
         },
         first_of_type,
@@ -180,8 +170,7 @@ fn row_of(
         bundled: plugin.origin == softaux_playback_core::state::Origin::Bundled,
         enabled: decoder_enabled(state, &plugin.id),
         can_prefer,
-        has_settings: matches!(plugin.kind, PluginKind::Decoder | PluginKind::Stretcher)
-            && !plugin.params.is_empty(),
+        has_settings: plugin.kind == PluginKind::Decoder && !plugin.params.is_empty(),
     }
 }
 
@@ -214,13 +203,7 @@ impl Inner {
         let plugins = listed(&state);
         let mut rows = Vec::with_capacity(plugins.len());
         for (index, plugin) in plugins.iter().enumerate() {
-            // A stretcher is listed with the effects, under their heading.
-            let listed_as = |kind: PluginKind| match kind {
-                PluginKind::Stretcher => PluginKind::Dsp,
-                other => other,
-            };
-            let first_of_type =
-                index == 0 || listed_as(plugins[index - 1].kind) != listed_as(plugin.kind);
+            let first_of_type = index == 0 || plugins[index - 1].kind != plugin.kind;
             let can_prefer = plugin.kind == PluginKind::Decoder && !first_of_type;
             rows.push(row_of(&state, plugin, first_of_type, can_prefer));
         }
@@ -408,10 +391,7 @@ impl Inner {
             let inner = Rc::clone(self);
             move |index| {
                 if let Some(plugin) = inner.listed_plugin(index) {
-                    inner.set_panel_target(Some(match plugin.kind {
-                        PluginKind::Stretcher => Target::Stretcher(plugin.id),
-                        _ => Target::Decoder(plugin.id),
-                    }));
+                    inner.set_panel_target(Some(Target::Decoder(plugin.id)));
                 }
             }
         });

@@ -45,14 +45,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fixture-faulty-stretcher"
-version = "0.0.0"
-dependencies = [
- "softaux-fixture-model",
- "wit-bindgen",
-]
-
-[[package]]
 name = "fixture-gain"
 version = "0.0.0"
 dependencies = [
@@ -83,21 +75,6 @@ version = "0.0.0"
 dependencies = [
  "softaux-fixture-model",
  "softaux-fixture-support",
- "wit-bindgen",
-]
-
-[[package]]
-name = "fixture-stretcher"
-version = "0.0.0"
-dependencies = [
- "softaux-fixture-model",
- "wit-bindgen",
-]
-
-[[package]]
-name = "fixture-stretcher-extra-import"
-version = "0.0.0"
-dependencies = [
  "wit-bindgen",
 ]
 

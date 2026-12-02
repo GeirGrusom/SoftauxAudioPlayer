@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use super::Core;
 use crate::persist::{
-    Saved, SavedFile, SavedPlugins, SavedQueue, SavedRate, SavedSession, SavedSettings, SavedSlot,
-    StorePort, Unreadable, plugins_to_text, queue_to_text, session_to_text, settings_to_text,
+    Saved, SavedFile, SavedPlugins, SavedQueue, SavedSession, SavedSettings, SavedSlot, StorePort,
+    Unreadable, plugins_to_text, queue_to_text, session_to_text, settings_to_text,
 };
 use crate::ports::{EnginePort, LibraryPort, PluginPort};
 use crate::state::{EntryId, Notice, PlayState, QueueEntry, SlotStatus, Transport};
@@ -44,11 +44,6 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         match file {
             SavedFile::Settings => settings_to_text(&SavedSettings {
                 output: state.output.clone(),
-                rate: SavedRate {
-                    tempo: state.rate.tempo,
-                    pitch: state.rate.pitch,
-                    stretcher: state.rate.chosen.clone(),
-                },
                 audio: state.audio.clone(),
                 ui: state.settings.ui.clone(),
             }),
@@ -63,7 +58,6 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                     .collect(),
                 visualizer: state.visualizer.clone(),
                 decoders: state.decoders.clone(),
-                stretchers: state.rate.settings.clone(),
                 presets: state.presets.clone(),
             }),
             SavedFile::Queue => queue_to_text(&SavedQueue {
@@ -129,18 +123,6 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.engine.set_volume(settings.output.volume);
             self.engine.set_muted(settings.output.muted);
             self.state.output = settings.output;
-            // The engine has the rate from the start. Which stretcher does
-            // the work is known when the plugins have been found, and until
-            // then the rate is not in effect.
-            self.update_rate(|rate| {
-                rate.tempo = settings.rate.tempo;
-                rate.pitch = settings.rate.pitch;
-                rate.chosen = settings.rate.stretcher;
-            });
-            if self.state.rate.changed() {
-                let rate = &self.state.rate;
-                self.engine.set_rate(rate.tempo, rate.pitch_factor());
-            }
             self.engine.set_audio(&settings.audio);
             self.state.audio = settings.audio;
             self.state.settings.ui = settings.ui;
@@ -212,7 +194,6 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             }
             self.state.visualizer = plugins.visualizer;
             self.state.decoders = plugins.decoders;
-            self.state.rate.settings = plugins.stretchers;
             self.state.presets = plugins.presets;
         }
 
