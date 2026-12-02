@@ -14,8 +14,9 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 /// Directory under `fixtures/plugins` and the name of the module Cargo builds.
-const PLUGINS: [(&str, &str); 11] = [
+const PLUGINS: [(&str, &str); 12] = [
     ("gain", "fixture_gain"),
+    ("rate", "fixture_rate"),
     ("faulty-dsp", "fixture_faulty_dsp"),
     ("extra-import", "fixture_extra_import"),
     ("host-calls", "fixture_host_calls"),

@@ -11,6 +11,7 @@ pub mod faulty_dsp;
 pub mod faulty_stretcher;
 pub mod gain;
 pub mod host_calls;
+pub mod rate;
 pub mod stretcher;
 pub mod sxpcm;
 pub mod sxtone;

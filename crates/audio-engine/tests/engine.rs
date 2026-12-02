@@ -31,7 +31,7 @@ use softaux_plugin_host::sandbox::{InstanceConfig, PluginRuntime};
 use softaux_plugin_host::stretcher::StretcherTimeLimits;
 use softaux_test_fixtures::Fixture;
 use softaux_test_fixtures::model::{
-    faulty_decoder, faulty_stretcher, gain, stretcher, sxpcm, sxtone,
+    faulty_decoder, faulty_stretcher, gain, rate, stretcher, sxpcm, sxtone,
 };
 use tempfile::TempDir;
 use wasmtime::component::Component;
@@ -440,7 +440,30 @@ impl Rig {
     }
 
     fn gain_slot(&self, id: u64, gain: f32) -> Box<PreparedSlot> {
-        let component = Component::new(self.runtime.engine(), Fixture::Gain.component()).unwrap();
+        self.slot(Fixture::Gain, id, gain)
+    }
+
+    /// A slot of the rate fixture, which plays audio at `tempo`.
+    fn rate_slot(&self, id: u64, tempo: f32) -> Box<PreparedSlot> {
+        self.slot(Fixture::Rate, id, tempo)
+    }
+
+    /// Makes the chain one slot of the rate fixture at `tempo`.
+    fn play_at(&mut self, tempo: f32) {
+        let slot = self.rate_slot(1, tempo);
+        let update = Box::new(ChainUpdate {
+            entries: vec![UpdateEntry {
+                id: 1,
+                bypassed: false,
+                slot: Some(slot),
+            }],
+        });
+        assert!(self.engine.set_chain(update).is_ok());
+    }
+
+    /// A slot of a fixture whose one parameter is a number.
+    fn slot(&self, fixture: Fixture, id: u64, value: f32) -> Box<PreparedSlot> {
+        let component = Component::new(self.runtime.engine(), fixture.component()).unwrap();
         let instance = DspInstance::prepare(
             &self.runtime,
             &component,
@@ -456,7 +479,7 @@ impl Rig {
                 max_block_frames: 512,
                 max_output_frames: 512,
             },
-            &[ParamValue::Number(gain)],
+            &[ParamValue::Number(value)],
             DspTimeLimits::default(),
         )
         .unwrap();
@@ -2036,4 +2059,126 @@ fn rate_set_without_a_stretcher_while_a_track_plays_leaves_it_playing_as_it_is()
     played.extend(rig.play_to_the_end());
 
     assert_eq!(first_difference(&played, &as_f32(&samples)), None);
+}
+
+// Effects that change how fast audio plays.
+
+/// What the rate fixture makes of `samples`, stereo with the channels of
+/// each frame next to each other, at `tempo`.
+fn at_tempo(samples: &[f32], tempo: f64) -> Vec<f32> {
+    let planar: Vec<f32> = (0..2)
+        .flat_map(|channel| samples.iter().skip(channel).step_by(2).copied())
+        .collect();
+    let made = rate::whole(&planar, 2, tempo);
+    let count = made.len() / 2;
+    (0..count)
+        .flat_map(|frame| [made[frame], made[count + frame]])
+        .collect()
+}
+
+// nornheim: SOFT-74/AC1
+#[test]
+fn track_played_through_an_effect_at_double_tempo_is_heard_as_the_effect_makes_it() {
+    let mut rig = rig();
+    rig.play_at(2.0);
+    let samples = counting(40_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(
+        first_difference(&played, &at_tempo(&as_f32(&samples), 2.0)),
+        None
+    );
+}
+
+// nornheim: SOFT-74/AC1
+#[test]
+fn track_played_through_an_effect_at_half_tempo_is_heard_as_the_effect_makes_it() {
+    let mut rig = rig();
+    rig.play_at(0.5);
+    let samples = counting(20_000);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &samples));
+
+    rig.engine.play(track);
+    let played = rig.play_to_the_end();
+
+    assert_eq!(
+        first_difference(&played, &at_tempo(&as_f32(&samples), 0.5)),
+        None
+    );
+}
+
+// nornheim: SOFT-74/AC3
+#[test]
+fn position_through_an_effect_at_double_tempo_is_twice_the_frames_the_device_has_taken() {
+    let mut rig = rig();
+    rig.play_at(2.0);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(120_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, 2 * rig.engine.frames_played()))
+    );
+}
+
+// nornheim: SOFT-74/AC3
+#[test]
+fn position_through_an_effect_at_half_tempo_is_half_the_frames_the_device_has_taken() {
+    let mut rig = rig();
+    rig.play_at(0.5);
+    let track = rig.track("a.sxpcm", &pcm(RATE, &counting(60_000)));
+    rig.engine.play(track);
+
+    rig.play_frames(5_000);
+
+    assert_eq!(
+        rig.engine.position(),
+        Some((1, rig.engine.frames_played() / 2))
+    );
+}
+
+// nornheim: SOFT-74/AC4
+#[test]
+fn next_track_through_an_effect_at_double_tempo_follows_the_current_one_without_a_gap() {
+    let mut rig = rig();
+    rig.play_at(2.0);
+    let (first, second) = (counting(30_000), counting(18_000));
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &first));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &second));
+
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+    let played = rig.play_to_the_end();
+
+    let both = [as_f32(&first), as_f32(&second)].concat();
+    assert_eq!(first_difference(&played, &at_tempo(&both, 2.0)), None);
+}
+
+// nornheim: SOFT-74/AC4
+#[test]
+fn next_track_through_an_effect_at_double_tempo_starts_when_half_the_current_one_has_been_heard() {
+    let mut rig = rig();
+    rig.play_at(2.0);
+    let first_track = rig.track("a.sxpcm", &pcm(RATE, &counting(30_000)));
+    let second_track = rig.track("b.sxpcm", &pcm(RATE, &counting(18_000)));
+    rig.engine.play(first_track);
+    rig.engine.set_next(Some(second_track));
+
+    rig.play_until(|rig| {
+        rig.events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::TrackBoundary { .. }))
+    });
+
+    // The boundary is seen with the block that holds it, of 512 frames.
+    let heard = rig.engine.frames_played();
+    assert!(
+        (15_000..15_000 + 1024).contains(&heard),
+        "the boundary was reported with {heard} frames played"
+    );
 }

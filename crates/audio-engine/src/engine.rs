@@ -140,8 +140,8 @@ enum Timed {
 #[derive(Debug, Clone, Copy)]
 struct Audible {
     track: u64,
-    /// The frame of the rendered stream at which the track became audible.
-    since_frame: u64,
+    /// The frame of the decoded stream at which the track's audio begins.
+    since_decoded: u64,
     /// Where in the track that frame is.
     position: u64,
     /// How fast the track plays from there.
@@ -813,11 +813,15 @@ impl Engine {
     /// pipeline's rate.
     pub fn position(&self) -> Option<(u64, u64)> {
         let audible = self.audible?;
+        // The frame of the decoded stream the device has reached, by what
+        // the effects of the chain have read and written: one that plays
+        // audio faster reads more of it than it gives out.
         let heard = self
-            .controls()?
-            .frames_consumed()
-            .saturating_sub(audible.since_frame);
-        // A frame heard is as many frames of the file as the tempo says.
+            .render_status()?
+            .decoded_at(self.controls()?.frames_consumed())
+            .saturating_sub(audible.since_decoded);
+        // A frame of the decoded stream is as many frames of the file as
+        // the tempo it was stretched at says.
         let of_the_file = (heard as f64 * audible.tempo.factor()).round() as u64;
         Some((audible.track, audible.position + of_the_file))
     }
@@ -1020,10 +1024,10 @@ impl Engine {
             self.timeline.pop_front();
             match timed {
                 Timed::Marker(StreamMarker::TrackStart {
+                    at_frame: since_decoded,
                     track,
                     position,
                     tempo,
-                    ..
                 }) => {
                     let followed = match (self.ended.take(), self.audible) {
                         (Some((ended, ended_at)), Some(audible))
@@ -1035,7 +1039,7 @@ impl Engine {
                     };
                     self.audible = Some(Audible {
                         track,
-                        since_frame: at_frame,
+                        since_decoded,
                         position,
                         tempo,
                     });

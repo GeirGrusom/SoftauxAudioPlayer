@@ -17,7 +17,7 @@ channels = "any"
 id = "mode"
 name = "Mode"
 type = "enum"
-choices = ["good", "trap", "hang", "grow-memory", "non-finite", "wrong-length", "slow", "read-too-many", "too-many-frames", "half-tempo"]
+choices = ["good", "trap", "hang", "grow-memory", "non-finite", "wrong-length", "slow", "read-too-many", "too-many-frames", "half-tempo", "stall"]
 default = "good"
 
 [[param]]

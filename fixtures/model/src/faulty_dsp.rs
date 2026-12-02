@@ -31,6 +31,8 @@ pub enum Mode {
     /// Read the first half of the block's frames, rounded down, and return
     /// each of them twice: the audio at half the tempo.
     HalfTempo = 9,
+    /// Read nothing and return nothing, whatever is given.
+    Stall = 10,
 }
 
 impl Mode {
@@ -46,6 +48,7 @@ impl Mode {
             7 => Self::ReadTooMany,
             8 => Self::TooManyFrames,
             9 => Self::HalfTempo,
+            10 => Self::Stall,
             _ => Self::Good,
         }
     }

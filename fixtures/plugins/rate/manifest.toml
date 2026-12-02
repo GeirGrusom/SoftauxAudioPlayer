@@ -1,0 +1,23 @@
+[plugin]
+id = "org.softaux.fixture.rate"
+name = "Fixture: rate"
+version = "0.0.0"
+kind = "dsp"
+api = "2.0"
+author = "Softaux"
+description = "Test fixture. Plays audio faster or slower by leaving out or repeating frames, so it gives back another number of frames than it reads."
+
+[limits]
+memory_mib = 16
+
+[dsp]
+channels = "any"
+
+[[param]]
+id = "tempo"
+name = "Tempo"
+type = "float"
+min = 0.25
+max = 4.0
+default = 1.0
+scale = "linear"

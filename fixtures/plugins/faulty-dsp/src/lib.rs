@@ -81,6 +81,10 @@ impl Guest for Plugin {
                 samples.pop();
             }
             Mode::ReadTooMany => frames_read += 1,
+            Mode::Stall => {
+                frames_read = 0;
+                samples.clear();
+            }
             Mode::TooManyFrames => {
                 samples = vec![0.0; (MAX_OUTPUT_FRAMES.get() + 1) * channels];
             }

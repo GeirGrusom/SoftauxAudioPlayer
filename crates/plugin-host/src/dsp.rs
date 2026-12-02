@@ -114,6 +114,7 @@ pub struct DspInstance {
     process: ProcessFunc,
     info: StreamInfo,
     channels: usize,
+    max_output_frames: usize,
     times: DspTimeLimits,
 }
 
@@ -162,6 +163,7 @@ impl DspInstance {
             process,
             info,
             channels: stream.channels.max(1) as usize,
+            max_output_frames: stream.max_output_frames.max(stream.max_block_frames) as usize,
             times,
         })
     }
@@ -169,6 +171,11 @@ impl DspInstance {
     /// The latency and tail the plugin reported when prepared.
     pub fn info(&self) -> StreamInfo {
         self.info
+    }
+
+    /// The most frames the plugin was told it may return from one call.
+    pub fn max_output_frames(&self) -> usize {
+        self.max_output_frames
     }
 
     /// Processes one block in place, where as many frames are wanted back as

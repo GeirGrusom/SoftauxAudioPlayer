@@ -17,6 +17,10 @@ pub use softaux_fixture_model as model;
 pub enum Fixture {
     /// DSP: a gain with latency and a tail. See [`model::gain`].
     Gain,
+    /// DSP: plays faster or slower by leaving out or repeating frames, so
+    /// it gives back another number of frames than it reads. See
+    /// [`model::rate`].
+    Rate,
     /// DSP: passes audio through or misbehaves. See [`model::faulty_dsp`].
     FaultyDsp,
     /// DSP: imports a WASI interface, which is outside its world, and must be
@@ -68,8 +72,9 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 11] = [
+    pub const ALL: [Fixture; 12] = [
         Fixture::Gain,
+        Fixture::Rate,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
         Fixture::HostCalls,
@@ -85,6 +90,7 @@ impl Fixture {
     fn built(self) -> Built {
         match self {
             Fixture::Gain => built!("gain"),
+            Fixture::Rate => built!("rate"),
             Fixture::FaultyDsp => built!("faulty-dsp"),
             Fixture::ExtraImport => built!("extra-import"),
             Fixture::HostCalls => built!("host-calls"),

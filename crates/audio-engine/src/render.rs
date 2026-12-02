@@ -13,14 +13,17 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64,
+    Ordering::{Relaxed, SeqCst},
+};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use softaux_platform::thread_priority::promote_current_thread;
 use softaux_plugin_host::dsp::ParamChange;
 
-use crate::chain::{Chain, ChainEvent, ChainLoad, ChainUpdate, Retired};
+use crate::chain::{Chain, ChainEvent, ChainLoad, ChainUpdate, Mark, Retired, Source};
 use crate::decode::{PipelineFormat, StreamMarker};
 use crate::output::OutputControls;
 
@@ -46,6 +49,10 @@ const HELD_UPDATES: usize = 8;
 /// still ahead of it.
 const MARKERS_AHEAD: usize = 256;
 
+/// Frames of output between two measurements of how fast the decoded stream
+/// goes by: long enough to even out the blocks an effect works in.
+const RATE_FRAMES: u64 = 4096;
+
 /// What the control thread tells the render thread.
 pub enum RenderCommand {
     /// Make the chain this. Applied in the order given.
@@ -61,7 +68,8 @@ pub enum RenderCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderEvent {
     /// A marker from the decode thread, with the frame of the rendered stream
-    /// at which it will be heard: its position plus the chain's latency.
+    /// at which it will be heard: where the audio it belongs to comes out of
+    /// the chain.
     Marker {
         marker: StreamMarker,
         at_output_frame: u64,
@@ -98,6 +106,14 @@ pub struct RenderStatus {
     /// Frames waiting in the decoded-audio buffer when the render thread
     /// last looked.
     decoded_frames: AtomicU64,
+    /// Where the chain has got to: a frame of the rendered stream, the
+    /// frame of the decoded stream that is heard there, and how many frames
+    /// of the decoded stream go by for each frame rendered, as bits of an
+    /// `f32`. Written together; `anchor_writes` is odd while they are.
+    anchor_writes: AtomicU64,
+    anchor_rendered: AtomicU64,
+    anchor_decoded: AtomicU64,
+    anchor_rate: AtomicU32,
 }
 
 impl RenderStatus {
@@ -117,6 +133,39 @@ impl RenderStatus {
 
     pub fn is_real_time(&self) -> bool {
         self.real_time.load(Relaxed)
+    }
+
+    /// The three figures are read together by another thread, so they are
+    /// written and read in one order for all threads, with a count around
+    /// them that tells a reader whether it read while they were written.
+    fn publish_anchor(&self, rendered: u64, decoded: u64, rate: f32) {
+        self.anchor_writes.fetch_add(1, SeqCst);
+        self.anchor_rendered.store(rendered, SeqCst);
+        self.anchor_decoded.store(decoded, SeqCst);
+        self.anchor_rate.store(rate.to_bits(), SeqCst);
+        self.anchor_writes.fetch_add(1, SeqCst);
+    }
+
+    /// The frame of the decoded stream that is heard at a frame of the
+    /// rendered stream, by what the chain's effects have read and written.
+    /// With no effect that changes how fast audio plays, the two go by
+    /// frame for frame.
+    pub fn decoded_at(&self, rendered_frame: u64) -> u64 {
+        let (rendered, decoded, rate) = loop {
+            let before = self.anchor_writes.load(SeqCst);
+            let read = (
+                self.anchor_rendered.load(SeqCst),
+                self.anchor_decoded.load(SeqCst),
+                f32::from_bits(self.anchor_rate.load(SeqCst)),
+            );
+            // Read while nothing was being written.
+            if before.is_multiple_of(2) && self.anchor_writes.load(SeqCst) == before {
+                break read;
+            }
+            std::hint::spin_loop();
+        };
+        let apart = rendered_frame as f64 - rendered as f64;
+        (decoded as f64 + apart * f64::from(rate)).round().max(0.0) as u64
     }
 
     fn publish_load(&self, load: ChainLoad) {
@@ -198,7 +247,7 @@ struct Renderer {
     events: rtrb::Producer<RenderEvent>,
     status: Arc<RenderStatus>,
     output: Arc<OutputControls>,
-    /// One block, channel after channel, as plugins take it.
+    /// One block, the channels of each frame next to each other.
     block: Vec<f32>,
     /// Chain updates waiting for the one before them to be applied.
     #[allow(
@@ -209,8 +258,13 @@ struct Renderer {
     /// Markers read from the queue that lie ahead of the frames consumed, in
     /// order.
     ahead: VecDeque<StreamMarker>,
-    /// Decoded frames thrown away by flushes, in total.
-    frames_discarded: u64,
+    /// The place the chain was at when how fast the decoded stream goes by
+    /// was last measured: a frame of the rendered stream and the frame of
+    /// the decoded stream heard there. None until the chain has said where
+    /// it is, at the start and after a flush.
+    measured_at: Option<(u64, u64)>,
+    /// Frames of the decoded stream that go by for each frame rendered.
+    rate: f32,
     /// The device callback is to be told that audio is flowing, once the
     /// first block after a track start has been written.
     announce_audio: bool,
@@ -220,9 +274,6 @@ struct Renderer {
     at_rest: bool,
     /// Frames taken from the decoded-audio buffer.
     frames_consumed: u64,
-    /// Frames of tail rendered so far, in total: by how much the rendered
-    /// stream is longer than the decoded one.
-    tail_frames_rendered: u64,
     /// The decoded stream ends at this frame.
     ends_at: Option<u64>,
     /// Frames of tail still to render after the end of the stream.
@@ -257,11 +308,11 @@ impl Renderer {
             block: vec![0.0; setup.block_frames * channels],
             held: Vec::with_capacity(HELD_UPDATES),
             ahead: VecDeque::with_capacity(MARKERS_AHEAD),
-            frames_discarded: 0,
+            measured_at: None,
+            rate: 1.0,
             announce_audio: false,
             at_rest: true,
             frames_consumed: 0,
-            tail_frames_rendered: 0,
             ends_at: None,
             tail_remaining: None,
             was_filled: false,
@@ -326,13 +377,6 @@ impl Renderer {
         let _ = self.events.push(event);
     }
 
-    /// The frame of the rendered stream at which a frame of the decoded
-    /// stream is heard.
-    fn output_frame_of(&self, decoded_frame: u64) -> u64 {
-        decoded_frame + self.tail_frames_rendered + self.chain.latency_frames() as u64
-            - self.frames_discarded
-    }
-
     fn position_of(marker: StreamMarker) -> u64 {
         match marker {
             StreamMarker::Flush { at_frame }
@@ -369,7 +413,6 @@ impl Renderer {
         if let Ok(chunk) = self.decoded.read_chunk(discard * self.channels) {
             chunk.commit_all();
             self.frames_consumed += discard as u64;
-            self.frames_discarded += discard as u64;
         }
         if discard < to_discard {
             return false;
@@ -383,34 +426,46 @@ impl Renderer {
         self.tail_remaining = None;
         self.was_filled = false;
         let at_output_frame = self.status.frames_rendered();
+        // What is rendered from here on is from where the decoded stream
+        // now stands, behind by the chain's latency. The chain says where
+        // it is with its next block.
+        self.measured_at = None;
+        self.status.publish_anchor(
+            at_output_frame + self.chain.latency_frames() as u64,
+            self.frames_consumed,
+            self.rate,
+        );
         self.output.flush_to(at_output_frame);
         self.report(RenderEvent::Flushed { at_output_frame });
         true
     }
 
-    /// Reports the markers the frames consumed have reached.
-    fn pass_markers(&mut self) {
-        while let Some(marker) = self.ahead.front().copied() {
-            let at_frame = Self::position_of(marker);
-            if at_frame > self.frames_consumed {
-                return;
-            }
-            self.ahead.pop_front();
-            match marker {
-                StreamMarker::EndOfStream { at_frame } => self.ends_at = Some(at_frame),
-                StreamMarker::TrackStart { .. } => {
-                    // Audio follows, whatever was said before.
-                    self.ends_at = None;
-                    self.tail_remaining = None;
-                    self.announce_audio = true;
+    /// Reports what has come out of the chain: the markers, each with the
+    /// frame of the rendered stream it belongs at, and where the decoded
+    /// stream has got to.
+    fn report_arrived(&mut self) {
+        while let Some((at_output_frame, mark)) = self.chain.take_arrived() {
+            match mark {
+                Mark::Marker(marker) => self.report(RenderEvent::Marker {
+                    marker,
+                    at_output_frame,
+                }),
+                Mark::Decoded(decoded) => {
+                    match self.measured_at {
+                        None => self.measured_at = Some((at_output_frame, decoded)),
+                        Some((measured_rendered, measured_decoded)) => {
+                            let rendered = at_output_frame.saturating_sub(measured_rendered);
+                            if rendered >= RATE_FRAMES {
+                                self.rate = decoded.saturating_sub(measured_decoded) as f32
+                                    / rendered as f32;
+                                self.measured_at = Some((at_output_frame, decoded));
+                            }
+                        }
+                    }
+                    self.status
+                        .publish_anchor(at_output_frame, decoded, self.rate);
                 }
-                StreamMarker::TrackEnd { .. } | StreamMarker::Flush { .. } => {}
             }
-            let at_output_frame = self.output_frame_of(at_frame);
-            self.report(RenderEvent::Marker {
-                marker,
-                at_output_frame,
-            });
         }
     }
 
@@ -420,41 +475,11 @@ impl Renderer {
         if !self.flush_if_marked() {
             return false;
         }
-        self.pass_markers();
         if self.rendered.slots() < self.block_frames * self.channels {
             return false;
         }
-
         let available = self.decoded.slots() / self.channels;
         self.status.decoded_frames.store(available as u64, Relaxed);
-        let frames = if available > 0 {
-            let frames = available.min(self.block_frames);
-            self.at_rest = false;
-            self.read_decoded(frames);
-            self.frames_consumed += frames as u64;
-            frames
-        } else if self.ends_at == Some(self.frames_consumed) {
-            // The stream has ended. What is still inside the chain, in delay
-            // lines and tails, is brought out by feeding it silence.
-            let remaining = *self
-                .tail_remaining
-                .get_or_insert(self.chain.latency_frames() + self.chain.tail_frames());
-            if remaining == 0 {
-                self.finish_stream();
-                return false;
-            }
-            let frames = remaining.min(self.block_frames);
-            self.block[..frames * self.channels].fill(0.0);
-            self.tail_remaining = Some(remaining - frames);
-            self.tail_frames_rendered += frames as u64;
-            frames
-        } else {
-            // Waiting for the decode thread.
-            self.status.waiting_for_decoder.store(true, Relaxed);
-            self.status.waited_for_decoder.store(true, Relaxed);
-            return false;
-        };
-        self.status.waiting_for_decoder.store(false, Relaxed);
 
         // Less than half the rendered-audio buffer left to play: the chain
         // is not keeping up, whatever the reason.
@@ -464,12 +489,54 @@ impl Renderer {
             self.was_filled = true;
         }
 
-        let samples = frames * self.channels;
-        self.chain
-            .process(&mut self.block[..samples], frames, under_pressure);
+        let mut feed = Feed {
+            channels: self.channels,
+            decoded: &mut self.decoded,
+            ahead: &mut self.ahead,
+            frames_consumed: &mut self.frames_consumed,
+            ends_at: &mut self.ends_at,
+            tail_remaining: &mut self.tail_remaining,
+            // What is still inside the chain when the stream has ended, in
+            // delay lines and tails, is brought out by feeding it silence.
+            tail_frames: self.chain.latency_frames() + self.chain.tail_frames(),
+            announce_audio: &mut self.announce_audio,
+            place_due: true,
+            took_audio: false,
+            waiting: false,
+        };
+        let frames = self.chain.pull(
+            &mut feed,
+            &mut self.block,
+            self.block_frames,
+            under_pressure,
+        );
+        let (took_audio, waiting) = (feed.took_audio, feed.waiting);
+        if took_audio {
+            self.at_rest = false;
+        }
+        self.report_arrived();
+
+        if frames == 0 {
+            if self.ends_at == Some(self.frames_consumed) && self.tail_remaining == Some(0) {
+                self.status.waiting_for_decoder.store(false, Relaxed);
+                self.finish_stream();
+            } else if waiting {
+                self.status.waiting_for_decoder.store(true, Relaxed);
+                self.status.waited_for_decoder.store(true, Relaxed);
+            }
+            // An effect may have taken audio in and given none out yet.
+            return took_audio;
+        }
+        self.status.waiting_for_decoder.store(false, Relaxed);
+
         let load = self.chain.load();
         self.status.publish_load(load);
-        self.write_rendered(frames);
+        let samples = frames * self.channels;
+        let chunk = self
+            .rendered
+            .write_chunk_uninit(samples)
+            .expect("room for a whole block was checked before rendering");
+        chunk.fill_from_iter(self.block[..samples].iter().copied());
         self.status
             .frames_rendered
             .fetch_add(frames as u64, Relaxed);
@@ -493,6 +560,10 @@ impl Renderer {
     }
 
     fn finish_stream(&mut self) {
+        // Nothing more comes out of the chain: what was still on its way
+        // through it belongs where its output ends.
+        self.chain.release_marks();
+        self.report_arrived();
         self.rest();
         self.ends_at = None;
         self.tail_remaining = None;
@@ -501,36 +572,91 @@ impl Renderer {
         let at_output_frame = self.status.frames_rendered();
         self.report(RenderEvent::StreamEnded { at_output_frame });
     }
+}
 
-    /// Takes `frames` frames from the decoded-audio buffer, where the
-    /// channels of a frame are next to each other, into `block`, where each
-    /// channel's frames are.
-    fn read_decoded(&mut self, frames: usize) {
-        let chunk = self
-            .decoded
-            .read_chunk(frames * self.channels)
-            .expect("no more than the slots just counted are read");
-        let (first, second) = chunk.as_slices();
-        for (index, sample) in first.iter().chain(second).enumerate() {
-            let (frame, channel) = (index / self.channels, index % self.channels);
-            self.block[channel * frames + frame] = *sample;
+/// The decoded-audio buffer as the chain takes from it: the audio, the
+/// markers at their frames, and silence after the end of the stream for as
+/// long as the chain's tail is.
+struct Feed<'a> {
+    channels: usize,
+    decoded: &'a mut rtrb::Consumer<f32>,
+    ahead: &'a mut VecDeque<StreamMarker>,
+    frames_consumed: &'a mut u64,
+    ends_at: &'a mut Option<u64>,
+    tail_remaining: &'a mut Option<usize>,
+    /// Frames of silence to give once the stream has ended.
+    tail_frames: usize,
+    announce_audio: &'a mut bool,
+    /// Where the decoded stream stands has not been marked yet for this
+    /// block.
+    place_due: bool,
+    /// Audio of the stream was taken.
+    took_audio: bool,
+    /// More was wanted than has been decoded.
+    waiting: bool,
+}
+
+impl Source for Feed<'_> {
+    fn pull(&mut self, into: &mut [f32], frames: usize) -> usize {
+        // Up to the next marker and no further, so that it is handed over
+        // at its frame.
+        let to_marker = self
+            .ahead
+            .front()
+            .map(|marker| Renderer::position_of(*marker).saturating_sub(*self.frames_consumed));
+        let frames = to_marker.map_or(frames, |to_marker| frames.min(to_marker as usize));
+        let available = self.decoded.slots() / self.channels;
+        if available > 0 {
+            let frames = frames.min(available);
+            let chunk = self
+                .decoded
+                .read_chunk(frames * self.channels)
+                .expect("no more than the slots just counted are read");
+            let (first, second) = chunk.as_slices();
+            for (sample, read) in into.iter_mut().zip(first.iter().chain(second)) {
+                *sample = *read;
+            }
+            chunk.commit_all();
+            *self.frames_consumed += frames as u64;
+            self.took_audio |= frames > 0;
+            frames
+        } else if *self.ends_at == Some(*self.frames_consumed) {
+            let remaining = *self.tail_remaining.get_or_insert(self.tail_frames);
+            let frames = frames.min(remaining);
+            into[..frames * self.channels].fill(0.0);
+            *self.tail_remaining = Some(remaining - frames);
+            frames
+        } else {
+            // Waiting for the decode thread.
+            self.waiting = true;
+            0
         }
-        chunk.commit_all();
     }
 
-    /// Writes `frames` frames of `block` to the rendered-audio buffer, with
-    /// the channels of each frame next to each other.
-    fn write_rendered(&mut self, frames: usize) {
-        let channels = self.channels;
-        let block = &self.block;
-        let chunk = self
-            .rendered
-            .write_chunk_uninit(frames * channels)
-            .expect("room for a whole block was checked before rendering");
-        chunk.fill_from_iter(
-            (0..frames * channels)
-                .map(|index| block[(index % channels) * frames + index / channels]),
-        );
+    fn take_mark(&mut self) -> Option<Mark> {
+        let reached = self
+            .ahead
+            .front()
+            .is_some_and(|marker| Renderer::position_of(*marker) <= *self.frames_consumed);
+        if reached {
+            let marker = self.ahead.pop_front()?;
+            match marker {
+                StreamMarker::EndOfStream { at_frame } => *self.ends_at = Some(at_frame),
+                StreamMarker::TrackStart { .. } => {
+                    // Audio follows, whatever was said before.
+                    *self.ends_at = None;
+                    *self.tail_remaining = None;
+                    *self.announce_audio = true;
+                }
+                StreamMarker::TrackEnd { .. } | StreamMarker::Flush { .. } => {}
+            }
+            return Some(Mark::Marker(marker));
+        }
+        if self.place_due {
+            self.place_due = false;
+            return Some(Mark::Decoded(*self.frames_consumed));
+        }
+        None
     }
 }
 
