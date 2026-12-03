@@ -15,7 +15,7 @@ use crate::manifest::{ApiVersion, Manifest, PluginKind};
 
 /// The version of the plugin interface this host implements: the version of
 /// the WIT package in `wit/`.
-pub const HOST_API: ApiVersion = ApiVersion::new(0, 1);
+pub const HOST_API: ApiVersion = ApiVersion::new(2, 0);
 
 /// The WIT package all plugin interfaces belong to.
 const PACKAGE: &str = "softaux:plugin";
@@ -56,7 +56,7 @@ pub enum ComponentError {
     },
 }
 
-/// A plugin interface a component names, such as `softaux:plugin/dsp@0.1.0`.
+/// A plugin interface a component names, such as `softaux:plugin/dsp@2.0.0`.
 struct InterfaceName<'a> {
     interface: &'a str,
     version: &'a str,
@@ -84,7 +84,6 @@ fn allowed_imports(kind: PluginKind) -> &'static [&'static str] {
         PluginKind::Decoder => &["types", "host", "io"],
         PluginKind::Dsp => &["types", "host"],
         PluginKind::Visualizer => &["types", "host", "gpu"],
-        PluginKind::Stretcher => &["types", "host"],
     }
 }
 
@@ -224,58 +223,6 @@ mod tests {
         );
     }
 
-    // nornheim: SOFT-62/AC3
-    #[test]
-    fn stretcher_fixture_passes_for_its_own_manifest() {
-        assert_eq!(
-            check_component(
-                &manifest(Fixture::Stretcher),
-                Fixture::Stretcher.component()
-            ),
-            Ok(())
-        );
-    }
-
-    // nornheim: SOFT-62/AC3
-    #[test]
-    fn dsp_component_under_a_stretcher_manifest_is_rejected_naming_both_kinds() {
-        assert_eq!(
-            check_component(&manifest(Fixture::Stretcher), Fixture::Gain.component()),
-            Err(ComponentError::WrongKind {
-                manifest: PluginKind::Stretcher,
-                exported: "dsp".into(),
-            })
-        );
-    }
-
-    // nornheim: SOFT-62/AC3
-    #[test]
-    fn stretcher_component_under_a_dsp_manifest_is_rejected_naming_both_kinds() {
-        assert_eq!(
-            check_component(&manifest(Fixture::Gain), Fixture::Stretcher.component()),
-            Err(ComponentError::WrongKind {
-                manifest: PluginKind::Dsp,
-                exported: "stretcher".into(),
-            })
-        );
-    }
-
-    // nornheim: SOFT-62/AC3
-    #[test]
-    fn stretcher_component_importing_wasi_is_rejected_naming_the_import() {
-        assert_eq!(
-            check_component(
-                &manifest(Fixture::StretcherExtraImport),
-                Fixture::StretcherExtraImport.component()
-            ),
-            Err(ComponentError::ForeignImports {
-                kind: PluginKind::Stretcher,
-                imports: "wasi:clocks/monotonic-clock@0.2.0".into(),
-                hint: WASI_HINT,
-            })
-        );
-    }
-
     // nornheim: SOFT-6/AC3
     #[test]
     fn component_importing_wasi_is_rejected_naming_the_import_and_the_usual_cause() {
@@ -308,13 +255,13 @@ mod tests {
     #[test]
     fn manifest_version_differing_from_the_component_is_rejected_naming_both() {
         let mut manifest = manifest(Fixture::Gain);
-        manifest.api = ApiVersion::new(0, 2);
+        manifest.api = ApiVersion::new(2, 1);
 
         assert_eq!(
             check_component(&manifest, Fixture::Gain.component()),
             Err(ComponentError::VersionMismatch {
-                manifest: ApiVersion::new(0, 2),
-                component: "0.1.0".into(),
+                manifest: ApiVersion::new(2, 1),
+                component: "2.0.0".into(),
             })
         );
     }
@@ -326,11 +273,11 @@ mod tests {
             check_component_for_host(
                 &manifest(Fixture::Gain),
                 Fixture::Gain.component(),
-                ApiVersion::new(0, 2)
+                ApiVersion::new(3, 0)
             ),
             Err(ComponentError::UnsupportedVersion {
-                plugin: ApiVersion::new(0, 1),
-                host: ApiVersion::new(0, 2),
+                plugin: ApiVersion::new(2, 0),
+                host: ApiVersion::new(3, 0),
             })
         );
     }

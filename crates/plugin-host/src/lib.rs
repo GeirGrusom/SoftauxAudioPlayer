@@ -1,5 +1,5 @@
 //! Plugin Host: embeds Wasmtime, discovers, validates and compiles plugin
-//! packages, and runs decoder, DSP, visualizer and stretcher plugins in a sandbox with
+//! packages, and runs decoder, DSP and visualizer plugins in a sandbox with
 //! memory and time limits.
 //!
 //! Design: "Plugin System Design" in Nornheim Architect.
@@ -23,4 +23,3 @@ pub mod package;
 pub mod params;
 pub mod presets;
 pub mod sandbox;
-pub mod stretcher;

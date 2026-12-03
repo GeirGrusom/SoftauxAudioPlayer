@@ -3,7 +3,7 @@ id = "org.softaux.fixture.pcm-decoder"
 name = "Fixture: SXPCM decoder"
 version = "0.0.0"
 kind = "decoder"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Decodes SXPCM, an uncompressed format made up for the tests."
 

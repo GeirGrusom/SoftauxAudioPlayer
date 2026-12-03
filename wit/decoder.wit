@@ -1,4 +1,4 @@
-package softaux:plugin@0.1.0;
+package softaux:plugin@2.0.0;
 
 /// A source of audio for one file. Nothing here assumes the file holds
 /// samples: a decoder may synthesize its output, as a MIDI or tracker module

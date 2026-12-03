@@ -3,7 +3,7 @@ id = "org.softaux.fixture.host-calls"
 name = "Fixture: host calls"
 version = "0.0.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Calls the host's log and asset functions and reports what it saw."
 

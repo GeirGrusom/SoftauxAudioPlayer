@@ -3,7 +3,7 @@ id = "org.softaux.fixture.faulty-dsp"
 name = "Fixture: faulty DSP"
 version = "0.0.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Passes audio through, or misbehaves in the way its mode parameter selects."
 
@@ -17,7 +17,7 @@ channels = "any"
 id = "mode"
 name = "Mode"
 type = "enum"
-choices = ["good", "trap", "hang", "grow-memory", "non-finite", "wrong-length", "slow"]
+choices = ["good", "trap", "hang", "grow-memory", "non-finite", "wrong-length", "slow", "read-too-many", "too-many-frames", "half-tempo", "stall"]
 default = "good"
 
 [[param]]

@@ -2,23 +2,31 @@
 //! toolchain that assumes WASI would. No world of `softaux:plugin` offers it:
 //! the player must refuse to load the plugin and name the import.
 
-use bindings::exports::softaux::plugin::dsp::{Guest, StreamConfig, StreamInfo};
+use bindings::exports::softaux::plugin::dsp::{Guest, Processed, StreamConfig, StreamInfo};
 use bindings::softaux::plugin::types::{ParamChange, ParamValue, PluginError};
+
+thread_local! {
+    static CHANNELS: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+}
 
 struct Plugin;
 
 impl Guest for Plugin {
-    fn prepare(_config: StreamConfig, _params: Vec<ParamValue>) -> Result<StreamInfo, PluginError> {
+    fn prepare(config: StreamConfig, _params: Vec<ParamValue>) -> Result<StreamInfo, PluginError> {
         // Using the import keeps it in the component.
         std::hint::black_box(bindings::wasi::clocks::monotonic_clock::now());
+        CHANNELS.set(config.channels.max(1) as usize);
         Ok(StreamInfo {
             latency_frames: 0,
             tail_frames: 0,
         })
     }
 
-    fn process(samples: Vec<f32>, _changes: Vec<ParamChange>) -> Vec<f32> {
-        samples
+    fn process(samples: Vec<f32>, _changes: Vec<ParamChange>) -> Processed {
+        Processed {
+            frames_read: (samples.len() / CHANNELS.get()) as u32,
+            samples,
+        }
     }
 
     fn reset() {}

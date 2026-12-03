@@ -121,12 +121,13 @@ fn effect_that_returns_samples_that_are_not_numbers_ends_switched_off_for_that()
 
 // nornheim: SOFT-37/AC8
 #[test]
-fn effect_that_returns_blocks_of_the_wrong_length_ends_switched_off_for_that() {
+fn effect_that_returns_blocks_a_sample_short_ends_switched_off_for_returning_part_frames() {
+    // One sample short of a block of two channels.
     let run = effect_run(faulty_dsp::Mode::WrongLength);
 
     assert_eq!(
         switched_off_because(run),
-        "it kept returning blocks of the wrong length, the last of 2047 samples"
+        "it kept returning blocks that are not whole frames, the last of 2047 samples"
     );
 }
 

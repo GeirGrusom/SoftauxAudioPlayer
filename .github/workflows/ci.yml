@@ -88,7 +88,7 @@ jobs:
         run: >-
           python3 ci/test-trx.py TestResults/bundled.trx
           --package softaux-player --test bundled_flac --test bundled_spectrum
-          --test bundled_equalizer --test bundled_tempo
+          --test bundled_equalizer
           --test installed
           --locked --no-fail-fast -- --ignored
       - if: ${{ !cancelled() }}

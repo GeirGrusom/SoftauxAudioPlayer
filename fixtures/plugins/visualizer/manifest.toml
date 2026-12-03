@@ -3,7 +3,7 @@ id = "org.softaux.fixture.visualizer"
 name = "Fixture: visualizer"
 version = "0.0.0"
 kind = "visualizer"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Fills the target with a colour worked out from the audio, or misbehaves in the way its mode says."
 

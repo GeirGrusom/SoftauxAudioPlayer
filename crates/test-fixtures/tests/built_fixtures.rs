@@ -7,9 +7,8 @@ use softaux_test_fixtures::Fixture;
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
-const DSP: &str = "softaux:plugin/dsp@0.1.0";
-const DECODER: &str = "softaux:plugin/decoder@0.1.0";
-const STRETCHER: &str = "softaux:plugin/stretcher@0.1.0";
+const DSP: &str = "softaux:plugin/dsp@2.0.0";
+const DECODER: &str = "softaux:plugin/decoder@2.0.0";
 
 fn exports(fixture: Fixture) -> Vec<String> {
     let engine = Engine::default();
@@ -75,7 +74,7 @@ fn faulty_decoder_component_exports_the_decoder_interface() {
 // nornheim: SOFT-5/AC6
 #[test]
 fn gain_component_imports_only_the_shared_types() {
-    assert_eq!(imports(Fixture::Gain), ["softaux:plugin/types@0.1.0"]);
+    assert_eq!(imports(Fixture::Gain), ["softaux:plugin/types@2.0.0"]);
 }
 
 // nornheim: SOFT-5/AC6
@@ -83,7 +82,7 @@ fn gain_component_imports_only_the_shared_types() {
 fn pcm_decoder_component_imports_the_input_stream_and_the_shared_types() {
     assert_eq!(
         imports(Fixture::PcmDecoder),
-        ["softaux:plugin/io@0.1.0", "softaux:plugin/types@0.1.0"]
+        ["softaux:plugin/io@2.0.0", "softaux:plugin/types@2.0.0"]
     );
 }
 
@@ -93,37 +92,7 @@ fn extra_import_component_imports_a_wasi_interface() {
     assert_eq!(
         imports(Fixture::ExtraImport),
         [
-            "softaux:plugin/types@0.1.0",
-            "wasi:clocks/monotonic-clock@0.2.0"
-        ]
-    );
-}
-
-// nornheim: SOFT-62/AC1
-#[test]
-fn stretcher_component_exports_the_stretcher_interface() {
-    assert_eq!(exports(Fixture::Stretcher), [STRETCHER]);
-}
-
-// nornheim: SOFT-62/AC1
-#[test]
-fn stretcher_component_imports_only_the_shared_types() {
-    assert_eq!(imports(Fixture::Stretcher), ["softaux:plugin/types@0.1.0"]);
-}
-
-// nornheim: SOFT-63/AC8
-#[test]
-fn faulty_stretcher_component_exports_the_stretcher_interface() {
-    assert_eq!(exports(Fixture::FaultyStretcher), [STRETCHER]);
-}
-
-// nornheim: SOFT-62/AC3
-#[test]
-fn stretcher_extra_import_component_imports_a_wasi_interface() {
-    assert_eq!(
-        imports(Fixture::StretcherExtraImport),
-        [
-            "softaux:plugin/types@0.1.0",
+            "softaux:plugin/types@2.0.0",
             "wasi:clocks/monotonic-clock@0.2.0"
         ]
     );
@@ -152,7 +121,7 @@ fn package_of_a_fixture_with_assets_holds_them_under_assets() {
 fn host_calls_component_imports_the_host_interface() {
     assert_eq!(
         imports(Fixture::HostCalls),
-        ["softaux:plugin/host@0.1.0", "softaux:plugin/types@0.1.0"]
+        ["softaux:plugin/host@2.0.0", "softaux:plugin/types@2.0.0"]
     );
 }
 

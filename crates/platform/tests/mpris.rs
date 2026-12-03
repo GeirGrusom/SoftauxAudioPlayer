@@ -129,9 +129,6 @@ fn playing() -> NowPlaying {
         }),
         position: Duration::from_millis(12_500),
         volume: 0.5,
-        rate: 1.5,
-        minimum_rate: 0.5,
-        maximum_rate: 2.0,
         shuffle: true,
         loop_status: LoopStatus::Playlist,
         can_play: true,
@@ -240,62 +237,6 @@ fn volume_property_set_is_delivered_as_the_volume_command() {
     rig.player().set_property("Volume", 0.25f64).unwrap();
 
     assert_eq!(rig.command(), MediaCommand::SetVolume(0.25));
-}
-
-// nornheim: SOFT-66/AC9
-#[test]
-fn rate_property_set_within_its_range_is_delivered_as_the_rate_command() {
-    let mut rig = rig();
-    rig.service.update(&playing());
-
-    rig.player().set_property("Rate", 0.75f64).unwrap();
-
-    assert_eq!(rig.command(), MediaCommand::SetRate(0.75));
-}
-
-// nornheim: SOFT-66/AC9
-#[test]
-fn rate_property_set_beyond_its_range_leaves_the_rate_published_as_it_was() {
-    let mut rig = rig();
-    rig.service.update(&playing());
-
-    rig.player().set_property("Rate", 8.0f64).unwrap();
-
-    assert_eq!(rig.player().get_property::<f64>("Rate").unwrap(), 1.5);
-}
-
-// nornheim: SOFT-66/AC9
-#[test]
-fn rate_is_published_as_set() {
-    let mut rig = rig();
-
-    rig.service.update(&playing());
-
-    assert_eq!(rig.player().get_property::<f64>("Rate").unwrap(), 1.5);
-}
-
-// nornheim: SOFT-66/AC9
-#[test]
-fn least_and_greatest_rate_are_published_as_set() {
-    let mut rig = rig();
-
-    rig.service.update(&playing());
-
-    assert_eq!(
-        (
-            rig.player().get_property::<f64>("MinimumRate").unwrap(),
-            rig.player().get_property::<f64>("MaximumRate").unwrap()
-        ),
-        (0.5, 2.0)
-    );
-}
-
-// nornheim: SOFT-66/AC9
-#[test]
-fn rate_of_a_player_that_has_said_nothing_yet_is_one() {
-    let rig = rig();
-
-    assert_eq!(rig.player().get_property::<f64>("Rate").unwrap(), 1.0);
 }
 
 // nornheim: SOFT-23

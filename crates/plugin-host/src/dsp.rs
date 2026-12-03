@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use wasmtime::component::{Component, TypedFunc, WasmList};
+use wasmtime::component::{Component, ComponentType, Lift, TypedFunc, WasmList};
 
 use crate::bindings::dsp_plugin::DspPlugin;
 pub use crate::bindings::dsp_plugin::exports::softaux::plugin::dsp::{StreamConfig, StreamInfo};
@@ -69,12 +69,43 @@ pub enum BlockOutcome {
     /// The plugin returned samples that were not finite. The block was
     /// replaced with silence.
     SilencedNonFinite { samples: usize },
-    /// The plugin returned a block of the wrong length. The block was
-    /// replaced with silence.
+    /// The plugin returned another number of frames than it was given, or
+    /// left some of them unread, where as many were asked for as were given.
+    /// The block was replaced with silence.
     SilencedWrongLength { returned: usize },
+    /// The plugin returned samples that are not whole frames. The block was
+    /// replaced with silence.
+    SilencedPartFrame { returned: usize },
+    /// The plugin returned more frames than there is room for. The block
+    /// was replaced with silence.
+    SilencedTooManyFrames { returned: usize, room: usize },
+    /// The plugin said it read more frames than it was given. The block was
+    /// replaced with silence.
+    SilencedReadBeyondInput { read: usize, given: usize },
 }
 
-type ProcessFunc = TypedFunc<(&'static [f32], &'static [ParamChange]), (WasmList<f32>,)>;
+/// What a plugin made of a block that it may give back at another length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Processed {
+    pub outcome: BlockOutcome,
+    /// Frames of the block the plugin read, from its start. All of them
+    /// when the block was replaced with silence.
+    pub frames_read: usize,
+    /// Frames the buffer now holds. As many as were given when the block
+    /// was replaced with silence.
+    pub frames_written: usize,
+}
+
+/// What `process` returns, as it lies in the plugin's memory.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct Returned {
+    samples: WasmList<f32>,
+    #[component(name = "frames-read")]
+    frames_read: u32,
+}
+
+type ProcessFunc = TypedFunc<(&'static [f32], &'static [ParamChange]), (Returned,)>;
 
 /// A prepared DSP plugin instance.
 pub struct DspInstance {
@@ -82,6 +113,8 @@ pub struct DspInstance {
     plugin: DspPlugin,
     process: ProcessFunc,
     info: StreamInfo,
+    channels: usize,
+    max_output_frames: usize,
     times: DspTimeLimits,
 }
 
@@ -129,6 +162,8 @@ impl DspInstance {
             plugin,
             process,
             info,
+            channels: stream.channels.max(1) as usize,
+            max_output_frames: stream.max_output_frames.max(stream.max_block_frames) as usize,
             times,
         })
     }
@@ -138,56 +173,122 @@ impl DspInstance {
         self.info
     }
 
-    /// Processes one block in place. `block` holds the samples channel after
-    /// channel. `limit` is how long the call may take.
+    /// The most frames the plugin was told it may return from one call.
+    pub fn max_output_frames(&self) -> usize {
+        self.max_output_frames
+    }
+
+    /// Processes one block in place, where as many frames are wanted back as
+    /// are given. `block` holds the samples channel after channel. `limit`
+    /// is how long the call may take.
     ///
     /// On success the block holds finite samples: the plugin's output, or
-    /// silence when the plugin's output could not be used. This makes no
-    /// allocation on the host side.
+    /// silence when the plugin's output could not be used, which it cannot
+    /// when it is of another length than the block. This makes no allocation
+    /// on the host side.
     pub fn process(
         &mut self,
         block: &mut [f32],
         changes: &[ParamChange],
         limit: Duration,
     ) -> Result<BlockOutcome, Failure> {
+        let frames = block.len() / self.channels;
+        let processed = self.process_frames(block, frames, changes, limit)?;
+        if processed.outcome == BlockOutcome::Processed
+            && (processed.frames_read, processed.frames_written) != (frames, frames)
+        {
+            self.sandbox.diagnostics().count_silenced_block();
+            block.fill(0.0);
+            return Ok(BlockOutcome::SilencedWrongLength {
+                returned: processed.frames_written * self.channels,
+            });
+        }
+        Ok(processed.outcome)
+    }
+
+    /// Gives the plugin the first `frames` frames of `buffer`, channel after
+    /// channel, and leaves in their place the frames it returned, laid out
+    /// the same way: as many as the plugin chose, up to what `buffer` has
+    /// room for. Says how many frames the plugin read and how many the
+    /// buffer now holds. `limit` is how long the call may take.
+    ///
+    /// The frames the plugin did not read are the caller's to give again.
+    /// What the plugin says is checked before it is returned: when it cannot
+    /// be true, or its samples are not finite, the frames given are replaced
+    /// with silence and counted as read. This makes no allocation on the
+    /// host side.
+    pub fn process_frames(
+        &mut self,
+        buffer: &mut [f32],
+        frames: usize,
+        changes: &[ParamChange],
+        limit: Duration,
+    ) -> Result<Processed, Failure> {
+        let channels = self.channels;
+        let given = frames * channels;
+        debug_assert!(given <= buffer.len());
         let process = &self.process;
         let start = Instant::now();
-        let outcome = self.sandbox.call(Phase::RealTime, limit, |store, _| {
-            let (returned,) = process.call(&mut *store, (&*block, changes))?;
-            if returned.len() != block.len() {
-                return Ok(BlockOutcome::SilencedWrongLength {
-                    returned: returned.len(),
-                });
+        let processed = self.sandbox.call(Phase::RealTime, limit, |store, _| {
+            let (returned,) = process.call(&mut *store, (&buffer[..given], changes))?;
+            let silenced = |outcome| Processed {
+                outcome,
+                frames_read: frames,
+                frames_written: frames,
+            };
+            let length = returned.samples.len();
+            if !length.is_multiple_of(channels) {
+                return Ok(silenced(BlockOutcome::SilencedPartFrame {
+                    returned: length,
+                }));
+            }
+            if length > buffer.len() {
+                return Ok(silenced(BlockOutcome::SilencedTooManyFrames {
+                    returned: length / channels,
+                    room: buffer.len() / channels,
+                }));
+            }
+            let read = returned.frames_read as usize;
+            if read > frames {
+                return Ok(silenced(BlockOutcome::SilencedReadBeyondInput {
+                    read,
+                    given: frames,
+                }));
             }
             let mut non_finite = 0;
-            for (destination, sample) in block.iter_mut().zip(returned.iter(&mut *store)?) {
+            for (destination, sample) in buffer.iter_mut().zip(returned.samples.iter(&mut *store)?)
+            {
                 let sample = sample?;
                 non_finite += usize::from(!sample.is_finite());
                 *destination = sample;
             }
             Ok(if non_finite == 0 {
-                BlockOutcome::Processed
-            } else {
-                BlockOutcome::SilencedNonFinite {
-                    samples: non_finite,
+                Processed {
+                    outcome: BlockOutcome::Processed,
+                    frames_read: read,
+                    frames_written: length / channels,
                 }
+            } else {
+                silenced(BlockOutcome::SilencedNonFinite {
+                    samples: non_finite,
+                })
             })
         })?;
         let diagnostics = self.sandbox.diagnostics();
         diagnostics.record_call(start.elapsed());
-        match outcome {
+        match processed.outcome {
             BlockOutcome::Processed => {}
             BlockOutcome::SilencedNonFinite { samples } => {
                 diagnostics.count_sanitized_samples(samples as u64);
                 diagnostics.count_silenced_block();
-                block.fill(0.0);
+                buffer[..given].fill(0.0);
             }
-            BlockOutcome::SilencedWrongLength { .. } => {
+            _ => {
                 diagnostics.count_silenced_block();
-                block.fill(0.0);
+                buffer[..given].fill(0.0);
             }
         }
-        Ok(outcome)
+        Ok(processed)
     }
 
     /// Clears the plugin's delay lines and filter history, as after a seek.
@@ -266,6 +367,7 @@ mod tests {
         sample_rate: 48_000,
         channels: 1,
         max_block_frames: 512,
+        max_output_frames: 512,
     };
 
     fn runtime() -> PluginRuntime {
@@ -636,5 +738,177 @@ mod tests {
         let result = instance.process(&mut ramp(64), &[trap], LIMIT);
 
         assert!(matches!(result, Err(Failure::Trap(_))));
+    }
+
+    // Blocks that come back at another length.
+
+    const STEREO: StreamConfig = StreamConfig {
+        channels: 2,
+        ..MONO
+    };
+
+    fn faulty_stereo(runtime: &PluginRuntime, mode: faulty_dsp::Mode) -> DspInstance {
+        prepare(
+            runtime,
+            Fixture::FaultyDsp,
+            STEREO,
+            &[ParamValue::Choice(mode.choice())],
+        )
+        .unwrap()
+    }
+
+    // nornheim: SOFT-73/AC1
+    #[test]
+    fn plugin_that_gives_back_what_it_is_given_is_said_to_have_read_and_written_every_frame() {
+        let runtime = runtime();
+        let mut instance = gain_at(&runtime, 0.5);
+        let mut block = ramp(64);
+
+        let processed = instance.process_frames(&mut block, 64, &[], LIMIT);
+
+        assert_eq!(
+            processed,
+            Ok(Processed {
+                outcome: BlockOutcome::Processed,
+                frames_read: 64,
+                frames_written: 64,
+            })
+        );
+    }
+
+    // nornheim: SOFT-73/AC1
+    #[test]
+    fn plugin_that_reads_half_of_a_block_is_said_to_have_read_that_many_frames() {
+        let runtime = runtime();
+        let mut instance = faulty_stereo(&runtime, faulty_dsp::Mode::HalfTempo);
+        let mut block = ramp(2 * 64);
+
+        let processed = instance.process_frames(&mut block, 64, &[], LIMIT).unwrap();
+
+        assert_eq!((processed.frames_read, processed.frames_written), (32, 64));
+    }
+
+    // nornheim: SOFT-73/AC1
+    #[test]
+    fn frames_a_plugin_returns_lie_in_the_buffer_channel_after_channel() {
+        let runtime = runtime();
+        let mut instance = faulty_stereo(&runtime, faulty_dsp::Mode::HalfTempo);
+        let input = ramp(2 * 64);
+        let mut block = input.clone();
+
+        let processed = instance.process_frames(&mut block, 64, &[], LIMIT).unwrap();
+
+        let (_, expected) = faulty_dsp::half_tempo(&input, 2);
+        assert_eq!(block[..processed.frames_written * 2], expected);
+    }
+
+    // nornheim: SOFT-73/AC1
+    #[test]
+    fn fewer_frames_than_the_buffer_has_room_for_are_given_as_a_block_of_that_many() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::HalfTempo);
+        // Room for 512 frames, of which 10 are given.
+        let mut buffer = vec![0.0; 512];
+        buffer[..10].copy_from_slice(&ramp(10));
+
+        let processed = instance
+            .process_frames(&mut buffer, 10, &[], LIMIT)
+            .unwrap();
+
+        assert_eq!((processed.frames_read, processed.frames_written), (5, 10));
+    }
+
+    // nornheim: SOFT-73/AC2
+    #[test]
+    fn plugin_that_says_it_read_more_than_it_was_given_is_reported_with_both_numbers() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::ReadTooMany);
+        let mut block = ramp(64);
+
+        let processed = instance.process_frames(&mut block, 64, &[], LIMIT).unwrap();
+
+        assert_eq!(
+            processed.outcome,
+            BlockOutcome::SilencedReadBeyondInput {
+                read: 65,
+                given: 64
+            }
+        );
+    }
+
+    // nornheim: SOFT-73/AC2
+    #[test]
+    fn block_of_a_plugin_that_says_it_read_more_than_it_was_given_is_replaced_with_silence() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::ReadTooMany);
+        let mut block = ramp(64);
+
+        instance.process_frames(&mut block, 64, &[], LIMIT).unwrap();
+
+        assert_eq!(block, vec![0.0; 64]);
+    }
+
+    // nornheim: SOFT-73/AC3
+    #[test]
+    fn plugin_that_returns_more_frames_than_there_is_room_for_is_reported_with_both_numbers() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::TooManyFrames);
+        // As much room as the plugin was told it may fill.
+        let mut buffer = vec![0.25; 512];
+
+        let processed = instance
+            .process_frames(&mut buffer, 64, &[], LIMIT)
+            .unwrap();
+
+        assert_eq!(
+            processed.outcome,
+            BlockOutcome::SilencedTooManyFrames {
+                returned: 513,
+                room: 512
+            }
+        );
+    }
+
+    // nornheim: SOFT-73/AC3
+    #[test]
+    fn silenced_block_is_counted_as_read_and_written_in_full() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::TooManyFrames);
+        let mut buffer = vec![0.25; 512];
+
+        let processed = instance
+            .process_frames(&mut buffer, 64, &[], LIMIT)
+            .unwrap();
+
+        assert_eq!((processed.frames_read, processed.frames_written), (64, 64));
+    }
+
+    // nornheim: SOFT-73/AC3
+    #[test]
+    fn plugin_that_returns_part_of_a_frame_is_reported_with_the_samples_it_returned() {
+        let runtime = runtime();
+        // One sample short of 64 frames of two channels.
+        let mut instance = faulty_stereo(&runtime, faulty_dsp::Mode::WrongLength);
+        let mut block = ramp(2 * 64);
+
+        let processed = instance.process_frames(&mut block, 64, &[], LIMIT).unwrap();
+
+        assert_eq!(
+            processed.outcome,
+            BlockOutcome::SilencedPartFrame { returned: 127 }
+        );
+    }
+
+    // nornheim: SOFT-73/AC1
+    #[test]
+    fn block_wanted_back_at_its_own_length_and_given_back_at_another_is_replaced_with_silence() {
+        let runtime = runtime();
+        let mut instance = faulty(&runtime, faulty_dsp::Mode::HalfTempo);
+        // An odd number of frames: half of them twice are one fewer.
+        let mut block = ramp(63);
+
+        instance.process(&mut block, &[], LIMIT).unwrap();
+
+        assert_eq!(block, vec![0.0; 63]);
     }
 }

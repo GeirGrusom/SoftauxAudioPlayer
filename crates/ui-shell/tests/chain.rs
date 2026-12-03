@@ -6,7 +6,7 @@ use slint::{ComponentHandle, Model};
 use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
     ChainLoad, ChainSlot, Change, Origin, Param, ParamKind, ParamValue, PluginInfo, PluginKind,
-    PluginPresets, Plugins, Preset, Rate, Scale, SlotId, SlotStatus, State,
+    PluginPresets, Plugins, Preset, Scale, SlotId, SlotStatus, State,
 };
 use softaux_ui_shell::ui;
 
@@ -623,259 +623,20 @@ fn plugin_name_with_control_characters_and_great_length_is_shown_plain_and_cut()
     assert_eq!((name.chars().count(), &name.as_str()[..3]), (64, "EQ!"));
 }
 
-// The stretcher: an effect that is always first.
-
-const STRETCHER: &str = "org.example.tempo";
-
-/// A stretcher with a switch of its own.
-fn stretcher() -> PluginInfo {
-    PluginInfo {
-        kind: PluginKind::Stretcher,
-        ..plugin(
-            STRETCHER,
-            "Tempo and pitch",
-            vec![param("sharp", "Sharp", ParamKind::Bool { default: false })],
-        )
-    }
-}
-
-/// The state of [`with_chain`] with a stretcher installed as well, which
-/// has not been added.
-fn with_a_stretcher_installed() -> State {
-    let mut state = with_chain();
-    state.plugins.installed.push(stretcher());
-    state
-}
-
-/// The same with the stretcher added, at one and a half times the tempo
-/// and three semitones down.
-fn with_a_stretcher_added() -> State {
-    State {
-        rate: Rate {
-            tempo: 1.5,
-            pitch: -3,
-            stretcher: Some(STRETCHER.into()),
-            chosen: Some(STRETCHER.into()),
-            ..Rate::default()
-        },
-        ..with_a_stretcher_installed()
-    }
-}
-
-/// A shell showing the effects with the stretcher added, and this row
-/// picked.
-fn with_row_picked(row: i32) -> Rig {
-    let rig = showing(with_a_stretcher_added());
+// nornheim: SOFT-71
+#[test]
+fn add_button_adds_the_first_effect_left_once_the_one_shown_in_the_box_is_no_longer_installed() {
+    let rig = showing(with_chain());
     rig.shell
         .window()
         .global::<ui::Shell>()
         .set_pane("chain".into());
-    chain(&rig).set_selected(row);
-    chain(&rig).invoke_picked(row);
-    rig
-}
-
-fn offered(rig: &Rig) -> Vec<String> {
-    chain(rig)
-        .get_available()
-        .iter()
-        .map(|name| name.to_string())
-        .collect()
-}
-
-// nornheim: SOFT-71/AC1
-#[test]
-fn stretcher_installed_is_offered_for_adding_with_the_effects_while_none_is_added() {
-    let rig = showing(with_a_stretcher_installed());
-
-    assert_eq!(offered(&rig), ["Equalizer", "Reverb", "Tempo and pitch"]);
-}
-
-// nornheim: SOFT-71/AC2
-#[test]
-fn adding_an_offered_stretcher_takes_it_into_use() {
-    let rig = showing(with_a_stretcher_installed());
-
-    chain(&rig).invoke_add(2);
-
-    assert_eq!(
-        rig.commands(),
-        [Command::ChooseStretcher(Some(STRETCHER.into()))]
-    );
-}
-
-// nornheim: SOFT-71/AC2
-#[test]
-fn stretcher_added_is_shown_first_before_the_slots() {
-    let rig = showing(with_a_stretcher_added());
-
-    let names: Vec<String> = chain(&rig)
-        .get_slots()
-        .iter()
-        .map(|row| row.name.to_string())
-        .collect();
-    assert_eq!(
-        names,
-        ["Tempo and pitch", "Equalizer", "Reverb", "org.example.gone"]
-    );
-}
-
-// nornheim: SOFT-71/AC2
-#[test]
-fn stretcher_added_after_the_window_opened_is_shown_first() {
-    let rig = showing(with_a_stretcher_installed());
-
-    rig.shell
-        .apply(&Change::Rate(with_a_stretcher_added().rate));
-
-    assert_eq!(
-        chain(&rig).get_slots().row_data(0).unwrap().name.as_str(),
-        "Tempo and pitch"
-    );
-}
-
-// nornheim: SOFT-71/AC3
-#[test]
-fn stretchers_are_left_out_of_what_is_offered_while_one_is_added() {
-    let rig = showing(with_a_stretcher_added());
-
-    assert_eq!(offered(&rig), ["Equalizer", "Reverb"]);
-}
-
-// nornheim: SOFT-71/AC4
-#[test]
-fn earlier_button_is_disabled_with_the_stretchers_row_picked() {
-    let rig = with_row_picked(0);
-
-    assert_eq!(
-        rig.control("Move effect earlier").accessible_enabled(),
-        Some(false)
-    );
-}
-
-// nornheim: SOFT-71/AC4
-#[test]
-fn later_button_is_disabled_with_the_stretchers_row_picked() {
-    let rig = with_row_picked(0);
-
-    assert_eq!(
-        rig.control("Move effect later").accessible_enabled(),
-        Some(false)
-    );
-}
-
-// nornheim: SOFT-71/AC4
-#[test]
-fn earlier_button_is_disabled_with_the_first_slot_after_the_stretcher_picked() {
-    let rig = with_row_picked(1);
-
-    assert_eq!(
-        rig.control("Move effect earlier").accessible_enabled(),
-        Some(false)
-    );
-}
-
-// nornheim: SOFT-71/AC4
-#[test]
-fn later_button_moves_a_slot_after_the_stretcher_one_place_on_among_the_slots() {
-    let rig = with_row_picked(1);
-
-    rig.activate("Move effect later");
-
-    assert_eq!(
-        plugin_commands(&rig),
-        [PluginCommand::MoveSlot {
-            slot: SlotId(4),
-            to: 1
-        }]
-    );
-}
-
-// nornheim: SOFT-71/AC5
-#[test]
-fn remove_button_takes_the_stretcher_out_of_use_with_its_row_picked() {
-    let rig = with_row_picked(0);
-
-    rig.activate("Remove effect");
-
-    assert_eq!(rig.commands(), [Command::ChooseStretcher(None)]);
-}
-
-// nornheim: SOFT-71/AC6
-#[test]
-fn panel_of_the_stretcher_has_tempo_and_pitch_before_the_plugins_own_parameters() {
-    let rig = with_row_picked(0);
-
-    let names: Vec<String> = controls(&rig)
-        .iter()
-        .map(|control| control.name.to_string())
-        .collect();
-    assert_eq!(names, ["Tempo", "Pitch", "Sharp"]);
-}
-
-// nornheim: SOFT-71/AC6
-#[test]
-fn panel_of_the_stretcher_shows_the_tempo_and_the_pitch_that_are_set() {
-    let rig = with_row_picked(0);
-
-    let shown: Vec<String> = controls(&rig)[..2]
-        .iter()
-        .map(|control| control.text.to_string())
-        .collect();
-    assert_eq!(shown, ["1.50", "-3"]);
-}
-
-// nornheim: SOFT-71/AC6
-#[test]
-fn dragging_the_tempo_slider_of_the_panel_sets_the_tempo() {
-    let rig = with_row_picked(0);
-
-    // All the way along a range from a half to double.
-    panel(&rig).invoke_moved(0, 1.0);
-
-    assert_eq!(rig.commands(), [Command::SetTempo(2.0)]);
-}
-
-// nornheim: SOFT-71/AC6
-#[test]
-fn dragging_the_pitch_slider_of_the_panel_sets_the_pitch_in_semitones() {
-    let rig = with_row_picked(0);
-
-    // Three quarters of the way along a range from -12 to 12.
-    panel(&rig).invoke_moved(1, 0.75);
-
-    assert_eq!(rig.commands(), [Command::SetPitch(6)]);
-}
-
-// nornheim: SOFT-71/AC6
-#[test]
-fn switch_of_the_stretchers_own_sets_that_parameter_of_the_stretcher() {
-    let rig = with_row_picked(0);
-
-    panel(&rig).invoke_toggled(2, true);
-
-    assert_eq!(
-        plugin_commands(&rig),
-        [PluginCommand::SetParam {
-            target: Target::Stretcher(STRETCHER.into()),
-            param: "sharp".into(),
-            value: ParamValue::Toggle(true),
-        }]
-    );
-}
-
-// nornheim: SOFT-71/AC3
-#[test]
-fn add_button_adds_the_first_effect_left_once_the_stretcher_shown_in_the_box_is_added() {
-    let rig = showing(with_a_stretcher_installed());
-    rig.shell
-        .window()
-        .global::<ui::Shell>()
-        .set_pane("chain".into());
-    // The box shows the stretcher, the third of what is offered.
-    chain(&rig).set_choice(2);
-    rig.shell
-        .apply(&Change::Rate(with_a_stretcher_added().rate));
+    // The box shows the reverb, the second of what is offered.
+    chain(&rig).set_choice(1);
+    rig.shell.apply(&Change::Plugins(Plugins {
+        installed: vec![equalizer()],
+        rejected: Vec::new(),
+    }));
 
     rig.activate("Add effect");
 

@@ -207,52 +207,6 @@ export component AppWindow inherits Window {
             MenuSeparator { }
 
             MenuItem {
-                title: @tr("Faster");
-                shortcut: @keys(Control + Shift + UpArrow);
-                enabled: Transport.rate-available;
-                activated => {
-                    Transport.set-tempo(min(2, round((Transport.tempo + 0.05) * 100) / 100));
-                }
-            }
-
-            MenuItem {
-                title: @tr("Slower");
-                shortcut: @keys(Control + Shift + DownArrow);
-                enabled: Transport.rate-available;
-                activated => {
-                    Transport.set-tempo(max(0.5, round((Transport.tempo - 0.05) * 100) / 100));
-                }
-            }
-
-            MenuItem {
-                title: @tr("Pitch up");
-                shortcut: @keys(Alt + Shift + UpArrow);
-                enabled: Transport.rate-available;
-                activated => {
-                    Transport.set-pitch(min(12, Transport.pitch + 1));
-                }
-            }
-
-            MenuItem {
-                title: @tr("Pitch down");
-                shortcut: @keys(Alt + Shift + DownArrow);
-                enabled: Transport.rate-available;
-                activated => {
-                    Transport.set-pitch(max(-12, Transport.pitch - 1));
-                }
-            }
-
-            MenuItem {
-                title: @tr("Reset tempo and pitch");
-                shortcut: @keys(Control + "0");
-                activated => {
-                    Transport.reset-rate();
-                }
-            }
-
-            MenuSeparator { }
-
-            MenuItem {
                 title: @tr("Shuffle");
                 shortcut: @keys(Control + H);
                 checkable: true;

@@ -17,6 +17,10 @@ pub use softaux_fixture_model as model;
 pub enum Fixture {
     /// DSP: a gain with latency and a tail. See [`model::gain`].
     Gain,
+    /// DSP: plays faster or slower by leaving out or repeating frames, so
+    /// it gives back another number of frames than it reads. See
+    /// [`model::rate`].
+    Rate,
     /// DSP: passes audio through or misbehaves. See [`model::faulty_dsp`].
     FaultyDsp,
     /// DSP: imports a WASI interface, which is outside its world, and must be
@@ -33,15 +37,6 @@ pub enum Fixture {
     /// Visualizer that fills the target with a colour worked out from the
     /// audio, or misbehaves. See [`model::visualizer`].
     Visualizer,
-    /// Stretcher: changes the tempo by repeating frames or leaving them out.
-    /// See [`model::stretcher`].
-    Stretcher,
-    /// Stretcher: passes audio through or misbehaves. See
-    /// [`model::faulty_stretcher`].
-    FaultyStretcher,
-    /// Stretcher: imports a WASI interface, which is outside its world, and
-    /// must be rejected.
-    StretcherExtraImport,
 }
 
 macro_rules! built {
@@ -68,8 +63,9 @@ struct Built {
 }
 
 impl Fixture {
-    pub const ALL: [Fixture; 11] = [
+    pub const ALL: [Fixture; 9] = [
         Fixture::Gain,
+        Fixture::Rate,
         Fixture::FaultyDsp,
         Fixture::ExtraImport,
         Fixture::HostCalls,
@@ -77,14 +73,12 @@ impl Fixture {
         Fixture::ToneDecoder,
         Fixture::FaultyDecoder,
         Fixture::Visualizer,
-        Fixture::Stretcher,
-        Fixture::FaultyStretcher,
-        Fixture::StretcherExtraImport,
     ];
 
     fn built(self) -> Built {
         match self {
             Fixture::Gain => built!("gain"),
+            Fixture::Rate => built!("rate"),
             Fixture::FaultyDsp => built!("faulty-dsp"),
             Fixture::ExtraImport => built!("extra-import"),
             Fixture::HostCalls => built!("host-calls"),
@@ -92,9 +86,6 @@ impl Fixture {
             Fixture::ToneDecoder => built!("tone-decoder"),
             Fixture::FaultyDecoder => built!("faulty-decoder"),
             Fixture::Visualizer => built!("visualizer"),
-            Fixture::Stretcher => built!("stretcher"),
-            Fixture::FaultyStretcher => built!("faulty-stretcher"),
-            Fixture::StretcherExtraImport => built!("stretcher-extra-import"),
         }
     }
 

@@ -19,7 +19,7 @@ use softaux_platform::media_integration::{
 
 use crate::control::Message;
 use crate::core::{Command, Place};
-use crate::state::{Change, EntryId, MAX_TEMPO, MIN_TEMPO, PlayState, Repeat, State};
+use crate::state::{Change, EntryId, PlayState, Repeat, State};
 
 /// How far the position may move between two looks at it before it counts
 /// as a jump the desktop is told about.
@@ -115,20 +115,6 @@ pub fn now_playing(state: &State) -> NowPlaying {
         } else {
             f64::from(state.output.volume)
         },
-        // The desktop moves its position on at this rate between the times
-        // it is told one.
-        rate: f64::from(state.rate.speed()),
-        // Without a stretcher the tempo cannot be changed.
-        minimum_rate: if state.rate.stretcher.is_some() {
-            f64::from(MIN_TEMPO)
-        } else {
-            1.0
-        },
-        maximum_rate: if state.rate.stretcher.is_some() {
-            f64::from(MAX_TEMPO)
-        } else {
-            1.0
-        },
         shuffle: state.queue.shuffle,
         loop_status: match state.queue.repeat {
             Repeat::Off => LoopStatus::None,
@@ -168,7 +154,6 @@ pub fn command_for(command: MediaCommand, state: &State) -> Option<Command> {
             Command::Seek(position)
         }
         MediaCommand::SetVolume(volume) => Command::SetVolume(volume as f32),
-        MediaCommand::SetRate(rate) => Command::SetTempo(rate as f32),
         MediaCommand::SetShuffle(shuffle) => Command::SetShuffle(shuffle),
         MediaCommand::SetLoop(status) => Command::SetRepeat(match status {
             LoopStatus::None => Repeat::Off,
@@ -320,54 +305,6 @@ mod tests {
         state.output.muted = true;
 
         assert_eq!(now_playing(&state).volume, 0.0);
-    }
-
-    /// The state with a stretcher in use and the tempo at a half.
-    fn at_half_tempo() -> State {
-        let mut state = state();
-        state.rate.stretcher = Some("stretch".into());
-        state.rate.tempo = 0.5;
-        state
-    }
-
-    // nornheim: SOFT-66/AC9
-    #[test]
-    fn tempo_in_effect_is_shown_as_the_rate() {
-        assert_eq!(now_playing(&at_half_tempo()).rate, 0.5);
-    }
-
-    // nornheim: SOFT-66/AC9
-    #[test]
-    fn tempo_that_is_not_in_effect_is_shown_as_a_rate_of_one() {
-        let mut state = at_half_tempo();
-        state.rate.in_effect = false;
-
-        assert_eq!(now_playing(&state).rate, 1.0);
-    }
-
-    // nornheim: SOFT-66/AC9
-    #[test]
-    fn rate_can_be_set_from_a_half_to_double_with_a_stretcher() {
-        let now = now_playing(&at_half_tempo());
-
-        assert_eq!((now.minimum_rate, now.maximum_rate), (0.5, 2.0));
-    }
-
-    // nornheim: SOFT-66/AC9
-    #[test]
-    fn rate_can_only_be_one_without_a_stretcher() {
-        let now = now_playing(&state());
-
-        assert_eq!((now.minimum_rate, now.maximum_rate), (1.0, 1.0));
-    }
-
-    // nornheim: SOFT-66/AC9
-    #[test]
-    fn rate_asked_for_by_the_desktop_is_the_command_to_set_the_tempo() {
-        assert_eq!(
-            command_for(MediaCommand::SetRate(1.25), &at_half_tempo()),
-            Some(Command::SetTempo(1.25))
-        );
     }
 
     // nornheim: SOFT-23

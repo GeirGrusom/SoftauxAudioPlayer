@@ -244,18 +244,12 @@ impl Player {
 
     #[zbus(property)]
     fn rate(&self) -> f64 {
-        self.0.now().rate
+        1.0
     }
 
-    /// A rate of 0 is not a rate, by the interface's own account, and one
-    /// outside what can be set is left alone, as it says a player may.
+    /// The player plays at one rate only; another is not taken up.
     #[zbus(property)]
-    fn set_rate(&mut self, value: f64) {
-        let now = self.0.now();
-        if value != 0.0 && (now.minimum_rate..=now.maximum_rate).contains(&value) {
-            (self.0.on_command)(MediaCommand::SetRate(value));
-        }
-    }
+    fn set_rate(&mut self, _value: f64) {}
 
     #[zbus(property)]
     fn shuffle(&self) -> bool {
@@ -291,12 +285,12 @@ impl Player {
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        self.0.now().minimum_rate
+        1.0
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        self.0.now().maximum_rate
+        1.0
     }
 
     #[zbus(property)]
@@ -392,15 +386,6 @@ impl MediaIntegration for Mpris {
         }
         if before.volume != now.volume {
             changed.insert("Volume", now.volume.into());
-        }
-        if before.rate != now.rate {
-            changed.insert("Rate", now.rate.into());
-        }
-        if before.minimum_rate != now.minimum_rate {
-            changed.insert("MinimumRate", now.minimum_rate.into());
-        }
-        if before.maximum_rate != now.maximum_rate {
-            changed.insert("MaximumRate", now.maximum_rate.into());
         }
         if before.shuffle != now.shuffle {
             changed.insert("Shuffle", now.shuffle.into());

@@ -79,7 +79,7 @@ id = "com.example.eq"
 name = "EQ"
 version = "1.0.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 
 [[param]]
 id = "gain"
@@ -132,7 +132,7 @@ id = "com.example.eq"
 name = "EQ"
 version = "1.0.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 
 [[param]]
 id = "gain"

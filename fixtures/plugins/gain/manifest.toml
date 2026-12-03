@@ -3,7 +3,7 @@ id = "org.softaux.fixture.gain"
 name = "Fixture: gain"
 version = "0.0.0"
 kind = "dsp"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. A gain with 64 frames of latency and a 128 frame tail."
 

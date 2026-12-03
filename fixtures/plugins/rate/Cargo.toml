@@ -1,6 +1,6 @@
 [package]
-name = "fixture-stretcher"
-description = "Fixture stretcher plugin: changes tempo by repeating or leaving out frames"
+name = "fixture-rate"
+description = "Fixture DSP plugin: plays faster or slower by leaving out or repeating frames"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 softaux-fixture-model.workspace = true
+softaux-fixture-support.workspace = true
 wit-bindgen.workspace = true
 
 [lints]

@@ -1,6 +1,11 @@
-package softaux:plugin@0.1.0;
+package softaux:plugin@2.0.0;
 
 /// An audio effect in the DSP chain.
+///
+/// Most effects give back as many frames as they are given. One that changes
+/// how fast audio plays gives back more or fewer, and is an effect like any
+/// other: it says how many frames it read and returns the frames it wrote,
+/// and from the two the player knows where in a file the listener is.
 interface dsp {
     use types.{param-value, param-change, plugin-error};
 
@@ -9,22 +14,42 @@ interface dsp {
         channels: u32,
         /// No block passed to `process` will have more frames than this.
         max-block-frames: u32,
+        /// `process` may return this many frames at most. Never fewer than
+        /// `max-block-frames`. The player sets aside room for them once, so a
+        /// plugin with more to give holds it until the next call.
+        max-output-frames: u32,
     }
 
     record stream-info {
-        /// Delay the plugin introduces. Fixed until the next `prepare`.
+        /// Delay the plugin introduces, in frames of its output. Fixed until
+        /// the next `prepare`.
         latency-frames: u32,
-        /// How long output continues after input stops.
+        /// How long output continues after input stops, in frames of its
+        /// output. The player gives the plugin silence for that long when
+        /// nothing more is coming, which is also how audio a plugin holds
+        /// back is brought out.
         tail-frames: u32,
+    }
+
+    record processed {
+        /// The frames written, channel after channel: all frames of channel
+        /// 0, then all frames of channel 1, and so on. Any number of frames,
+        /// none included, up to `max-output-frames`.
+        samples: list<f32>,
+        /// How many frames of the block were read, counted from its start.
+        /// The frames after them are given again at the start of the next
+        /// block. An effect that gives back what it is given reads them all.
+        frames-read: u32,
     }
 
     /// Allocate everything needed for this configuration.
     /// `params` holds the current value of every parameter, in manifest order.
     prepare: func(config: stream-config, params: list<param-value>) -> result<stream-info, plugin-error>;
 
-    /// `samples` holds the block channel after channel: all frames of channel 0,
-    /// then all frames of channel 1, and so on. The result must have the same length.
-    process: func(samples: list<f32>, changes: list<param-change>) -> list<f32>;
+    /// `samples` holds the block as `processed.samples` is laid out. A
+    /// parameter change holds from its frame of the block. Must not allocate
+    /// from a general-purpose allocator.
+    process: func(samples: list<f32>, changes: list<param-change>) -> processed;
 
     /// Clear delay lines and filter history. Must not allocate.
     reset: func();

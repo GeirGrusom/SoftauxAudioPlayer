@@ -1,6 +1,0 @@
-package fixture:stretcher-extra;
-
-world stretcher-with-extra-import {
-    include softaux:plugin/stretcher-plugin@0.1.0;
-    import wasi:clocks/monotonic-clock@0.2.0;
-}

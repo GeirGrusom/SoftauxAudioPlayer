@@ -16,16 +16,11 @@ export struct SlotRow {
     // The share of real time the plugin takes, when it is the one taking
     // the most. Empty otherwise.
     load: string,
-    // The row is the stretcher's: always first, since it works on the
-    // audio before the chain does. It cannot be moved or bypassed.
-    locked: bool,
 }
 
 export global ChainView {
     in property <[SlotRow]> slots;
     in-out property <int> selected: -1;
-    // How many rows at the start are locked in place.
-    in property <int> locked: 0;
     // The effects that are installed, by name, for adding one.
     in property <[string]> available;
     // Which of them the box for adding one shows.
@@ -44,8 +39,7 @@ export global ChainView {
     callback picked(int);
 
     pure public function state-text(row: SlotRow) -> string {
-        row.locked && row.state == SlotState.active ? @tr("Active · always first")
-            : row.state == SlotState.preparing ? @tr("Getting ready")
+        row.state == SlotState.preparing ? @tr("Getting ready")
             : row.state == SlotState.active ? @tr("Active")
             : row.state == SlotState.bypassed ? @tr("Bypassed")
             : row.state == SlotState.missing ? @tr("Not installed")
@@ -95,7 +89,7 @@ export component ChainPane inherits Rectangle {
                 ToolButton {
                     label: @tr("Move effect earlier");
                     text: @tr("Earlier");
-                    enabled: ChainView.selected > ChainView.locked;
+                    enabled: ChainView.selected > 0;
                     clicked => {
                         ChainView.move(ChainView.selected, ChainView.selected - 1);
                         ChainView.selected -= 1;
@@ -105,7 +99,7 @@ export component ChainPane inherits Rectangle {
                 ToolButton {
                     label: @tr("Move effect later");
                     text: @tr("Later");
-                    enabled: ChainView.selected >= ChainView.locked && ChainView.selected < ChainView.slots.length - 1;
+                    enabled: ChainView.selected >= 0 && ChainView.selected < ChainView.slots.length - 1;
                     clicked => {
                         ChainView.move(ChainView.selected, ChainView.selected + 1);
                         ChainView.selected += 1;
@@ -188,7 +182,7 @@ export component ChainPane inherits Rectangle {
                                 }
                             }
 
-                            if !row.locked: VerticalLayout {
+                            VerticalLayout {
                                 alignment: center;
                                 ToolButton {
                                     label: row.bypassed ? @tr("Stop bypassing {}", row.name) : @tr("Bypass {}", row.name);

@@ -3,7 +3,7 @@ id = "org.softaux.fixture.tone-decoder"
 name = "Fixture: SXTONE synthesizer"
 version = "0.0.0"
 kind = "decoder"
-api = "0.1"
+api = "2.0"
 author = "Softaux"
 description = "Test fixture. Synthesizes a tone at the output rate; no length, no seeking, several subsongs."
 

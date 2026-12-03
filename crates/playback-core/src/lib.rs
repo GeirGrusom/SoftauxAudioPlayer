@@ -17,8 +17,6 @@ mod plugin_tests;
 pub mod ports;
 #[cfg(test)]
 mod queue_tests;
-#[cfg(test)]
-mod rate_tests;
 pub mod replay_gain;
 #[cfg(test)]
 mod saving_tests;
