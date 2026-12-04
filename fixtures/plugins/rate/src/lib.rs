@@ -55,10 +55,13 @@ impl Guest for Plugin {
         }));
 
         // Room for the block the host writes and for the block returned,
-        // which is made beside it.
+        // which is made beside it with room for the most there can be. The
+        // bindings hand back a block exactly as long as what it holds, so
+        // one that is not full is copied to a third place.
         let frame_bytes = config.channels as usize * size_of::<f32>();
         softaux_fixture_support::reserve_block_arena(
-            (config.max_block_frames as usize + config.max_output_frames as usize) * frame_bytes
+            (config.max_block_frames as usize + 2 * config.max_output_frames as usize)
+                * frame_bytes
                 + 2 * MAX_CHANGES_PER_BLOCK * CHANGE_BYTES
                 + ARENA_MARGIN,
         );

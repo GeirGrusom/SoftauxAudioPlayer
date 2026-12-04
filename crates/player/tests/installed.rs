@@ -204,7 +204,7 @@ fn with_the_bundled_plugins() -> Install {
     Install::of_packages(&packages)
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-70/AC1
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn fresh_install_with_the_bundled_plugins_has_the_four_that_are_bundled() {
@@ -216,7 +216,7 @@ fn fresh_install_with_the_bundled_plugins_has_the_four_that_are_bundled() {
         lines.last().map(String::as_str),
         Some(
             "plugins: org.softaux.dsp.equalizer org.softaux.decoder.flac \
-             org.softaux.visualizer.spectrum org.softaux.stretcher.tempo"
+             org.softaux.visualizer.spectrum org.softaux.dsp.tempo"
         )
     );
 }
@@ -238,7 +238,7 @@ fn fresh_install_loads_the_bundled_flac_decoder_from_its_precompiled_code() {
     );
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-70/AC1
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
@@ -257,10 +257,10 @@ fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
     assert_eq!(
         precompiled,
         [
-            "equalizer-0.1.0.softaux-plugin.cwasm",
-            "flac-decoder-0.1.0.softaux-plugin.cwasm",
-            "spectrum-analyser-0.1.0.softaux-plugin.cwasm",
-            "tempo-and-pitch-0.1.0.softaux-plugin.cwasm"
+            "equalizer-2.0.0.softaux-plugin.cwasm",
+            "flac-decoder-2.0.0.softaux-plugin.cwasm",
+            "spectrum-analyser-2.0.0.softaux-plugin.cwasm",
+            "tempo-and-pitch-2.0.0.softaux-plugin.cwasm"
         ]
     );
 }

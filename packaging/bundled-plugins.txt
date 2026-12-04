@@ -9,7 +9,7 @@
 # A plugin is built for one version of the plugin interface. After a change
 # to wit/ the plugins need a release of their own before this file can name
 # one that works.
-flac-decoder-v0.1.0  flac-decoder-0.1.0.softaux-plugin  4faf9181a0b0fe93adf49e638125bcebad081eba1cd8bf544b8ed08908bd8d39
-spectrum-analyser-v0.1.0  spectrum-analyser-0.1.0.softaux-plugin  cac2b7f49e1c20ac719abb19bdb95401d2d4339d041583fbc522eedc6aa1e7c9
-equalizer-v0.1.0  equalizer-0.1.0.softaux-plugin  e71134eac748ca1523dc092de7ad885125b594bd97af5b69aff2ead6e23ee98f
-tempo-and-pitch-v0.1.0  tempo-and-pitch-0.1.0.softaux-plugin  0e46c0ffb2fdd14b05400232cc9cde851cd6deda73863dccc031fcbe5d5a6265
+flac-decoder-v2.0.0  flac-decoder-2.0.0.softaux-plugin  d239bfe61bce0981562bdb23a4676d508803636fe858c114c8bced8164cd7d50
+spectrum-analyser-v2.0.0  spectrum-analyser-2.0.0.softaux-plugin  148ceb44a0bd3a17865cc50dc705a77846e00d1fbbfefd736ff9258df48cf4c7
+equalizer-v2.0.0  equalizer-2.0.0.softaux-plugin  f302c23db146eb14cec1ae412025f902a69188545edcd770857cb86081a1f553
+tempo-and-pitch-v2.0.0  tempo-and-pitch-2.0.0.softaux-plugin  508365c5e042a704352d88295d0072cf208242e6e5d912211e782d39912a389c
