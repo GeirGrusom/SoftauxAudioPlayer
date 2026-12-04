@@ -5060,7 +5060,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-audio-engine"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "rtrb",
  "rubato",
@@ -5078,7 +5078,7 @@ version = "0.0.0"
 
 [[package]]
 name = "softaux-library"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "image",
  "softaux-plugin-host",
@@ -5090,7 +5090,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-package-tool"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "softaux-platform",
  "softaux-plugin-host",
@@ -5102,7 +5102,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-platform"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "audio_thread_priority",
  "cpal",
@@ -5113,7 +5113,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-playback-core"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "softaux-library",
@@ -5126,7 +5126,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-player"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "image",
  "pollster 0.4.0",
@@ -5148,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-plugin-host"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "semver",
  "serde",
@@ -5164,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-test-fixtures"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "softaux-fixture-model",
  "wasmtime",
@@ -5174,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-ui-shell"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "i-slint-backend-testing",
  "pollster 0.4.0",
@@ -5188,7 +5188,7 @@ dependencies = [
 
 [[package]]
 name = "softaux-visualization-host"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "pollster 0.4.0",
  "softaux-audio-engine",
