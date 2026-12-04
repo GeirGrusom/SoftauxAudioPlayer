@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{Change, Database, DatabaseError, Opened, Stored};
-use crate::track::TrackRef;
+use crate::source::ItemKey;
 
 /// The most records written in one transaction.
 pub const BATCH: usize = 500;
@@ -125,9 +125,9 @@ impl Writer {
         self.send(Change::Read(Box::new(record)));
     }
 
-    /// Notes that what is kept of a track was asked for and used.
-    pub fn used(&self, track: TrackRef) {
-        self.send(Change::Used(track));
+    /// Notes that what is kept of an item was asked for and used.
+    pub fn used(&self, item: ItemKey) {
+        self.send(Change::Used(item));
     }
 
     fn send(&self, change: Change) {
@@ -188,7 +188,6 @@ mod tests {
     use super::super::tests::{place, read};
     use super::super::{FILE_NAME, Reader};
     use super::*;
-    use crate::track::TrackRef;
 
     fn reports() -> (impl Fn(Report) + Send + 'static, Receiver<Report>) {
         let (sender, reports) = mpsc::channel();
@@ -226,7 +225,10 @@ mod tests {
 
         writer.flush();
 
-        let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&record.item, 0)
+            .unwrap();
         assert_eq!(kept, Some(record));
     }
 
@@ -261,8 +263,8 @@ mod tests {
 
         writer.flush();
 
-        let last = TrackRef::file("/music/999.flac");
-        let kept = Reader::open(&path).unwrap().stored(&last).unwrap();
+        let last = numbered(999).item;
+        let kept = Reader::open(&path).unwrap().stored(&last, 0).unwrap();
         assert_eq!(kept, Some(numbered(999)));
     }
 
@@ -330,7 +332,7 @@ mod tests {
     fn kept(path: &Path, number: usize) -> bool {
         Reader::open(path)
             .unwrap()
-            .stored(&numbered(number).track)
+            .stored(&numbered(number).item, 0)
             .unwrap()
             .is_some()
     }
@@ -370,7 +372,7 @@ mod tests {
 
         let stored = Reader::open(&path)
             .unwrap()
-            .stored(&numbered(1).track)
+            .stored(&numbered(1).item, 0)
             .unwrap();
         assert_eq!(stored, None);
     }

@@ -12,16 +12,15 @@
 //! questions has a [`Reader`] of their own and does not wait for it.
 
 mod layout;
-mod paths;
 pub mod writer;
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 
 use crate::metadata::{ReplayGain, TrackMetadata};
-use crate::track::TrackRef;
+use crate::source::{ItemKey, Stamp};
 
 pub use layout::VERSION as LAYOUT_VERSION;
 
@@ -34,21 +33,17 @@ const ASIDE: &str = ".aside";
 /// The files SQLite keeps beside a database while it is in use.
 const BESIDE: [&str; 2] = ["-wal", "-shm"];
 
-/// A file's size and time when something was read from it. A file that has
-/// changed since has another, and what is kept of it no longer holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileStamp {
-    pub size: u64,
-    /// `None` where the file system gives no time.
-    pub modified: Option<SystemTime>,
-}
-
-/// What reading a track's tags came to, with the file as it was then.
+/// What reading one piece of an item came to, with the item as it was
+/// then.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored {
-    pub track: TrackRef,
-    pub stamp: FileStamp,
-    /// The metadata, or why the file could not be read for it.
+    pub item: ItemKey,
+    /// Which piece of the item; 0 for an item that is one piece.
+    pub subsong: u32,
+    /// The item's stamp when it was read. Kept as the source gave it and
+    /// compared for being the same, nothing else.
+    pub stamp: Stamp,
+    /// The metadata, or why the item could not be read for it.
     pub outcome: Result<TrackMetadata, String>,
 }
 
@@ -57,8 +52,8 @@ pub struct Stored {
 pub enum Change {
     /// What reading a track came to.
     Read(Box<Stored>),
-    /// What is kept of a track was asked for and used.
-    Used(TrackRef),
+    /// What is kept of an item was asked for and used.
+    Used(ItemKey),
 }
 
 /// Why the database cannot be used. The Library then runs without it.
@@ -217,13 +212,13 @@ impl Database {
         for change in changes {
             match change {
                 Change::Read(record) => store_one(&transaction, record, now)?,
-                Change::Used(track) => {
-                    let (folder, name) = paths::split(&track.path);
+                Change::Used(item) => {
                     transaction
                         .prepare_cached(
-                            "UPDATE files SET last_used = ?3 WHERE folder = ?1 AND name = ?2",
+                            "UPDATE files SET last_used = ?4
+                             WHERE source = ?1 AND container = ?2 AND item = ?3",
                         )?
-                        .execute(params![folder, name, now])?;
+                        .execute(params![item.source, item.container.0, item.item, now])?;
                 }
             }
         }
@@ -275,74 +270,43 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(aside)
 }
 
-/// A time as the database keeps it: nanoseconds since 1970, negative
-/// before. `None` for a time too far from then to be kept so.
-fn nanoseconds(time: SystemTime) -> Option<i64> {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_nanos()).ok(),
-        Err(before) => i64::try_from(before.duration().as_nanos())
-            .ok()
-            .map(|nanoseconds| -nanoseconds),
-    }
-}
-
-fn time(nanoseconds: i64) -> SystemTime {
-    let distance = Duration::from_nanos(nanoseconds.unsigned_abs());
-    if nanoseconds >= 0 {
-        UNIX_EPOCH + distance
-    } else {
-        UNIX_EPOCH - distance
-    }
-}
-
-impl FileStamp {
-    fn size_kept(self) -> i64 {
-        i64::try_from(self.size).unwrap_or(i64::MAX)
-    }
-
-    fn modified_kept(self) -> Option<i64> {
-        self.modified.and_then(nanoseconds)
-    }
-}
-
 fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqlite::Result<()> {
-    let (folder, name) = paths::split(&record.track.path);
-    let size = record.stamp.size_kept();
-    let modified = record.stamp.modified_kept();
-
+    let key = &record.item;
     let known = transaction
-        .prepare_cached("SELECT id, size, modified FROM files WHERE folder = ?1 AND name = ?2")?
-        .query_row(params![folder, name], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<i64>>(2)?,
-            ))
+        .prepare_cached(
+            "SELECT id, stamp FROM files WHERE source = ?1 AND container = ?2 AND item = ?3",
+        )?
+        .query_row(params![key.source, key.container.0, key.item], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
         })
         .optional()?;
     let file = match known {
-        Some((file, kept_size, kept_modified)) => {
-            if (kept_size, kept_modified) != (size, modified) {
-                // The file has changed, so what was read of its other
+        Some((file, kept_stamp)) => {
+            if kept_stamp != record.stamp.0 {
+                // The item has changed, so what was read of its other
                 // pieces no longer holds either.
                 transaction
                     .prepare_cached("DELETE FROM tracks WHERE file = ?1")?
                     .execute([file])?;
             }
             transaction
-                .prepare_cached(
-                    "UPDATE files SET size = ?2, modified = ?3, last_used = ?4 WHERE id = ?1",
-                )?
-                .execute(params![file, size, modified, now])?;
+                .prepare_cached("UPDATE files SET stamp = ?2, last_used = ?3 WHERE id = ?1")?
+                .execute(params![file, record.stamp.0, now])?;
             file
         }
         None => {
             transaction
                 .prepare_cached(
-                    "INSERT INTO files (folder, name, size, modified, last_used)
+                    "INSERT INTO files (source, container, item, stamp, last_used)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                 )?
-                .execute(params![folder, name, size, modified, now])?;
+                .execute(params![
+                    key.source,
+                    key.container.0,
+                    key.item,
+                    record.stamp.0,
+                    now
+                ])?;
             transaction.last_insert_rowid()
         }
     };
@@ -350,12 +314,12 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
     // The tags outside the standard set go with the track's row.
     transaction
         .prepare_cached("DELETE FROM tracks WHERE file = ?1 AND subsong = ?2")?
-        .execute(params![file, record.track.subsong])?;
+        .execute(params![file, record.subsong])?;
     match &record.outcome {
         Err(failure) => {
             transaction
                 .prepare_cached("INSERT INTO tracks (file, subsong, failure) VALUES (?1, ?2, ?3)")?
-                .execute(params![file, record.track.subsong, failure])?;
+                .execute(params![file, record.subsong, failure])?;
         }
         Ok(metadata) => {
             transaction
@@ -374,7 +338,7 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                 )?
                 .execute(params![
                     file,
-                    record.track.subsong,
+                    record.subsong,
                     metadata.title,
                     metadata.artist,
                     metadata.album,
@@ -438,57 +402,57 @@ impl Reader {
         Ok(layout::version(&self.connection)?)
     }
 
-    /// What is kept of a track, with the file as it was when it was read.
-    /// `None` when the track has not been read.
-    pub fn stored(&self, track: &TrackRef) -> Result<Option<Stored>, DatabaseError> {
-        let (folder, name) = paths::split(&track.path);
+    /// What is kept of a piece of an item, with the item's stamp when it
+    /// was read. `None` when it has not been read.
+    pub fn stored(&self, item: &ItemKey, subsong: u32) -> Result<Option<Stored>, DatabaseError> {
         let row = self
             .connection
             .prepare_cached(
-                "SELECT tracks.id, files.size, files.modified, tracks.*
+                "SELECT tracks.id, files.stamp, tracks.*
                  FROM files JOIN tracks ON tracks.file = files.id
-                 WHERE files.folder = ?1 AND files.name = ?2 AND tracks.subsong = ?3",
+                 WHERE files.source = ?1 AND files.container = ?2 AND files.item = ?3
+                   AND tracks.subsong = ?4",
             )?
-            .query_row(params![folder, name, track.subsong], |row| {
-                let id: i64 = row.get(0)?;
-                let stamp = FileStamp {
-                    size: u64::try_from(row.get::<_, i64>("size")?).unwrap_or(0),
-                    modified: row.get::<_, Option<i64>>("modified")?.map(time),
-                };
-                let outcome = match row.get::<_, Option<String>>("failure")? {
-                    Some(failure) => Err(failure),
-                    None => Ok(TrackMetadata {
-                        title: row.get("title")?,
-                        artist: row.get("artist")?,
-                        album: row.get("album")?,
-                        album_artist: row.get("album_artist")?,
-                        track_number: row.get("track_number")?,
-                        track_total: row.get("track_total")?,
-                        disc_number: row.get("disc_number")?,
-                        disc_total: row.get("disc_total")?,
-                        date: row.get("date")?,
-                        genre: row.get("genre")?,
-                        comment: row.get("comment")?,
-                        replay_gain: ReplayGain {
-                            track_gain: row.get("track_gain")?,
-                            track_peak: row.get("track_peak")?,
-                            album_gain: row.get("album_gain")?,
-                            album_peak: row.get("album_peak")?,
-                        },
-                        other: Vec::new(),
-                        duration: row
-                            .get::<_, Option<i64>>("duration")?
-                            .map(|nanoseconds| Duration::from_nanos(nanoseconds.unsigned_abs())),
-                        format_name: row.get("format_name")?,
-                        sample_rate: row.get("sample_rate")?,
-                        bits_per_sample: row.get("bits_per_sample")?,
-                        bit_rate: row.get("bit_rate")?,
-                        lossless: row.get("lossless")?,
-                        subsongs: row.get("subsongs")?,
-                    }),
-                };
-                Ok((id, stamp, outcome))
-            })
+            .query_row(
+                params![item.source, item.container.0, item.item, subsong],
+                |row| {
+                    let id: i64 = row.get(0)?;
+                    let stamp = Stamp(row.get("stamp")?);
+                    let outcome = match row.get::<_, Option<String>>("failure")? {
+                        Some(failure) => Err(failure),
+                        None => Ok(TrackMetadata {
+                            title: row.get("title")?,
+                            artist: row.get("artist")?,
+                            album: row.get("album")?,
+                            album_artist: row.get("album_artist")?,
+                            track_number: row.get("track_number")?,
+                            track_total: row.get("track_total")?,
+                            disc_number: row.get("disc_number")?,
+                            disc_total: row.get("disc_total")?,
+                            date: row.get("date")?,
+                            genre: row.get("genre")?,
+                            comment: row.get("comment")?,
+                            replay_gain: ReplayGain {
+                                track_gain: row.get("track_gain")?,
+                                track_peak: row.get("track_peak")?,
+                                album_gain: row.get("album_gain")?,
+                                album_peak: row.get("album_peak")?,
+                            },
+                            other: Vec::new(),
+                            duration: row.get::<_, Option<i64>>("duration")?.map(|nanoseconds| {
+                                Duration::from_nanos(nanoseconds.unsigned_abs())
+                            }),
+                            format_name: row.get("format_name")?,
+                            sample_rate: row.get("sample_rate")?,
+                            bits_per_sample: row.get("bits_per_sample")?,
+                            bit_rate: row.get("bit_rate")?,
+                            lossless: row.get("lossless")?,
+                            subsongs: row.get("subsongs")?,
+                        }),
+                    };
+                    Ok((id, stamp, outcome))
+                },
+            )
             .optional()?;
         let Some((id, stamp, mut outcome)) = row else {
             return Ok(None);
@@ -503,7 +467,8 @@ impl Reader {
                 .collect::<rusqlite::Result<_>>()?;
         }
         Ok(Some(Stored {
-            track: track.clone(),
+            item: item.clone(),
+            subsong,
             stamp,
             outcome,
         }))
@@ -515,6 +480,7 @@ pub(crate) mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::source::local;
 
     /// A folder to keep a database in, and where the database goes in it.
     pub fn place() -> (TempDir, PathBuf) {
@@ -523,17 +489,20 @@ pub(crate) mod tests {
         (folder, path)
     }
 
-    pub fn stamp() -> FileStamp {
-        FileStamp {
-            size: 31_415_926,
-            modified: Some(UNIX_EPOCH + Duration::new(1_764_547_200, 123_456_789)),
-        }
+    pub fn stamp() -> Stamp {
+        Stamp(b"as it was when it was read".to_vec())
+    }
+
+    /// The item a file at this path is for the local source.
+    pub fn item(path: &str) -> ItemKey {
+        local::item(Path::new(path))
     }
 
     /// A track read with every field filled.
     pub fn read(path: &str) -> Stored {
         Stored {
-            track: TrackRef::file(path),
+            item: item(path),
+            subsong: 0,
             stamp: stamp(),
             outcome: Ok(TrackMetadata {
                 title: Some("Jóga".into()),
@@ -582,7 +551,10 @@ pub(crate) mod tests {
         let (_folder, path) = place();
         let (mut database, _) = Database::open(&path).unwrap();
         store(&mut database, std::slice::from_ref(record));
-        Reader::open(&path).unwrap().stored(&record.track).unwrap()
+        Reader::open(&path)
+            .unwrap()
+            .stored(&record.item, record.subsong)
+            .unwrap()
     }
 
     // nornheim: SOFT-80/AC1
@@ -629,7 +601,10 @@ pub(crate) mod tests {
 
         let (_database, opened) = Database::open(&path).unwrap();
 
-        let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&record.item, record.subsong)
+            .unwrap();
         assert_eq!((opened, kept), (Opened::Existing, Some(record)));
     }
 
@@ -645,11 +620,9 @@ pub(crate) mod tests {
     #[test]
     fn track_without_tags_is_read_back_with_every_field_unset() {
         let record = Stored {
-            track: TrackRef::file("/music/untagged.flac"),
-            stamp: FileStamp {
-                size: 0,
-                modified: None,
-            },
+            item: item("/music/untagged.flac"),
+            subsong: 0,
+            stamp: Stamp(Vec::new()),
             outcome: Ok(TrackMetadata::default()),
         };
 
@@ -660,7 +633,8 @@ pub(crate) mod tests {
     #[test]
     fn track_that_could_not_be_read_is_read_back_with_the_reason() {
         let record = Stored {
-            track: TrackRef::file("/music/broken.flac"),
+            item: item("/music/broken.flac"),
+            subsong: 0,
             stamp: stamp(),
             outcome: Err("the decoder took too long".into()),
         };
@@ -675,7 +649,7 @@ pub(crate) mod tests {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         let record = Stored {
-            track: TrackRef::file(Path::new("/music").join(OsStr::from_bytes(b"caf\xe9.flac"))),
+            item: local::item(&Path::new("/music").join(OsStr::from_bytes(b"caf\xe9.flac"))),
             ..read("/music/x.flac")
         };
 
@@ -689,7 +663,7 @@ pub(crate) mod tests {
         let (mut database, _) = Database::open(&path).unwrap();
         let piece = |subsong, title: &str| {
             let mut record = read("/music/tune.mod");
-            record.track.subsong = subsong;
+            record.subsong = subsong;
             if let Ok(metadata) = &mut record.outcome {
                 metadata.title = Some(title.into());
             }
@@ -699,7 +673,7 @@ pub(crate) mod tests {
 
         let kept = Reader::open(&path)
             .unwrap()
-            .stored(&piece(3, "").track)
+            .stored(&item("/music/tune.mod"), 3)
             .unwrap();
 
         assert_eq!(kept, Some(piece(3, "Boss fight")));
@@ -713,7 +687,7 @@ pub(crate) mod tests {
 
         let kept = Reader::open(&path)
             .unwrap()
-            .stored(&TrackRef::file("/music/unknown.flac"))
+            .stored(&item("/music/unknown.flac"), 0)
             .unwrap();
 
         assert_eq!(kept, None);
@@ -734,7 +708,10 @@ pub(crate) mod tests {
 
         store(&mut database, std::slice::from_ref(&second));
 
-        let kept = Reader::open(&path).unwrap().stored(&second.track).unwrap();
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&second.item, second.subsong)
+            .unwrap();
         assert_eq!(kept, Some(second));
     }
 
@@ -744,32 +721,54 @@ pub(crate) mod tests {
         let (_folder, path) = place();
         let (mut database, _) = Database::open(&path).unwrap();
         let mut other_piece = read("/music/tune.mod");
-        other_piece.track.subsong = 1;
+        other_piece.subsong = 1;
         store(&mut database, std::slice::from_ref(&other_piece));
         let mut changed = read("/music/tune.mod");
-        changed.stamp.size += 1;
+        changed.stamp = Stamp(b"as it is now".to_vec());
 
         store(&mut database, &[changed]);
 
         let kept = Reader::open(&path)
             .unwrap()
-            .stored(&other_piece.track)
+            .stored(&other_piece.item, other_piece.subsong)
             .unwrap();
         assert_eq!(kept, None);
     }
 
-    // nornheim: SOFT-80/AC2
+    // nornheim: SOFT-90/AC5
     #[test]
-    fn time_before_1970_is_read_back_as_it_was() {
-        let record = Stored {
-            stamp: FileStamp {
-                size: 1,
-                modified: Some(UNIX_EPOCH - Duration::new(86_400, 500)),
-            },
-            ..read("/music/old.flac")
+    fn track_stored_for_one_source_is_not_found_under_another_with_the_same_ids() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let record = read("/music/joga.flac");
+        store(&mut database, std::slice::from_ref(&record));
+        let elsewhere = ItemKey {
+            source: "a server".into(),
+            ..record.item.clone()
         };
 
-        assert_eq!(stored_and_read_back(&record), Some(record));
+        let kept = Reader::open(&path).unwrap().stored(&elsewhere, 0).unwrap();
+
+        assert_eq!(kept, None);
+    }
+
+    // nornheim: SOFT-90/AC5
+    #[test]
+    fn items_with_the_same_id_in_two_sources_are_each_read_back_as_stored() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let here = read("/music/joga.flac");
+        let mut there = here.clone();
+        there.item.source = "a server".into();
+        if let Ok(metadata) = &mut there.outcome {
+            metadata.title = Some("Jóga (from the server)".into());
+        }
+        store(&mut database, &[here.clone(), there.clone()]);
+
+        let reader = Reader::open(&path).unwrap();
+        let kept = [&here, &there].map(|record| reader.stored(&record.item, 0).unwrap());
+
+        assert_eq!(kept, [Some(here), Some(there)]);
     }
 
     /// A database with nothing in it but a layout number.
@@ -848,7 +847,10 @@ pub(crate) mod tests {
 
         store(&mut database, std::slice::from_ref(&record));
 
-        let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&record.item, record.subsong)
+            .unwrap();
         assert_eq!(kept, Some(record));
     }
 
@@ -910,7 +912,7 @@ pub(crate) mod tests {
     fn kept(path: &Path, track: &str) -> bool {
         Reader::open(path)
             .unwrap()
-            .stored(&TrackRef::file(track))
+            .stored(&item(track), 0)
             .unwrap()
             .is_some()
     }
@@ -940,7 +942,7 @@ pub(crate) mod tests {
         used_at(&mut database, "/music/first.flac", 1);
         used_at(&mut database, "/music/second.flac", 2);
         database
-            .apply(&[Change::Used(TrackRef::file("/music/first.flac"))], 3)
+            .apply(&[Change::Used(item("/music/first.flac"))], 3)
             .unwrap();
 
         database.trim(1).unwrap();
@@ -980,7 +982,10 @@ pub(crate) mod tests {
 
         database.forget_failures().unwrap();
 
-        let stored = Reader::open(&path).unwrap().stored(&failed.track).unwrap();
+        let stored = Reader::open(&path)
+            .unwrap()
+            .stored(&failed.item, failed.subsong)
+            .unwrap();
         assert_eq!(stored, None);
     }
 
@@ -994,7 +999,10 @@ pub(crate) mod tests {
 
         database.forget_failures().unwrap();
 
-        let stored = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        let stored = Reader::open(&path)
+            .unwrap()
+            .stored(&record.item, record.subsong)
+            .unwrap();
         assert_eq!(stored, Some(record));
     }
 }

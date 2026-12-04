@@ -16,6 +16,7 @@ pub mod playlist;
 pub mod reading;
 pub mod resolve;
 pub mod service;
+pub mod source;
 pub mod sources;
 pub mod tags;
 pub mod track;

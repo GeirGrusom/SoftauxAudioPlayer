@@ -10,8 +10,9 @@ use std::time::SystemTime;
 
 use crate::cover::{self, CoverImage, MAX_FOLDER_IMAGE_BYTES};
 use crate::database::writer::Writer;
-use crate::database::{self, FileStamp, Stored};
+use crate::database::{self, Stored};
 use crate::metadata::TrackMetadata;
+use crate::source::{Stamp, local};
 use crate::tags::TagSource;
 use crate::track::TrackRef;
 
@@ -85,11 +86,10 @@ impl FileKey {
         })
     }
 
-    fn stamp(&self) -> FileStamp {
-        FileStamp {
-            size: self.size,
-            modified: self.modified,
-        }
+    /// The file's stamp as the local source gives it, so that what a scan
+    /// stored of the file is found here, and the other way round.
+    fn stamp(&self) -> Stamp {
+        local::stamp(self.size, self.modified)
     }
 }
 
@@ -228,7 +228,8 @@ impl Shared {
                     .map(|raw| Arc::new(TrackMetadata::from_decoder(&raw.tags, &raw.facts)));
                 if let Some(writer) = &self.database {
                     writer.store(Stored {
-                        track: track.clone(),
+                        item: local::item(&track.path),
+                        subsong: track.subsong,
                         stamp: key.stamp(),
                         outcome: read.clone().map(|metadata| (*metadata).clone()),
                     });
@@ -258,9 +259,10 @@ impl Shared {
             // not be there for the first requests.
             *connection = database::Reader::open(writer.path()).ok();
         }
-        match connection.as_ref()?.stored(track) {
+        let item = local::item(&track.path);
+        match connection.as_ref()?.stored(&item, track.subsong) {
             Ok(Some(stored)) if stored.stamp == key.stamp() => {
-                writer.used(track.clone());
+                writer.used(item);
                 Some(stored.outcome.map(Arc::new))
             }
             Ok(_) => None,
@@ -1044,7 +1046,8 @@ mod tests {
         let stamp = |name: &str| FileKey::of(&kept.track(name)).unwrap().stamp();
         let record = |name: &str| {
             database::Change::Read(Box::new(Stored {
-                track: kept.track(name),
+                item: local::item(&kept.track(name).path),
+                subsong: 0,
                 stamp: stamp(name),
                 outcome: Ok(TrackMetadata::default()),
             }))
@@ -1064,9 +1067,78 @@ mod tests {
 
         let reader = database::Reader::open(&kept.database()).unwrap();
         assert_eq!(
-            ["asked-for", "left-alone"]
-                .map(|name| reader.stored(&kept.track(name)).unwrap().is_some()),
+            ["asked-for", "left-alone"].map(|name| reader
+                .stored(&local::item(&kept.track(name).path), 0)
+                .unwrap()
+                .is_some()),
             [true, false]
         );
+    }
+
+    /// The one item the local source lists in the music folder, as a scan
+    /// would come by it.
+    fn listed_by_the_local_source(kept: &Kept) -> (crate::source::ItemKey, Stamp) {
+        use crate::source::{ItemKey, Source};
+        let source = local::LocalSource::new(
+            Arc::clone(&kept.tags) as Arc<dyn TagSource>,
+            Arc::new(|| crate::sources::Extensions::new(["flac"])),
+        );
+        let container = local::container(kept.directory.path());
+        let listed = source.list(&container, None).unwrap().items.remove(0);
+        (
+            ItemKey {
+                source: source.name().to_owned(),
+                container,
+                item: listed.item,
+            },
+            listed.stamp,
+        )
+    }
+
+    // nornheim: SOFT-90/AC6
+    #[test]
+    fn request_for_a_file_is_answered_with_what_was_stored_of_it_as_the_local_source_lists_it() {
+        let kept = Kept::new();
+        kept.track("a");
+        let (item, stamp) = listed_by_the_local_source(&kept);
+        {
+            let (mut database, _) = database::Database::open(&kept.database()).unwrap();
+            let stored = Stored {
+                item,
+                subsong: 0,
+                stamp,
+                outcome: Ok(TrackMetadata {
+                    title: Some("As the scan read it".into()),
+                    ..TrackMetadata::default()
+                }),
+            };
+            database
+                .apply(&[database::Change::Read(Box::new(stored))], 1)
+                .unwrap();
+        }
+
+        let answered = kept.run().read("a").unwrap();
+
+        assert_eq!(
+            (answered.title.as_deref(), kept.reads_of("a")),
+            (Some("As the scan read it"), 0)
+        );
+    }
+
+    // nornheim: SOFT-90/AC6
+    #[test]
+    fn what_a_request_stored_of_a_file_is_found_as_the_local_source_lists_the_file() {
+        let kept = Kept::new();
+        let run = kept.run();
+        run.read("a").unwrap();
+        run.end();
+        let (item, stamp) = listed_by_the_local_source(&kept);
+
+        let stored = database::Reader::open(&kept.database())
+            .unwrap()
+            .stored(&item, 0)
+            .unwrap();
+
+        assert_eq!(stored.map(|stored| stored.stamp), Some(stamp));
     }
 }
