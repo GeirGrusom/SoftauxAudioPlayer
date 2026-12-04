@@ -371,6 +371,7 @@ fn restored_volume_and_audio_settings_are_given_to_the_engine() {
     core.restore(
         Saved {
             settings: Some(SavedSettings {
+                music_folders: Vec::new(),
                 audio: audio.clone(),
                 output: Output {
                     volume: 0.25,
@@ -554,6 +555,7 @@ fn restored_ui_settings_are_in_the_state_a_subscriber_is_sent() {
     let rig = restored(
         Saved {
             settings: Some(SavedSettings {
+                music_folders: Vec::new(),
                 audio: AudioSettings::default(),
                 output: Output::default(),
                 ui: vec![("pane".into(), "files".into())],

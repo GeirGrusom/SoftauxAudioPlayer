@@ -181,6 +181,19 @@ struct SettingsFile {
     /// What the user interface asked to have kept.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ui: BTreeMap<String, String>,
+    /// The folders the listener's music is in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    music_folder: Vec<FolderFile>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FolderFile {
+    /// The folder's path, when it is text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    /// The folder's path as bytes, when it is not text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_bytes: Option<Vec<u8>>,
 }
 
 /// The settings as saved.
@@ -189,6 +202,7 @@ pub struct SavedSettings {
     pub output: Output,
     pub audio: AudioSettings,
     pub ui: Vec<(String, String)>,
+    pub music_folders: Vec<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,6 +247,20 @@ pub fn settings_to_text(settings: &SavedSettings) -> String {
             preamp_db: Some(tidy(settings.audio.preamp_db)),
         },
         ui: settings.ui.iter().cloned().collect(),
+        music_folder: settings
+            .music_folders
+            .iter()
+            .map(|folder| match folder.to_str() {
+                Some(text) => FolderFile {
+                    path: Some(text.to_owned()),
+                    path_bytes: None,
+                },
+                None => FolderFile {
+                    path: None,
+                    path_bytes: Some(path_to_bytes(folder)),
+                },
+            })
+            .collect(),
     })
 }
 
@@ -262,6 +290,17 @@ pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
             .fitted()
         },
         ui: file.ui.into_iter().collect(),
+        // An entry with no path in it is passed over.
+        music_folders: file
+            .music_folder
+            .into_iter()
+            .filter_map(|folder| {
+                folder
+                    .path
+                    .map(PathBuf::from)
+                    .or_else(|| folder.path_bytes.map(path_from_bytes))
+            })
+            .collect(),
     })
 }
 
@@ -873,6 +912,7 @@ mod tests {
     #[test]
     fn settings_read_back_as_they_were_written() {
         let settings = SavedSettings {
+            music_folders: Vec::new(),
             audio: AudioSettings::default(),
             output: Output {
                 volume: 0.35,
@@ -887,6 +927,43 @@ mod tests {
         let read = settings_from_text(&settings_to_text(&settings));
 
         assert_eq!(read, Ok(settings));
+    }
+
+    // nornheim: SOFT-82/AC1
+    #[test]
+    fn music_folders_read_back_as_they_were_written() {
+        let settings = SavedSettings {
+            music_folders: vec!["/music".into(), "/mnt/Björk and more".into()],
+            ..half_volume()
+        };
+
+        let read = settings_from_text(&settings_to_text(&settings));
+
+        assert_eq!(read, Ok(settings));
+    }
+
+    // nornheim: SOFT-82/AC1
+    #[cfg(unix)]
+    #[test]
+    fn music_folder_whose_name_is_not_unicode_reads_back_as_it_was_written() {
+        use std::os::unix::ffi::OsStringExt;
+        let folder: PathBuf = std::ffi::OsString::from_vec(b"/music/caf\xe9".to_vec()).into();
+        let settings = SavedSettings {
+            music_folders: vec![folder],
+            ..half_volume()
+        };
+
+        let read = settings_from_text(&settings_to_text(&settings));
+
+        assert_eq!(read, Ok(settings));
+    }
+
+    // nornheim: SOFT-82/AC1
+    #[test]
+    fn settings_written_before_there_were_music_folders_read_with_none() {
+        let read = settings_from_text("schema = 1\n[output]\nvolume = 0.5\nmuted = false\n");
+
+        assert_eq!(read.map(|settings| settings.music_folders), Ok(Vec::new()));
     }
 
     // nornheim: SOFT-22/AC1, SOFT-34/AC5
@@ -994,6 +1071,7 @@ mod tests {
     #[test]
     fn float_is_written_as_the_short_decimal_it_was_set_to() {
         let text = settings_to_text(&SavedSettings {
+            music_folders: Vec::new(),
             audio: AudioSettings::default(),
             output: Output {
                 volume: 0.1,
@@ -1052,6 +1130,7 @@ mod tests {
 
     fn half_volume() -> SavedSettings {
         SavedSettings {
+            music_folders: Vec::new(),
             audio: AudioSettings::default(),
             output: Output {
                 volume: 0.5,

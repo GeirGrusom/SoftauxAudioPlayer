@@ -97,4 +97,10 @@ impl LibraryPort for LibraryAdapter {
     fn cancel(&mut self, ticket: u64) {
         self.library.cancel(ticket);
     }
+
+    // The Library has no scan yet: it comes with SOFT-83, and until then
+    // the music folders are a setting that is kept and nothing more.
+    fn set_music_folders(&mut self, _folders: &[PathBuf]) {}
+
+    fn scan_music_folders(&mut self) {}
 }

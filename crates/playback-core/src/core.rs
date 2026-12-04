@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use crate::persist::{NoStore, SavedFile, StorePort};
 use crate::ports::{
-    EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, LibraryRemade, PluginPort,
-    Resolved,
+    EnginePort, EngineReport, EngineTrack, Expanded, FolderReport, LibraryPort, LibraryRemade,
+    PluginPort, Resolved,
 };
 use crate::state::{
-    AudioSettings, Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry,
-    Repeat, SlotId, State, TrackRef, Transport,
+    AudioSettings, Change, EntryId, MusicFolder, Notice, Output, ParamValue, PlayState, Queue,
+    QueueEntry, Repeat, Scan, SlotId, State, TrackRef, Transport,
 };
 
 mod plugins;
@@ -97,6 +97,15 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Names a folder as holding the listener's music. A folder that is
+    /// one of the music folders already, or is inside one, changes nothing;
+    /// one that holds music folders takes their place.
+    AddMusicFolder(PathBuf),
+    /// Takes a folder out of the music folders. Its tracks leave the
+    /// library; no file is touched.
+    RemoveMusicFolder(PathBuf),
+    /// Asks for the music folders to be looked through again now.
+    ScanMusicFolders,
     /// Something about plugins.
     Plugin(PluginCommand),
 }
@@ -326,6 +335,10 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             | Change::Plugins(_)
             | Change::Devices(_)
             | Change::ChainLoad(_)
+            // The music folders are saved when the listener changes them,
+            // not when the Library says something about one.
+            | Change::MusicFolders(_)
+            | Change::Scan(_)
             | Change::Notice(_) => {}
         }
         // A subscriber that has gone is dropped.
@@ -976,7 +989,69 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 }
             }
             Command::ListDevices => self.engine.list_devices(),
+            Command::AddMusicFolder(folder) => {
+                let folder = std::path::absolute(&folder).unwrap_or(folder);
+                let folders = &mut self.state.music_folders;
+                if !folders.iter().any(|named| folder.starts_with(&named.path)) {
+                    folders.retain(|named| !named.path.starts_with(&folder));
+                    folders.push(MusicFolder::new(folder));
+                    self.music_folders_changed();
+                }
+            }
+            Command::RemoveMusicFolder(folder) => {
+                let folders = &mut self.state.music_folders;
+                let before = folders.len();
+                folders.retain(|named| named.path != folder);
+                if folders.len() != before {
+                    self.music_folders_changed();
+                }
+            }
+            Command::ScanMusicFolders => self.library.scan_music_folders(),
             Command::Plugin(command) => self.plugin_command(command),
+        }
+    }
+
+    /// Publishes and saves the music folders, and gives them to the
+    /// Library.
+    fn music_folders_changed(&mut self) {
+        self.mark_dirty(SavedFile::Settings);
+        self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        self.give_music_folders();
+    }
+
+    pub(crate) fn give_music_folders(&mut self) {
+        let folders: Vec<PathBuf> = self
+            .state
+            .music_folders
+            .iter()
+            .map(|folder| folder.path.clone())
+            .collect();
+        self.library.set_music_folders(&folders);
+    }
+
+    /// Takes in what the Library says of a music folder. What it says of a
+    /// folder that is no longer one changes nothing.
+    pub fn music_folder_reported(&mut self, report: FolderReport) {
+        let Some(folder) = self
+            .state
+            .music_folders
+            .iter_mut()
+            .find(|folder| folder.path == report.folder)
+        else {
+            return;
+        };
+        if (folder.status, &folder.unwatched) != (report.status, &report.unwatched) {
+            folder.status = report.status;
+            folder.unwatched = report.unwatched;
+            self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        }
+    }
+
+    /// Takes in what the Library is doing about the music folders.
+    pub fn scan_reported(&mut self, scan: Scan) {
+        if scan != self.state.scan {
+            self.state.scan = scan;
+            self.publish(Change::Scan(scan));
         }
     }
 

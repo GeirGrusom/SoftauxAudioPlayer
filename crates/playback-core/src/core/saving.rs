@@ -8,7 +8,7 @@ use crate::persist::{
     Unreadable, plugins_to_text, queue_to_text, session_to_text, settings_to_text,
 };
 use crate::ports::{EnginePort, LibraryPort, PluginPort};
-use crate::state::{EntryId, Notice, PlayState, QueueEntry, SlotStatus, Transport};
+use crate::state::{EntryId, MusicFolder, Notice, PlayState, QueueEntry, SlotStatus, Transport};
 
 /// How long a part of the state has to stay unchanged before it is written.
 /// A burst of changes, such as a dragged control, is written once, when it
@@ -46,6 +46,11 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 output: state.output.clone(),
                 audio: state.audio.clone(),
                 ui: state.settings.ui.clone(),
+                music_folders: state
+                    .music_folders
+                    .iter()
+                    .map(|folder| folder.path.clone())
+                    .collect(),
             }),
             SavedFile::Plugins => plugins_to_text(&SavedPlugins {
                 chain: state
@@ -126,6 +131,14 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             self.engine.set_audio(&settings.audio);
             self.state.audio = settings.audio;
             self.state.settings.ui = settings.ui;
+            self.state.music_folders = settings
+                .music_folders
+                .into_iter()
+                .map(MusicFolder::new)
+                .collect();
+            if !self.state.music_folders.is_empty() {
+                self.give_music_folders();
+            }
         }
 
         if let Some(queue) = saved.queue {

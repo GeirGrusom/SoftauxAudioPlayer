@@ -11,6 +11,8 @@
 pub mod control;
 pub mod core;
 pub mod media;
+#[cfg(test)]
+mod music_folder_tests;
 pub mod persist;
 #[cfg(test)]
 mod plugin_tests;

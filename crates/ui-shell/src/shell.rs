@@ -829,6 +829,9 @@ impl Shell {
             }
             Change::Presets(_) => inner.show_panel(),
             Change::Settings(_) | Change::Audio(_) | Change::Devices(_) => inner.show_settings(),
+            // The state has taken them in. They are shown in the settings
+            // and the library view, which come with SOFT-88 and SOFT-87.
+            Change::MusicFolders(_) | Change::Scan(_) => {}
         }
     }
 

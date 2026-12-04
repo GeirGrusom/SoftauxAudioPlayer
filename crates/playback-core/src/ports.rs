@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::state::{
-    AudioSettings, ChainLoad, DropoutCause, EntryId, OutputDevice, ParamValue, Plugins, SlotId,
-    TrackRef,
+    AudioSettings, ChainLoad, DropoutCause, EntryId, FolderStatus, OutputDevice, ParamValue,
+    Plugins, SlotId, TrackRef,
 };
 
 /// A track as the engine is asked to play it. The engine identifies it by
@@ -187,6 +187,22 @@ pub trait LibraryPort {
     fn expand(&mut self, ticket: u64, sources: &[PathBuf]);
     /// The tracks asked for with `ticket` are no longer wanted.
     fn cancel(&mut self, ticket: u64);
+    /// These are the listener's music folders, all of them. The Library
+    /// brings the library in line with them, and says how it goes with a
+    /// [`FolderReport`] for each and with the [`Scan`]'s progress.
+    fn set_music_folders(&mut self, folders: &[PathBuf]);
+    /// Asks for the music folders to be looked through again now.
+    fn scan_music_folders(&mut self);
+}
+
+/// What the Library says of one of the music folders it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderReport {
+    pub folder: PathBuf,
+    pub status: FolderStatus,
+    /// Why changes in the folder, or in part of it, are not noticed while
+    /// the player runs. `None` when they are.
+    pub unwatched: Option<String>,
 }
 
 /// Tracks the Library found in sources it was asked to expand.

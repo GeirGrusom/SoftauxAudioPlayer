@@ -350,6 +350,53 @@ impl Settings {
     }
 }
 
+/// What is known of a music folder's contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FolderStatus {
+    /// The Library has not looked at it yet.
+    #[default]
+    Pending,
+    /// It was read, and what is in it is in the library.
+    Read,
+    /// It could not be reached. What was in it stays in the library, shown
+    /// as not available.
+    Missing,
+}
+
+/// A folder the listener has named as holding their music.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicFolder {
+    pub path: PathBuf,
+    /// As the Library last said. Not saved.
+    pub status: FolderStatus,
+    /// Why changes in the folder, or in part of it, are not noticed while
+    /// the player runs. `None` when they are. Not saved.
+    pub unwatched: Option<String>,
+}
+
+impl MusicFolder {
+    /// A folder the Library has said nothing about yet.
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            status: FolderStatus::Pending,
+            unwatched: None,
+        }
+    }
+}
+
+/// What the Library is doing to bring the library in line with the music
+/// folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scan {
+    #[default]
+    Idle,
+    /// Looking through the folders for what has changed.
+    Walking,
+    /// Reading the files that are new or have changed.
+    Reading { read: u64, left: u64 },
+}
+
 /// Everything Playback Core owns.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
@@ -371,6 +418,11 @@ pub struct State {
     pub devices: Vec<OutputDevice>,
     /// How hard the chain is working, as last reported.
     pub chain_load: ChainLoad,
+    /// The folders the listener's music is in, in the order they were
+    /// named.
+    pub music_folders: Vec<MusicFolder>,
+    /// What the Library is doing about them, as last reported.
+    pub scan: Scan,
 }
 
 impl State {
@@ -391,6 +443,8 @@ impl State {
             Change::Audio(audio) => self.audio = audio.clone(),
             Change::Devices(devices) => self.devices.clone_from(devices),
             Change::ChainLoad(load) => self.chain_load = *load,
+            Change::MusicFolders(folders) => self.music_folders.clone_from(folders),
+            Change::Scan(scan) => self.scan = *scan,
             Change::Notice(_) => {}
         }
     }
@@ -413,5 +467,7 @@ pub enum Change {
     Audio(AudioSettings),
     Devices(Vec<OutputDevice>),
     ChainLoad(ChainLoad),
+    MusicFolders(Vec<MusicFolder>),
+    Scan(Scan),
     Notice(Notice),
 }
