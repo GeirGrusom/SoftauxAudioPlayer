@@ -6,15 +6,15 @@ use rusqlite::Connection;
 /// The layout this version of the player reads and writes. It is kept in
 /// the database's `user_version`, which is 0 in a file SQLite has only just
 /// made. Raise it with every change to [`TABLES`].
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// A file is found by its folder and name, kept as the bytes the operating
 /// system gives. Its size and time are what they were when it was read, and
 /// say whether what is kept of it still holds.
 ///
 /// A track is one piece of a file. One that could not be read has the
-/// reason in `failure` and nothing else, so that it is not read again until
-/// the file changes.
+/// reason in `failure` and nothing else, so that it is not read again while
+/// the player runs unless the file changes.
 const TABLES: &str = "
 CREATE TABLE files (
     id INTEGER PRIMARY KEY,
@@ -23,8 +23,13 @@ CREATE TABLE files (
     size INTEGER NOT NULL,
     -- Nanoseconds since 1970, or NULL where the file system gives no time.
     modified INTEGER,
+    -- Seconds since 1970, when something of the file was last read or asked
+    -- for. The files asked for longest ago are the first to go.
+    last_used INTEGER NOT NULL,
     UNIQUE (folder, name)
 ) STRICT;
+
+CREATE INDEX files_by_last_use ON files (last_used);
 
 CREATE TABLE tracks (
     id INTEGER PRIMARY KEY,

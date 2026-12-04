@@ -1,5 +1,6 @@
 //! Reading tags and cover art: in priority order, a few at a time, with
-//! what was read kept in memory.
+//! what was read kept in memory and, for tags, in the library's database,
+//! so that a file is read once and not once for each run of the player.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -8,6 +9,8 @@ use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
 use crate::cover::{self, CoverImage, MAX_FOLDER_IMAGE_BYTES};
+use crate::database::writer::Writer;
+use crate::database::{self, FileStamp, Stored};
 use crate::metadata::TrackMetadata;
 use crate::tags::TagSource;
 use crate::track::TrackRef;
@@ -80,6 +83,13 @@ impl FileKey {
             size: metadata.len(),
             modified: metadata.modified().ok(),
         })
+    }
+
+    fn stamp(&self) -> FileStamp {
+        FileStamp {
+            size: self.size,
+            modified: self.modified,
+        }
     }
 }
 
@@ -185,10 +195,21 @@ struct Shared {
     events: Box<dyn Fn(ReadEvent) + Send + Sync>,
     metadata: Mutex<Cache<FileKey, MetadataResult>>,
     pictures: Mutex<PictureCache>,
+    /// Where what is read is sent to be kept between runs. `None` for a
+    /// reader that keeps things in memory only.
+    database: Option<Arc<Writer>>,
 }
 
 impl Shared {
-    fn read_metadata(&self, track: &TrackRef) -> MetadataResult {
+    /// A track's metadata, from the first of these that has it for the
+    /// file as it is now: memory, the database, the file itself.
+    /// `connection` is the worker's own connection to the database, opened
+    /// when it is first needed.
+    fn read_metadata(
+        &self,
+        track: &TrackRef,
+        connection: &mut Option<database::Reader>,
+    ) -> MetadataResult {
         let key = FileKey::of(track)?;
         let cached = self
             .metadata
@@ -198,15 +219,58 @@ impl Shared {
         if let Some(cached) = cached {
             return cached;
         }
-        let result = self
-            .tags
-            .metadata(track)
-            .map(|raw| Arc::new(TrackMetadata::from_decoder(&raw.tags, &raw.facts)));
+        let result = match self.kept(track, &key, connection) {
+            Some(kept) => kept,
+            None => {
+                let read = self
+                    .tags
+                    .metadata(track)
+                    .map(|raw| Arc::new(TrackMetadata::from_decoder(&raw.tags, &raw.facts)));
+                if let Some(writer) = &self.database {
+                    writer.store(Stored {
+                        track: track.clone(),
+                        stamp: key.stamp(),
+                        outcome: read.clone().map(|metadata| (*metadata).clone()),
+                    });
+                }
+                read
+            }
+        };
         self.metadata
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, result.clone());
         result
+    }
+
+    /// What the database keeps of a track, when the file is as it was when
+    /// that was read. A database that is not there or cannot be asked is
+    /// the same as one that does not know: the file is read.
+    fn kept(
+        &self,
+        track: &TrackRef,
+        key: &FileKey,
+        connection: &mut Option<database::Reader>,
+    ) -> Option<MetadataResult> {
+        let writer = self.database.as_ref()?;
+        if connection.is_none() {
+            // The writer makes the database on its own thread, so it may
+            // not be there for the first requests.
+            *connection = database::Reader::open(writer.path()).ok();
+        }
+        match connection.as_ref()?.stored(track) {
+            Ok(Some(stored)) if stored.stamp == key.stamp() => {
+                writer.used(track.clone());
+                Some(stored.outcome.map(Arc::new))
+            }
+            Ok(_) => None,
+            Err(_) => {
+                // The file may have been set aside and made anew since the
+                // connection was opened. The next request opens another.
+                *connection = None;
+                None
+            }
+        }
     }
 
     fn read_cover(&self, track: &TrackRef, size: u32) -> Result<Option<Arc<CoverImage>>, String> {
@@ -241,11 +305,13 @@ impl Shared {
         Ok(image)
     }
 
-    fn carry_out(&self, job: Job) {
+    fn carry_out(&self, job: Job, connection: &mut Option<database::Reader>) {
         let event = match job {
             Job::Metadata { ticket, track } => ReadEvent::Metadata {
                 ticket,
-                result: self.read_metadata(&track).map_err(Unavailable::Failed),
+                result: self
+                    .read_metadata(&track, connection)
+                    .map_err(Unavailable::Failed),
                 track,
             },
             Job::CoverArt {
@@ -290,12 +356,15 @@ pub struct Reader {
 
 impl Reader {
     /// Starts `workers` workers that read through `tags` and answer
-    /// through `events`, which is called on the workers.
+    /// through `events`, which is called on the workers. With a `database`,
+    /// a file's tags are looked for there before the file is read, and
+    /// what is read is sent there to be kept.
     pub fn start(
         tags: Arc<dyn TagSource>,
         events: impl Fn(ReadEvent) + Send + Sync + 'static,
         workers: usize,
         metadata_cached: usize,
+        database: Option<Arc<Writer>>,
     ) -> Self {
         let shared = Arc::new(Shared {
             pending: Mutex::new(Pending::default()),
@@ -304,6 +373,7 @@ impl Reader {
             events: Box::new(events),
             metadata: Mutex::new(Cache::new(metadata_cached)),
             pictures: Mutex::new(Cache::new(PICTURES_CACHED)),
+            database,
         });
         let workers = (0..workers.max(1))
             .filter_map(|number| {
@@ -311,8 +381,9 @@ impl Reader {
                 thread::Builder::new()
                     .name(format!("library-tags-{number}"))
                     .spawn(move || {
+                        let mut connection = None;
                         while let Some(job) = shared.next() {
-                            shared.carry_out(job);
+                            shared.carry_out(job, &mut connection);
                         }
                     })
                     .ok()
@@ -386,6 +457,7 @@ impl Drop for Reader {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::time::Duration;
 
@@ -444,8 +516,14 @@ mod tests {
             if name == "broken" {
                 return Err("the decoder trapped".to_owned());
             }
+            // A tag outside the standard set, which says how long the file
+            // was when it was read.
+            let length = std::fs::metadata(&track.path).map_or(0, |file| file.len());
             Ok(RawMetadata {
-                tags: vec![("title".into(), name.into_owned())],
+                tags: vec![
+                    ("title".into(), name.into_owned()),
+                    ("x-length".into(), length.to_string()),
+                ],
                 ..RawMetadata::default()
             })
         }
@@ -473,6 +551,7 @@ mod tests {
             },
             1,
             cached,
+            None,
         );
         Rig {
             directory: TempDir::new().unwrap(),
@@ -754,5 +833,240 @@ mod tests {
             .request_cover_art(1, rig.track("a"), 100, Priority::Visible);
 
         assert_eq!(cover_size(&rig.next()), Some((8, 8)));
+    }
+
+    /// Music, a source of tags and a place for a database that outlast a
+    /// run of the reader, as they outlast a run of the player.
+    struct Kept {
+        directory: TempDir,
+        tags: Arc<FakeTags>,
+    }
+
+    /// One run: a reader with a database behind it.
+    struct Run<'kept> {
+        kept: &'kept Kept,
+        reader: Reader,
+        writer: Arc<Writer>,
+        events: Receiver<ReadEvent>,
+    }
+
+    impl Kept {
+        fn new() -> Self {
+            Self {
+                directory: TempDir::new().unwrap(),
+                tags: FakeTags::new(Vec::new()),
+            }
+        }
+
+        fn database(&self) -> PathBuf {
+            self.directory.path().join("library.db")
+        }
+
+        /// A track whose file is there.
+        fn track(&self, name: &str) -> TrackRef {
+            let track = TrackRef::file(self.directory.path().join(format!("{name}.flac")));
+            if !track.path.exists() {
+                std::fs::write(&track.path, b"audio").unwrap();
+            }
+            track
+        }
+
+        fn reads_of(&self, name: &str) -> usize {
+            self.tags.reads_of(&self.track(name))
+        }
+
+        /// Starts a run that keeps `cached` tracks in memory, once its
+        /// database is open.
+        fn run_keeping(&self, cached: usize) -> Run<'_> {
+            let (opened_in, opened) = mpsc::channel();
+            let opened_in = Mutex::new(opened_in);
+            let writer = Arc::new(Writer::start(self.database(), move |report| {
+                let _ = opened_in.lock().unwrap().send(report);
+            }));
+            opened
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the database to be opened");
+            let (sender, events) = mpsc::channel();
+            let sender = Mutex::new(sender);
+            let reader = Reader::start(
+                Arc::clone(&self.tags) as Arc<dyn TagSource>,
+                move |event| {
+                    let _ = sender.lock().unwrap().send(event);
+                },
+                1,
+                cached,
+                Some(Arc::clone(&writer)),
+            );
+            Run {
+                kept: self,
+                reader,
+                writer,
+                events,
+            }
+        }
+
+        fn run(&self) -> Run<'_> {
+            self.run_keeping(100)
+        }
+    }
+
+    impl Run<'_> {
+        /// Asks for a track's metadata and waits for the answer.
+        fn read(&self, name: &str) -> Result<Arc<TrackMetadata>, Unavailable> {
+            self.reader
+                .request_metadata(0, self.kept.track(name), Priority::Visible);
+            match self
+                .events
+                .recv_timeout(Duration::from_secs(10))
+                .expect("an event")
+            {
+                ReadEvent::Metadata { result, .. } => result,
+                ReadEvent::CoverArt { .. } => panic!("the answer was not metadata"),
+            }
+        }
+
+        /// Ends the run with everything it read written.
+        fn end(self) {
+            self.writer.flush();
+        }
+    }
+
+    // nornheim: SOFT-81/AC1
+    #[test]
+    fn track_read_in_one_run_is_answered_in_the_next_without_its_file_being_read() {
+        let kept = Kept::new();
+        let first = kept.run();
+        first.read("a").unwrap();
+        first.end();
+
+        kept.run().read("a").unwrap();
+
+        assert_eq!(kept.reads_of("a"), 1);
+    }
+
+    // nornheim: SOFT-81/AC1
+    #[test]
+    fn track_read_in_one_run_is_answered_in_the_next_with_the_metadata_it_had() {
+        let kept = Kept::new();
+        let first = kept.run();
+        let read = first.read("a").unwrap();
+        first.end();
+
+        let answered = kept.run().read("a").unwrap();
+
+        assert_eq!(answered, read);
+    }
+
+    // nornheim: SOFT-81/AC4
+    #[test]
+    fn tag_outside_the_standard_set_is_answered_in_the_next_run_as_it_was_read() {
+        let kept = Kept::new();
+        let first = kept.run();
+        first.read("a").unwrap();
+        first.end();
+
+        let answered = kept.run().read("a").unwrap();
+
+        assert_eq!(answered.other, [("x-length".to_owned(), "5".to_owned())]);
+    }
+
+    // nornheim: SOFT-81/AC2
+    #[test]
+    fn file_changed_between_two_runs_is_read_again() {
+        let kept = Kept::new();
+        let first = kept.run();
+        first.read("a").unwrap();
+        first.end();
+        std::fs::write(&kept.track("a").path, b"audio, and more of it").unwrap();
+
+        kept.run().read("a").unwrap();
+
+        assert_eq!(kept.reads_of("a"), 2);
+    }
+
+    // nornheim: SOFT-81/AC2
+    #[test]
+    fn what_is_read_of_a_changed_file_takes_the_place_of_what_was_kept() {
+        let kept = Kept::new();
+        let first = kept.run();
+        first.read("a").unwrap();
+        first.end();
+        std::fs::write(&kept.track("a").path, b"audio, and more of it").unwrap();
+        let second = kept.run();
+        second.read("a").unwrap();
+        second.end();
+
+        let answered = kept.run().read("a").unwrap();
+
+        assert_eq!(
+            (answered.other.clone(), kept.reads_of("a")),
+            (vec![("x-length".to_owned(), "21".to_owned())], 2)
+        );
+    }
+
+    // nornheim: SOFT-81/AC3
+    #[test]
+    fn file_that_failed_is_answered_from_the_database_with_the_same_reason_without_being_read() {
+        let kept = Kept::new();
+        // Memory holds one track, so that the second request for the file
+        // that failed is not answered from there.
+        let run = kept.run_keeping(1);
+        let failed = run.read("broken");
+        run.read("a").unwrap();
+        run.writer.flush();
+
+        let answered = run.read("broken");
+
+        assert_eq!(
+            (answered, kept.reads_of("broken")),
+            (failed, 1),
+            "the first answer was the failure, so the second is to be it too"
+        );
+    }
+
+    // nornheim: SOFT-81/AC3
+    #[test]
+    fn file_that_failed_in_one_run_is_read_again_in_the_next() {
+        let kept = Kept::new();
+        let first = kept.run();
+        let _ = first.read("broken");
+        first.end();
+
+        let _ = kept.run().read("broken");
+
+        assert_eq!(kept.reads_of("broken"), 2);
+    }
+
+    // nornheim: SOFT-81/AC5
+    #[test]
+    fn track_answered_from_the_database_counts_as_used_when_files_are_trimmed() {
+        let kept = Kept::new();
+        let stamp = |name: &str| FileKey::of(&kept.track(name)).unwrap().stamp();
+        let record = |name: &str| {
+            database::Change::Read(Box::new(Stored {
+                track: kept.track(name),
+                stamp: stamp(name),
+                outcome: Ok(TrackMetadata::default()),
+            }))
+        };
+        {
+            // Both read long ago, the one that is asked for first.
+            let (mut database, _) = database::Database::open(&kept.database()).unwrap();
+            database.apply(&[record("asked-for")], 1).unwrap();
+            database.apply(&[record("left-alone")], 2).unwrap();
+        }
+        let run = kept.run();
+        run.read("asked-for").unwrap();
+        run.end();
+
+        let (mut database, _) = database::Database::open(&kept.database()).unwrap();
+        database.trim(1).unwrap();
+
+        let reader = database::Reader::open(&kept.database()).unwrap();
+        assert_eq!(
+            ["asked-for", "left-alone"]
+                .map(|name| reader.stored(&kept.track(name)).unwrap().is_some()),
+            [true, false]
+        );
     }
 }

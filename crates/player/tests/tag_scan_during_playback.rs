@@ -123,6 +123,7 @@ fn decoded_audio_stays_above_half_a_second_while_three_thousand_files_have_their
         },
         WORKERS,
         FILES,
+        None,
     );
     for (ticket, track) in scanned.into_iter().enumerate() {
         reader.request_metadata(ticket as u64, track, Priority::Background);

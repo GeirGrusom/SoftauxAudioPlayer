@@ -176,11 +176,6 @@ pub struct Library {
     /// Set while the request being walked is cancelled.
     stop_current: Arc<(Mutex<Option<u64>>, AtomicBool)>,
     reader: Reader,
-    #[expect(
-        dead_code,
-        reason = "held so that the writer lives as long as the Library; what is read is sent to it from SOFT-81 on"
-    )]
-    database: Writer,
 }
 
 impl Library {
@@ -201,9 +196,9 @@ impl Library {
         let store = PlaylistStore::new(playlists);
         let database = {
             let events = Arc::clone(&events);
-            Writer::start(database, move |report| {
+            Arc::new(Writer::start(database, move |report| {
                 events(LibraryEvent::Database(report));
-            })
+            }))
         };
         let reader = {
             let events = Arc::clone(&events);
@@ -235,6 +230,7 @@ impl Library {
                 },
                 WORKERS,
                 METADATA_CACHED,
+                Some(database),
             )
         };
         let (walks, walk_inbox) = mpsc::channel::<WalkRequest>();
@@ -313,7 +309,6 @@ impl Library {
             cancelled,
             stop_current,
             reader,
-            database,
         }
     }
 

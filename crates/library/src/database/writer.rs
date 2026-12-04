@@ -2,14 +2,15 @@
 //! changes the database is sent to it, so that there is one writer, and it
 //! writes what it is sent in transactions of many records.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{Database, DatabaseError, Opened, Stored};
+use super::{Change, Database, DatabaseError, Opened, Stored};
+use crate::track::TrackRef;
 
 /// The most records written in one transaction.
 pub const BATCH: usize = 500;
@@ -18,6 +19,12 @@ pub const BATCH: usize = 500;
 /// has. Records that come one soon after another, as from a scan, share a
 /// transaction; one that comes alone is written this much later.
 pub const GATHER: Duration = Duration::from_millis(10);
+
+/// How many files the database keeps. When the player starts, the ones
+/// used longest ago beyond this are removed.
+// The scan (SOFT-83) exempts the files under a music folder: this is for
+// what the queue and playlists played from elsewhere.
+pub const FILES_KEPT: usize = 50_000;
 
 /// What the writer tells whoever started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +38,7 @@ pub enum Report {
 }
 
 enum Message {
-    Store(Box<Stored>),
+    Change(Change),
     /// Answered when everything sent before it has been written.
     Flush(Sender<()>),
 }
@@ -40,6 +47,7 @@ enum Message {
 pub struct Writer {
     sender: Sender<Message>,
     transactions: Arc<AtomicU64>,
+    path: PathBuf,
 }
 
 impl Writer {
@@ -48,23 +56,31 @@ impl Writer {
     /// went with a [`Report`].
     pub fn start(path: PathBuf, report: impl Fn(Report) + Send + 'static) -> Self {
         let (sender, inbox) = mpsc::channel();
-        Self::over(path, sender, inbox, report)
+        Self::over(path, sender, inbox, FILES_KEPT, report)
     }
 
     fn over(
         path: PathBuf,
         sender: Sender<Message>,
         inbox: Receiver<Message>,
+        files_kept: usize,
         report: impl Fn(Report) + Send + 'static,
     ) -> Self {
         let transactions = Arc::new(AtomicU64::new(0));
         let written = Arc::clone(&transactions);
+        let opened_at = path.clone();
         // The thread ends when the writer, and with it the sender, is
         // dropped.
         let _thread = thread::Builder::new()
             .name("library-write".into())
             .spawn(move || {
-                let mut database = match Database::open(&path) {
+                let tidied = Database::open(&path).and_then(|(mut database, opened)| {
+                    // Once for each run of the player: see `forget_failures`.
+                    database.forget_failures()?;
+                    database.trim(files_kept)?;
+                    Ok((database, opened))
+                });
+                let mut database = match tidied {
                     Ok((database, opened)) => {
                         report(Report::Opened(opened));
                         Some(database)
@@ -75,11 +91,11 @@ impl Writer {
                     }
                 };
                 while let Ok(first) = inbox.recv() {
-                    let (records, flushes) = gather(first, &inbox);
+                    let (changes, flushes) = gather(first, &inbox);
                     if let Some(database) = &mut database
-                        && !records.is_empty()
+                        && !changes.is_empty()
                     {
-                        match database.store(&records) {
+                        match database.apply(&changes, now()) {
                             Ok(()) => {
                                 written.fetch_add(1, Relaxed);
                             }
@@ -94,12 +110,28 @@ impl Writer {
         Self {
             sender,
             transactions,
+            path: opened_at,
         }
+    }
+
+    /// Where the database is, for opening a reader on it. It may not be
+    /// there yet: the writer makes it on its own thread.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Sends what was read of a track to be written.
     pub fn store(&self, record: Stored) {
-        let _ = self.sender.send(Message::Store(Box::new(record)));
+        self.send(Change::Read(Box::new(record)));
+    }
+
+    /// Notes that what is kept of a track was asked for and used.
+    pub fn used(&self, track: TrackRef) {
+        self.send(Change::Used(track));
+    }
+
+    fn send(&self, change: Change) {
+        let _ = self.sender.send(Message::Change(change));
     }
 
     /// Waits until everything sent so far has been written, or has failed
@@ -120,13 +152,13 @@ impl Writer {
 /// Takes from the inbox what is to be written together: `first` and what
 /// follows it within [`GATHER`] of the one before, up to [`BATCH`] records
 /// or a flush, which is not kept waiting.
-fn gather(first: Message, inbox: &Receiver<Message>) -> (Vec<Stored>, Vec<Sender<()>>) {
+fn gather(first: Message, inbox: &Receiver<Message>) -> (Vec<Change>, Vec<Sender<()>>) {
     let mut records = Vec::new();
     let mut flushes = Vec::new();
     let mut next = Some(first);
     while let Some(message) = next.take() {
         match message {
-            Message::Store(record) => records.push(*record),
+            Message::Change(change) => records.push(change),
             Message::Flush(done) => {
                 flushes.push(done);
                 break;
@@ -138,6 +170,15 @@ fn gather(first: Message, inbox: &Receiver<Message>) -> (Vec<Stored>, Vec<Sender
         next = inbox.recv_timeout(GATHER).ok();
     }
     (records, flushes)
+}
+
+/// The time in seconds since 1970.
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -196,10 +237,10 @@ mod tests {
         let (sender, inbox) = mpsc::channel();
         for number in 0..1000 {
             sender
-                .send(Message::Store(Box::new(numbered(number))))
+                .send(Message::Change(Change::Read(Box::new(numbered(number)))))
                 .unwrap();
         }
-        let writer = Writer::over(path, sender, inbox, |_| ());
+        let writer = Writer::over(path, sender, inbox, FILES_KEPT, |_| ());
 
         writer.flush();
 
@@ -213,10 +254,10 @@ mod tests {
         let (sender, inbox) = mpsc::channel();
         for number in 0..1000 {
             sender
-                .send(Message::Store(Box::new(numbered(number))))
+                .send(Message::Change(Change::Read(Box::new(numbered(number)))))
                 .unwrap();
         }
-        let writer = Writer::over(path.clone(), sender, inbox, |_| ());
+        let writer = Writer::over(path.clone(), sender, inbox, FILES_KEPT, |_| ());
 
         writer.flush();
 
@@ -274,5 +315,63 @@ mod tests {
         writer.flush();
 
         assert_eq!(writer.transactions(), 0);
+    }
+
+    /// Starts a writer that keeps `files_kept` files, once its database is
+    /// open and tidied.
+    fn started_keeping(path: &Path, files_kept: usize) -> Writer {
+        let (sender, inbox) = mpsc::channel();
+        let (report, reports) = reports();
+        let writer = Writer::over(path.to_owned(), sender, inbox, files_kept, report);
+        reports.recv().unwrap();
+        writer
+    }
+
+    fn kept(path: &Path, number: usize) -> bool {
+        Reader::open(path)
+            .unwrap()
+            .stored(&numbered(number).track)
+            .unwrap()
+            .is_some()
+    }
+
+    // nornheim: SOFT-81/AC5
+    #[test]
+    fn writer_started_on_more_files_than_it_keeps_removes_the_ones_stored_first() {
+        let (_folder, path) = place();
+        let first = started_keeping(&path, 2);
+        for number in 0..3 {
+            first.store(numbered(number));
+        }
+        first.flush();
+        drop(first);
+
+        let _second = started_keeping(&path, 2);
+
+        assert_eq!(
+            [0, 1, 2].map(|number| kept(&path, number)),
+            [false, true, true]
+        );
+    }
+
+    // nornheim: SOFT-81/AC3
+    #[test]
+    fn writer_started_on_a_database_with_a_failed_track_forgets_the_failure() {
+        let (_folder, path) = place();
+        let first = started_keeping(&path, FILES_KEPT);
+        first.store(Stored {
+            outcome: Err("the decoder took too long".into()),
+            ..numbered(1)
+        });
+        first.flush();
+        drop(first);
+
+        let _second = started_keeping(&path, FILES_KEPT);
+
+        let stored = Reader::open(&path)
+            .unwrap()
+            .stored(&numbered(1).track)
+            .unwrap();
+        assert_eq!(stored, None);
     }
 }

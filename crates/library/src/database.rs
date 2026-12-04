@@ -52,6 +52,15 @@ pub struct Stored {
     pub outcome: Result<TrackMetadata, String>,
 }
 
+/// Something to write.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// What reading a track came to.
+    Read(Box<Stored>),
+    /// What is kept of a track was asked for and used.
+    Used(TrackRef),
+}
+
 /// Why the database cannot be used. The Library then runs without it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DatabaseError {
@@ -201,13 +210,47 @@ impl Database {
         &self.path
     }
 
-    /// Writes what was read of some tracks, all of it or none of it.
-    pub fn store(&mut self, records: &[Stored]) -> Result<(), DatabaseError> {
+    /// Writes some changes, all of them or none of them. `now`, in seconds
+    /// since 1970, is when the files they are about were last used.
+    pub fn apply(&mut self, changes: &[Change], now: i64) -> Result<(), DatabaseError> {
         let transaction = self.connection.transaction()?;
-        for record in records {
-            store_one(&transaction, record)?;
+        for change in changes {
+            match change {
+                Change::Read(record) => store_one(&transaction, record, now)?,
+                Change::Used(track) => {
+                    let (folder, name) = paths::split(&track.path);
+                    transaction
+                        .prepare_cached(
+                            "UPDATE files SET last_used = ?3 WHERE folder = ?1 AND name = ?2",
+                        )?
+                        .execute(params![folder, name, now])?;
+                }
+            }
         }
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Forgets the tracks that could not be read, so that they are tried
+    /// again. Why a file could not be read is as often about the player as
+    /// about the file: a decoder that was not installed, or has been
+    /// replaced by a better one, or a disk that was slow. So a failure is
+    /// kept for as long as the player runs and no longer.
+    pub fn forget_failures(&mut self) -> Result<(), DatabaseError> {
+        self.connection
+            .execute("DELETE FROM tracks WHERE failure IS NOT NULL", [])?;
+        Ok(())
+    }
+
+    /// Keeps the `bound` files used last and removes the rest, with what
+    /// was read of them.
+    pub fn trim(&mut self, bound: usize) -> Result<(), DatabaseError> {
+        self.connection.execute(
+            "DELETE FROM files WHERE id NOT IN (
+                SELECT id FROM files ORDER BY last_used DESC, id DESC LIMIT ?1
+            )",
+            [i64::try_from(bound).unwrap_or(i64::MAX)],
+        )?;
         Ok(())
     }
 }
@@ -262,7 +305,7 @@ impl FileStamp {
     }
 }
 
-fn store_one(transaction: &Transaction<'_>, record: &Stored) -> rusqlite::Result<()> {
+fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqlite::Result<()> {
     let (folder, name) = paths::split(&record.track.path);
     let size = record.stamp.size_kept();
     let modified = record.stamp.modified_kept();
@@ -285,18 +328,21 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored) -> rusqlite::Result
                 transaction
                     .prepare_cached("DELETE FROM tracks WHERE file = ?1")?
                     .execute([file])?;
-                transaction
-                    .prepare_cached("UPDATE files SET size = ?2, modified = ?3 WHERE id = ?1")?
-                    .execute(params![file, size, modified])?;
             }
+            transaction
+                .prepare_cached(
+                    "UPDATE files SET size = ?2, modified = ?3, last_used = ?4 WHERE id = ?1",
+                )?
+                .execute(params![file, size, modified, now])?;
             file
         }
         None => {
             transaction
                 .prepare_cached(
-                    "INSERT INTO files (folder, name, size, modified) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO files (folder, name, size, modified, last_used)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
                 )?
-                .execute(params![folder, name, size, modified])?;
+                .execute(params![folder, name, size, modified, now])?;
             transaction.last_insert_rowid()
         }
     };
@@ -522,10 +568,20 @@ pub(crate) mod tests {
         }
     }
 
+    /// Writes what was read of some tracks, as read at second 1000.
+    pub fn store(database: &mut Database, records: &[Stored]) {
+        let changes: Vec<Change> = records
+            .iter()
+            .cloned()
+            .map(|record| Change::Read(Box::new(record)))
+            .collect();
+        database.apply(&changes, 1000).unwrap();
+    }
+
     fn stored_and_read_back(record: &Stored) -> Option<Stored> {
         let (_folder, path) = place();
         let (mut database, _) = Database::open(&path).unwrap();
-        database.store(std::slice::from_ref(record)).unwrap();
+        store(&mut database, std::slice::from_ref(record));
         Reader::open(&path).unwrap().stored(&record.track).unwrap()
     }
 
@@ -568,7 +624,7 @@ pub(crate) mod tests {
         let record = read("/music/joga.flac");
         {
             let (mut database, _) = Database::open(&path).unwrap();
-            database.store(std::slice::from_ref(&record)).unwrap();
+            store(&mut database, std::slice::from_ref(&record));
         }
 
         let (_database, opened) = Database::open(&path).unwrap();
@@ -639,9 +695,7 @@ pub(crate) mod tests {
             }
             record
         };
-        database
-            .store(&[piece(0, "Intro"), piece(3, "Boss fight")])
-            .unwrap();
+        store(&mut database, &[piece(0, "Intro"), piece(3, "Boss fight")]);
 
         let kept = Reader::open(&path)
             .unwrap()
@@ -676,9 +730,9 @@ pub(crate) mod tests {
             metadata.title = Some("Jóga (remastered)".into());
             metadata.other = vec![("LABEL".into(), "Polydor".into())];
         }
-        database.store(&[first]).unwrap();
+        store(&mut database, &[first]);
 
-        database.store(std::slice::from_ref(&second)).unwrap();
+        store(&mut database, std::slice::from_ref(&second));
 
         let kept = Reader::open(&path).unwrap().stored(&second.track).unwrap();
         assert_eq!(kept, Some(second));
@@ -691,11 +745,11 @@ pub(crate) mod tests {
         let (mut database, _) = Database::open(&path).unwrap();
         let mut other_piece = read("/music/tune.mod");
         other_piece.track.subsong = 1;
-        database.store(std::slice::from_ref(&other_piece)).unwrap();
+        store(&mut database, std::slice::from_ref(&other_piece));
         let mut changed = read("/music/tune.mod");
         changed.stamp.size += 1;
 
-        database.store(&[changed]).unwrap();
+        store(&mut database, &[changed]);
 
         let kept = Reader::open(&path)
             .unwrap()
@@ -792,7 +846,7 @@ pub(crate) mod tests {
         let (mut database, _) = Database::open(&path).unwrap();
         let record = read("/music/joga.flac");
 
-        database.store(std::slice::from_ref(&record)).unwrap();
+        store(&mut database, std::slice::from_ref(&record));
 
         let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
         assert_eq!(kept, Some(record));
@@ -845,5 +899,102 @@ pub(crate) mod tests {
             matches!(&error, DatabaseError::Folder { folder, .. } if *folder == in_the_way),
             "{error:?}"
         );
+    }
+
+    fn used_at(database: &mut Database, path: &str, now: i64) {
+        database
+            .apply(&[Change::Read(Box::new(read(path)))], now)
+            .unwrap();
+    }
+
+    fn kept(path: &Path, track: &str) -> bool {
+        Reader::open(path)
+            .unwrap()
+            .stored(&TrackRef::file(track))
+            .unwrap()
+            .is_some()
+    }
+
+    // nornheim: SOFT-81/AC5
+    #[test]
+    fn trimming_to_a_bound_removes_the_file_read_longest_ago() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        used_at(&mut database, "/music/first.flac", 1);
+        used_at(&mut database, "/music/second.flac", 2);
+        used_at(&mut database, "/music/third.flac", 3);
+
+        database.trim(2).unwrap();
+
+        assert_eq!(
+            ["first", "second", "third"].map(|name| kept(&path, &format!("/music/{name}.flac"))),
+            [false, true, true]
+        );
+    }
+
+    // nornheim: SOFT-81/AC5
+    #[test]
+    fn file_used_since_it_was_read_outlasts_one_read_after_it() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        used_at(&mut database, "/music/first.flac", 1);
+        used_at(&mut database, "/music/second.flac", 2);
+        database
+            .apply(&[Change::Used(TrackRef::file("/music/first.flac"))], 3)
+            .unwrap();
+
+        database.trim(1).unwrap();
+
+        assert_eq!(
+            ["first", "second"].map(|name| kept(&path, &format!("/music/{name}.flac"))),
+            [true, false]
+        );
+    }
+
+    // nornheim: SOFT-81/AC5
+    #[test]
+    fn trimming_to_a_bound_that_is_not_reached_keeps_every_file() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        used_at(&mut database, "/music/first.flac", 1);
+        used_at(&mut database, "/music/second.flac", 2);
+
+        database.trim(2).unwrap();
+
+        assert_eq!(
+            ["first", "second"].map(|name| kept(&path, &format!("/music/{name}.flac"))),
+            [true, true]
+        );
+    }
+
+    // nornheim: SOFT-81/AC3
+    #[test]
+    fn track_that_could_not_be_read_is_forgotten_when_failures_are() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let failed = Stored {
+            outcome: Err("no decoder handles this file".into()),
+            ..read("/music/broken.flac")
+        };
+        store(&mut database, std::slice::from_ref(&failed));
+
+        database.forget_failures().unwrap();
+
+        let stored = Reader::open(&path).unwrap().stored(&failed.track).unwrap();
+        assert_eq!(stored, None);
+    }
+
+    // nornheim: SOFT-81/AC3
+    #[test]
+    fn track_that_was_read_is_still_there_when_failures_are_forgotten() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let record = read("/music/joga.flac");
+        store(&mut database, std::slice::from_ref(&record));
+
+        database.forget_failures().unwrap();
+
+        let stored = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        assert_eq!(stored, Some(record));
     }
 }
