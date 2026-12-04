@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use softaux_library::database::writer::Report;
+use softaux_library::database::{Opened, Unreadable};
 use softaux_library::service::{EventSink, ExtensionSource, Library, LibraryEvent};
 use softaux_library::sources::Extensions;
 use softaux_playback_core::control::Message;
-use softaux_playback_core::ports::{Expanded, LibraryPort, Resolved};
+use softaux_playback_core::ports::{Expanded, LibraryPort, LibraryRemade, Resolved};
 use softaux_playback_core::state::TrackRef;
 use softaux_plugin_host::decoders::Decoders;
 
@@ -43,6 +45,15 @@ pub fn to_control_and_interface(
                 ticket,
                 result: result.map_err(|unplayable| unplayable.to_string()),
             }),
+            // The listener is told of a database that was damaged. One
+            // left by another version of the player is what changing
+            // versions does, and one that cannot be used at all is for the
+            // library's own view to say.
+            LibraryEvent::Database(Report::Opened(Opened::Remade {
+                why: Unreadable::Damaged(reason),
+                moved_to,
+            })) => Message::LibraryRemade(LibraryRemade { moved_to, reason }),
+            LibraryEvent::Database(_) => return,
             other @ (LibraryEvent::FolderListed { .. }
             | LibraryEvent::Playlists { .. }
             | LibraryEvent::PlaylistLoaded { .. }

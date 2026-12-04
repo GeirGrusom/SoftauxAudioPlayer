@@ -1,0 +1,849 @@
+//! The library's database: what is known about the listener's music files,
+//! kept between runs in one SQLite file.
+//!
+//! Design: "Indexed Library Design" in Nornheim Architect.
+//!
+//! Everything in it can be read from the files again. That is what lets a
+//! database that cannot be read be moved out of the way and made anew,
+//! where a file holding something of the listener's own would have to be
+//! repaired.
+//!
+//! One connection writes, on the [`writer`]'s thread. Whoever asks
+//! questions has a [`Reader`] of their own and does not wait for it.
+
+mod layout;
+mod paths;
+pub mod writer;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
+
+use crate::metadata::{ReplayGain, TrackMetadata};
+use crate::track::TrackRef;
+
+pub use layout::VERSION as LAYOUT_VERSION;
+
+/// The database's file name in the player's data folder.
+pub const FILE_NAME: &str = "library.db";
+
+/// What is put after the name of a database that is moved out of the way.
+const ASIDE: &str = ".aside";
+
+/// The files SQLite keeps beside a database while it is in use.
+const BESIDE: [&str; 2] = ["-wal", "-shm"];
+
+/// A file's size and time when something was read from it. A file that has
+/// changed since has another, and what is kept of it no longer holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub size: u64,
+    /// `None` where the file system gives no time.
+    pub modified: Option<SystemTime>,
+}
+
+/// What reading a track's tags came to, with the file as it was then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stored {
+    pub track: TrackRef,
+    pub stamp: FileStamp,
+    /// The metadata, or why the file could not be read for it.
+    pub outcome: Result<TrackMetadata, String>,
+}
+
+/// Why the database cannot be used. The Library then runs without it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DatabaseError {
+    #[error("the folder {} could not be made: {reason}", folder.display())]
+    Folder { folder: PathBuf, reason: String },
+    #[error("the database that could not be read could not be moved out of the way: {0}")]
+    NotSetAside(String),
+    #[error("{0}")]
+    Sqlite(String),
+}
+
+impl From<rusqlite::Error> for DatabaseError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sqlite(error.to_string())
+    }
+}
+
+/// Why a database file was moved out of the way and a new one made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unreadable {
+    /// It was written by another version of the player, with tables this
+    /// version has no way of bringing up to date.
+    #[error("it has layout {found}, and this version of the player reads layout {LAYOUT_VERSION}")]
+    Layout { found: u32 },
+    /// It is not a database, or SQLite finds it damaged.
+    #[error("{0}")]
+    Damaged(String),
+}
+
+/// What opening the database found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    /// There was none, and one was made.
+    Made,
+    /// The one that was there.
+    Existing,
+    /// The one that was there could not be read. It is now at `moved_to`,
+    /// and a new one was made.
+    Remade { why: Unreadable, moved_to: PathBuf },
+}
+
+/// Why a database file cannot be used as it is.
+enum Trouble {
+    Unreadable(Unreadable),
+    Unavailable(DatabaseError),
+}
+
+impl From<rusqlite::Error> for Trouble {
+    /// SQLite saying that the file is not a database, or is a damaged one,
+    /// is about the file. Anything else (no permission, a full disk) is
+    /// about where it is, and a new file would fare no better.
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
+                Self::Unreadable(Unreadable::Damaged(error.to_string()))
+            }
+            _ => Self::Unavailable(error.into()),
+        }
+    }
+}
+
+/// The connection that writes.
+pub struct Database {
+    connection: Connection,
+    path: PathBuf,
+}
+
+impl Database {
+    /// Opens the database at `path`, making it and its folder when they are
+    /// not there. A file that cannot be read as the player's database is
+    /// moved out of the way and a new one made in its place.
+    pub fn open(path: &Path) -> Result<(Self, Opened), DatabaseError> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|error| DatabaseError::Folder {
+                folder: folder.to_owned(),
+                reason: error.to_string(),
+            })?;
+        }
+        match Self::open_as_it_is(path) {
+            Ok((database, made)) => {
+                let opened = if made { Opened::Made } else { Opened::Existing };
+                Ok((database, opened))
+            }
+            Err(Trouble::Unavailable(error)) => Err(error),
+            Err(Trouble::Unreadable(why)) => {
+                let moved_to = set_aside(path)
+                    .map_err(|error| DatabaseError::NotSetAside(error.to_string()))?;
+                match Self::open_as_it_is(path) {
+                    Ok((database, _)) => Ok((database, Opened::Remade { why, moved_to })),
+                    Err(Trouble::Unavailable(error)) => Err(error),
+                    Err(Trouble::Unreadable(why)) => Err(DatabaseError::Sqlite(why.to_string())),
+                }
+            }
+        }
+    }
+
+    /// Opens the file that is there, or makes one. The flag says whether
+    /// the tables were made now.
+    fn open_as_it_is(path: &Path) -> Result<(Self, bool), Trouble> {
+        let mut connection = Connection::open(path)?;
+        // The first thing that reads the file, and so where a file that is
+        // not a database is found out.
+        let found = layout::version(&connection)?;
+        // Readers do not wait for the writer in this mode, and a
+        // transaction is safe against a crash of the player without being
+        // forced to the disk one by one.
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        let made = match found {
+            0 => {
+                // A file with tables and no layout number is somebody
+                // else's database: making ours in it fails, and it is set
+                // aside like any other that cannot be read.
+                layout::make(&mut connection).map_err(|error| match Trouble::from(error) {
+                    Trouble::Unavailable(DatabaseError::Sqlite(text))
+                        if text.contains("already exists") =>
+                    {
+                        Trouble::Unreadable(Unreadable::Damaged(text))
+                    }
+                    other => other,
+                })?;
+                true
+            }
+            LAYOUT_VERSION => false,
+            newer if newer > LAYOUT_VERSION => {
+                return Err(Trouble::Unreadable(Unreadable::Layout { found: newer }));
+            }
+            older => {
+                if !layout::bring_up_to_date(&mut connection, older)? {
+                    return Err(Trouble::Unreadable(Unreadable::Layout { found: older }));
+                }
+                false
+            }
+        };
+        Ok((
+            Self {
+                connection,
+                path: path.to_owned(),
+            },
+            made,
+        ))
+    }
+
+    /// Where the database is, for opening a [`Reader`] on it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes what was read of some tracks, all of it or none of it.
+    pub fn store(&mut self, records: &[Stored]) -> Result<(), DatabaseError> {
+        let transaction = self.connection.transaction()?;
+        for record in records {
+            store_one(&transaction, record)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+/// Moves a database file and what SQLite keeps beside it out of the way,
+/// over whatever was moved out of the way before: one is kept, for whoever
+/// wants to look at it, and no more.
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let with = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let aside = with(ASIDE);
+    for beside in BESIDE {
+        let _ = std::fs::remove_file(with(&format!("{ASIDE}{beside}")));
+        let _ = std::fs::rename(with(beside), with(&format!("{ASIDE}{beside}")));
+    }
+    // Renaming over a file that is there fails on Windows.
+    let _ = std::fs::remove_file(&aside);
+    std::fs::rename(path, &aside)?;
+    Ok(aside)
+}
+
+/// A time as the database keeps it: nanoseconds since 1970, negative
+/// before. `None` for a time too far from then to be kept so.
+fn nanoseconds(time: SystemTime) -> Option<i64> {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_nanos()).ok(),
+        Err(before) => i64::try_from(before.duration().as_nanos())
+            .ok()
+            .map(|nanoseconds| -nanoseconds),
+    }
+}
+
+fn time(nanoseconds: i64) -> SystemTime {
+    let distance = Duration::from_nanos(nanoseconds.unsigned_abs());
+    if nanoseconds >= 0 {
+        UNIX_EPOCH + distance
+    } else {
+        UNIX_EPOCH - distance
+    }
+}
+
+impl FileStamp {
+    fn size_kept(self) -> i64 {
+        i64::try_from(self.size).unwrap_or(i64::MAX)
+    }
+
+    fn modified_kept(self) -> Option<i64> {
+        self.modified.and_then(nanoseconds)
+    }
+}
+
+fn store_one(transaction: &Transaction<'_>, record: &Stored) -> rusqlite::Result<()> {
+    let (folder, name) = paths::split(&record.track.path);
+    let size = record.stamp.size_kept();
+    let modified = record.stamp.modified_kept();
+
+    let known = transaction
+        .prepare_cached("SELECT id, size, modified FROM files WHERE folder = ?1 AND name = ?2")?
+        .query_row(params![folder, name], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
+        })
+        .optional()?;
+    let file = match known {
+        Some((file, kept_size, kept_modified)) => {
+            if (kept_size, kept_modified) != (size, modified) {
+                // The file has changed, so what was read of its other
+                // pieces no longer holds either.
+                transaction
+                    .prepare_cached("DELETE FROM tracks WHERE file = ?1")?
+                    .execute([file])?;
+                transaction
+                    .prepare_cached("UPDATE files SET size = ?2, modified = ?3 WHERE id = ?1")?
+                    .execute(params![file, size, modified])?;
+            }
+            file
+        }
+        None => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO files (folder, name, size, modified) VALUES (?1, ?2, ?3, ?4)",
+                )?
+                .execute(params![folder, name, size, modified])?;
+            transaction.last_insert_rowid()
+        }
+    };
+
+    // The tags outside the standard set go with the track's row.
+    transaction
+        .prepare_cached("DELETE FROM tracks WHERE file = ?1 AND subsong = ?2")?
+        .execute(params![file, record.track.subsong])?;
+    match &record.outcome {
+        Err(failure) => {
+            transaction
+                .prepare_cached("INSERT INTO tracks (file, subsong, failure) VALUES (?1, ?2, ?3)")?
+                .execute(params![file, record.track.subsong, failure])?;
+        }
+        Ok(metadata) => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO tracks (
+                        file, subsong, title, artist, album, album_artist,
+                        track_number, track_total, disc_number, disc_total,
+                        date, genre, comment,
+                        track_gain, track_peak, album_gain, album_peak,
+                        duration, format_name, sample_rate, bits_per_sample,
+                        bit_rate, lossless, subsongs
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                        ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
+                    )",
+                )?
+                .execute(params![
+                    file,
+                    record.track.subsong,
+                    metadata.title,
+                    metadata.artist,
+                    metadata.album,
+                    metadata.album_artist,
+                    metadata.track_number,
+                    metadata.track_total,
+                    metadata.disc_number,
+                    metadata.disc_total,
+                    metadata.date,
+                    metadata.genre,
+                    metadata.comment,
+                    metadata.replay_gain.track_gain,
+                    metadata.replay_gain.track_peak,
+                    metadata.replay_gain.album_gain,
+                    metadata.replay_gain.album_peak,
+                    metadata
+                        .duration
+                        .and_then(|duration| i64::try_from(duration.as_nanos()).ok()),
+                    metadata.format_name,
+                    metadata.sample_rate,
+                    metadata.bits_per_sample,
+                    metadata.bit_rate,
+                    metadata.lossless,
+                    metadata.subsongs,
+                ])?;
+            let track = transaction.last_insert_rowid();
+            let mut insert = transaction.prepare_cached(
+                "INSERT INTO other_tags (track, position, key, value) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (position, (key, value)) in metadata.other.iter().enumerate() {
+                insert.execute(params![
+                    track,
+                    i64::try_from(position).unwrap_or(i64::MAX),
+                    key,
+                    value
+                ])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A connection that asks and never writes.
+pub struct Reader {
+    connection: Connection,
+}
+
+impl Reader {
+    /// Opens the database that is at `path`. It is not made when it is not
+    /// there: that is the writing connection's to do.
+    pub fn open(path: &Path) -> Result<Self, DatabaseError> {
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Ok(Self { connection })
+    }
+
+    /// The layout the database has.
+    pub fn layout_version(&self) -> Result<u32, DatabaseError> {
+        Ok(layout::version(&self.connection)?)
+    }
+
+    /// What is kept of a track, with the file as it was when it was read.
+    /// `None` when the track has not been read.
+    pub fn stored(&self, track: &TrackRef) -> Result<Option<Stored>, DatabaseError> {
+        let (folder, name) = paths::split(&track.path);
+        let row = self
+            .connection
+            .prepare_cached(
+                "SELECT tracks.id, files.size, files.modified, tracks.*
+                 FROM files JOIN tracks ON tracks.file = files.id
+                 WHERE files.folder = ?1 AND files.name = ?2 AND tracks.subsong = ?3",
+            )?
+            .query_row(params![folder, name, track.subsong], |row| {
+                let id: i64 = row.get(0)?;
+                let stamp = FileStamp {
+                    size: u64::try_from(row.get::<_, i64>("size")?).unwrap_or(0),
+                    modified: row.get::<_, Option<i64>>("modified")?.map(time),
+                };
+                let outcome = match row.get::<_, Option<String>>("failure")? {
+                    Some(failure) => Err(failure),
+                    None => Ok(TrackMetadata {
+                        title: row.get("title")?,
+                        artist: row.get("artist")?,
+                        album: row.get("album")?,
+                        album_artist: row.get("album_artist")?,
+                        track_number: row.get("track_number")?,
+                        track_total: row.get("track_total")?,
+                        disc_number: row.get("disc_number")?,
+                        disc_total: row.get("disc_total")?,
+                        date: row.get("date")?,
+                        genre: row.get("genre")?,
+                        comment: row.get("comment")?,
+                        replay_gain: ReplayGain {
+                            track_gain: row.get("track_gain")?,
+                            track_peak: row.get("track_peak")?,
+                            album_gain: row.get("album_gain")?,
+                            album_peak: row.get("album_peak")?,
+                        },
+                        other: Vec::new(),
+                        duration: row
+                            .get::<_, Option<i64>>("duration")?
+                            .map(|nanoseconds| Duration::from_nanos(nanoseconds.unsigned_abs())),
+                        format_name: row.get("format_name")?,
+                        sample_rate: row.get("sample_rate")?,
+                        bits_per_sample: row.get("bits_per_sample")?,
+                        bit_rate: row.get("bit_rate")?,
+                        lossless: row.get("lossless")?,
+                        subsongs: row.get("subsongs")?,
+                    }),
+                };
+                Ok((id, stamp, outcome))
+            })
+            .optional()?;
+        let Some((id, stamp, mut outcome)) = row else {
+            return Ok(None);
+        };
+        if let Ok(metadata) = &mut outcome {
+            metadata.other = self
+                .connection
+                .prepare_cached(
+                    "SELECT key, value FROM other_tags WHERE track = ?1 ORDER BY position",
+                )?
+                .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+        }
+        Ok(Some(Stored {
+            track: track.clone(),
+            stamp,
+            outcome,
+        }))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// A folder to keep a database in, and where the database goes in it.
+    pub fn place() -> (TempDir, PathBuf) {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join(FILE_NAME);
+        (folder, path)
+    }
+
+    pub fn stamp() -> FileStamp {
+        FileStamp {
+            size: 31_415_926,
+            modified: Some(UNIX_EPOCH + Duration::new(1_764_547_200, 123_456_789)),
+        }
+    }
+
+    /// A track read with every field filled.
+    pub fn read(path: &str) -> Stored {
+        Stored {
+            track: TrackRef::file(path),
+            stamp: stamp(),
+            outcome: Ok(TrackMetadata {
+                title: Some("Jóga".into()),
+                artist: Some("Björk".into()),
+                album: Some("Homogenic".into()),
+                album_artist: Some("Björk".into()),
+                track_number: Some(2),
+                track_total: Some(10),
+                disc_number: Some(1),
+                disc_total: Some(1),
+                date: Some("1997-09-22".into()),
+                genre: Some("Electronic".into()),
+                comment: Some("From the CD".into()),
+                replay_gain: ReplayGain {
+                    track_gain: Some(-7.25),
+                    track_peak: Some(0.988_5),
+                    album_gain: Some(-6.5),
+                    album_peak: Some(1.0),
+                },
+                other: vec![
+                    ("LABEL".into(), "One Little Indian".into()),
+                    ("ISRC".into(), "GBAAA9700002".into()),
+                ],
+                duration: Some(Duration::new(305, 333_333_333)),
+                format_name: "FLAC".into(),
+                sample_rate: 44_100,
+                bits_per_sample: Some(16),
+                bit_rate: Some(987_000),
+                lossless: true,
+                subsongs: 1,
+            }),
+        }
+    }
+
+    fn stored_and_read_back(record: &Stored) -> Option<Stored> {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        database.store(std::slice::from_ref(record)).unwrap();
+        Reader::open(&path).unwrap().stored(&record.track).unwrap()
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn opening_where_there_is_no_database_makes_one() {
+        let (_folder, path) = place();
+
+        let (_database, opened) = Database::open(&path).unwrap();
+
+        assert_eq!(opened, Opened::Made);
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn database_just_made_has_the_layout_of_this_version() {
+        let (_folder, path) = place();
+        let _database = Database::open(&path).unwrap();
+
+        let version = Reader::open(&path).unwrap().layout_version().unwrap();
+
+        assert_eq!(version, LAYOUT_VERSION);
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn opening_makes_the_folder_the_database_is_to_be_in() {
+        let (folder, _) = place();
+        let path = folder.path().join("data/softaux-player").join(FILE_NAME);
+
+        let (_database, opened) = Database::open(&path).unwrap();
+
+        assert_eq!((opened, path.is_file()), (Opened::Made, true));
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn opening_a_database_made_before_finds_it_as_it_was() {
+        let (_folder, path) = place();
+        let record = read("/music/joga.flac");
+        {
+            let (mut database, _) = Database::open(&path).unwrap();
+            database.store(std::slice::from_ref(&record)).unwrap();
+        }
+
+        let (_database, opened) = Database::open(&path).unwrap();
+
+        let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        assert_eq!((opened, kept), (Opened::Existing, Some(record)));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn track_stored_is_read_back_with_every_value_it_had() {
+        let record = read("/music/Björk/Homogenic/02 Jóga.flac");
+
+        assert_eq!(stored_and_read_back(&record), Some(record));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn track_without_tags_is_read_back_with_every_field_unset() {
+        let record = Stored {
+            track: TrackRef::file("/music/untagged.flac"),
+            stamp: FileStamp {
+                size: 0,
+                modified: None,
+            },
+            outcome: Ok(TrackMetadata::default()),
+        };
+
+        assert_eq!(stored_and_read_back(&record), Some(record));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn track_that_could_not_be_read_is_read_back_with_the_reason() {
+        let record = Stored {
+            track: TrackRef::file("/music/broken.flac"),
+            stamp: stamp(),
+            outcome: Err("the decoder took too long".into()),
+        };
+
+        assert_eq!(stored_and_read_back(&record), Some(record));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[cfg(unix)]
+    #[test]
+    fn track_whose_file_name_is_not_unicode_is_read_back_under_the_name_it_has() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let record = Stored {
+            track: TrackRef::file(Path::new("/music").join(OsStr::from_bytes(b"caf\xe9.flac"))),
+            ..read("/music/x.flac")
+        };
+
+        assert_eq!(stored_and_read_back(&record), Some(record));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn piece_of_a_file_is_read_back_as_that_piece() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let piece = |subsong, title: &str| {
+            let mut record = read("/music/tune.mod");
+            record.track.subsong = subsong;
+            if let Ok(metadata) = &mut record.outcome {
+                metadata.title = Some(title.into());
+            }
+            record
+        };
+        database
+            .store(&[piece(0, "Intro"), piece(3, "Boss fight")])
+            .unwrap();
+
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&piece(3, "").track)
+            .unwrap();
+
+        assert_eq!(kept, Some(piece(3, "Boss fight")));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn track_that_was_never_stored_is_read_back_as_none() {
+        let (_folder, path) = place();
+        let _database = Database::open(&path).unwrap();
+
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&TrackRef::file("/music/unknown.flac"))
+            .unwrap();
+
+        assert_eq!(kept, None);
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn track_stored_again_is_read_back_as_it_was_stored_last() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let first = read("/music/joga.flac");
+        let mut second = first.clone();
+        if let Ok(metadata) = &mut second.outcome {
+            metadata.title = Some("Jóga (remastered)".into());
+            metadata.other = vec![("LABEL".into(), "Polydor".into())];
+        }
+        database.store(&[first]).unwrap();
+
+        database.store(std::slice::from_ref(&second)).unwrap();
+
+        let kept = Reader::open(&path).unwrap().stored(&second.track).unwrap();
+        assert_eq!(kept, Some(second));
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn storing_a_piece_of_a_file_that_has_changed_drops_what_was_kept_of_its_other_pieces() {
+        let (_folder, path) = place();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let mut other_piece = read("/music/tune.mod");
+        other_piece.track.subsong = 1;
+        database.store(std::slice::from_ref(&other_piece)).unwrap();
+        let mut changed = read("/music/tune.mod");
+        changed.stamp.size += 1;
+
+        database.store(&[changed]).unwrap();
+
+        let kept = Reader::open(&path)
+            .unwrap()
+            .stored(&other_piece.track)
+            .unwrap();
+        assert_eq!(kept, None);
+    }
+
+    // nornheim: SOFT-80/AC2
+    #[test]
+    fn time_before_1970_is_read_back_as_it_was() {
+        let record = Stored {
+            stamp: FileStamp {
+                size: 1,
+                modified: Some(UNIX_EPOCH - Duration::new(86_400, 500)),
+            },
+            ..read("/music/old.flac")
+        };
+
+        assert_eq!(stored_and_read_back(&record), Some(record));
+    }
+
+    /// A database with nothing in it but a layout number.
+    pub fn with_layout(path: &Path, version: u32) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+    }
+
+    // nornheim: SOFT-80/AC3
+    #[test]
+    fn database_with_a_newer_layout_is_reported_as_remade_for_its_layout() {
+        let (_folder, path) = place();
+        with_layout(&path, LAYOUT_VERSION + 1);
+
+        let (_database, opened) = Database::open(&path).unwrap();
+
+        assert_eq!(
+            opened,
+            Opened::Remade {
+                why: Unreadable::Layout {
+                    found: LAYOUT_VERSION + 1
+                },
+                moved_to: path.with_file_name("library.db.aside"),
+            }
+        );
+    }
+
+    // nornheim: SOFT-80/AC3
+    #[test]
+    fn database_with_a_newer_layout_is_kept_beside_the_new_one() {
+        let (_folder, path) = place();
+        with_layout(&path, LAYOUT_VERSION + 1);
+
+        let _database = Database::open(&path).unwrap();
+
+        let aside = Reader::open(&path.with_file_name("library.db.aside")).unwrap();
+        assert_eq!(aside.layout_version().unwrap(), LAYOUT_VERSION + 1);
+    }
+
+    // nornheim: SOFT-80/AC3
+    #[test]
+    fn database_made_in_place_of_one_with_a_newer_layout_has_the_layout_of_this_version() {
+        let (_folder, path) = place();
+        with_layout(&path, LAYOUT_VERSION + 1);
+
+        let _database = Database::open(&path).unwrap();
+
+        let version = Reader::open(&path).unwrap().layout_version().unwrap();
+        assert_eq!(version, LAYOUT_VERSION);
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn file_that_is_not_a_database_is_kept_beside_the_new_one_byte_for_byte() {
+        let (_folder, path) = place();
+        let contents = b"This is a text file, and a long enough one for SQLite to have \
+            a whole header's worth of bytes to look at and find wanting."
+            .repeat(2);
+        std::fs::write(&path, &contents).unwrap();
+
+        let _database = Database::open(&path).unwrap();
+
+        let aside = std::fs::read(path.with_file_name("library.db.aside")).unwrap();
+        assert_eq!(aside, contents);
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn database_made_in_place_of_a_file_that_is_not_one_takes_what_is_stored() {
+        let (_folder, path) = place();
+        std::fs::write(&path, b"not a database ".repeat(64)).unwrap();
+        let (mut database, _) = Database::open(&path).unwrap();
+        let record = read("/music/joga.flac");
+
+        database.store(std::slice::from_ref(&record)).unwrap();
+
+        let kept = Reader::open(&path).unwrap().stored(&record.track).unwrap();
+        assert_eq!(kept, Some(record));
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn somebody_elses_database_is_moved_out_of_the_way_with_its_tables() {
+        let (_folder, path) = place();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE files (theirs TEXT); INSERT INTO files VALUES ('kept');")
+            .unwrap();
+
+        let _database = Database::open(&path).unwrap();
+
+        let theirs: String = Connection::open(path.with_file_name("library.db.aside"))
+            .unwrap()
+            .query_row("SELECT theirs FROM files", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(theirs, "kept");
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn second_file_set_aside_takes_the_place_of_the_first() {
+        let (_folder, path) = place();
+        std::fs::write(&path, b"the first ".repeat(64)).unwrap();
+        drop(Database::open(&path).unwrap());
+        std::fs::write(&path, b"the second ".repeat(64)).unwrap();
+
+        let _database = Database::open(&path).unwrap();
+
+        let aside = std::fs::read(path.with_file_name("library.db.aside")).unwrap();
+        assert_eq!(aside, b"the second ".repeat(64));
+    }
+
+    // nornheim: SOFT-80/AC5
+    #[test]
+    fn database_whose_folder_cannot_be_made_is_unavailable_naming_the_folder() {
+        let (folder, _) = place();
+        let in_the_way = folder.path().join("data");
+        std::fs::write(&in_the_way, b"a file where the folder should be").unwrap();
+
+        let error = Database::open(&in_the_way.join(FILE_NAME))
+            .map(|(_, opened)| opened)
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, DatabaseError::Folder { folder, .. } if *folder == in_the_way),
+            "{error:?}"
+        );
+    }
+}

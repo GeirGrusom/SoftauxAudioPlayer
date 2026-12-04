@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use crate::core::{Command, Core};
 use crate::persist::{NoStore, Saved, StorePort, Unreadable};
-use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, PluginPort, Resolved};
+use crate::ports::{
+    EnginePort, EngineReport, Expanded, LibraryPort, LibraryRemade, PluginPort, Resolved,
+};
 use crate::state::Change;
 
 /// The name of the control thread.
@@ -29,6 +31,8 @@ pub enum Message {
     Resolved(Resolved),
     /// Tracks the Library found in sources.
     Expanded(Expanded),
+    /// The Library made its database anew.
+    LibraryRemade(LibraryRemade),
     Shutdown,
 }
 
@@ -143,6 +147,7 @@ fn run<E: PolledEngine, L: LibraryPort>(mut core: Core<E, L>, inbox: &Receiver<M
             Ok(Message::Subscribe(subscriber)) => core.subscribe(subscriber),
             Ok(Message::Resolved(resolved)) => core.resolved(resolved),
             Ok(Message::Expanded(expanded)) => core.expanded(expanded),
+            Ok(Message::LibraryRemade(remade)) => core.library_remade(remade),
             Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 core.shutdown();
                 return;

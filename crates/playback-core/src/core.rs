@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::persist::{NoStore, SavedFile, StorePort};
 use crate::ports::{
-    EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
+    EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, LibraryRemade, PluginPort,
+    Resolved,
 };
 use crate::state::{
     AudioSettings, Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry,
@@ -977,6 +978,18 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             Command::ListDevices => self.engine.list_devices(),
             Command::Plugin(command) => self.plugin_command(command),
         }
+    }
+
+    /// Tells the listener that the Library made its database anew, and
+    /// whoever starts listening later as well: it happens as the player
+    /// starts, usually before there is a window.
+    pub fn library_remade(&mut self, remade: LibraryRemade) {
+        let notice = Notice::LibraryRemade {
+            moved_to: remade.moved_to,
+            reason: remade.reason,
+        };
+        self.startup_notices.push(notice.clone());
+        self.publish(Change::Notice(notice));
     }
 
     /// Handles the Library's answer to a resolve request. An answer nobody
@@ -2009,6 +2022,42 @@ mod tests {
                 reason: "there is no audio output device".into()
             })]
         );
+    }
+
+    fn remade() -> (LibraryRemade, Notice) {
+        let moved_to = std::path::PathBuf::from("/data/library.db.aside");
+        let reason = "file is not a database".to_owned();
+        (
+            LibraryRemade {
+                moved_to: moved_to.clone(),
+                reason: reason.clone(),
+            },
+            Notice::LibraryRemade { moved_to, reason },
+        )
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn library_database_made_anew_is_announced_with_the_reason_and_where_the_old_one_is() {
+        let mut rig = rig(0);
+        let (remade, notice) = remade();
+
+        rig.core.library_remade(remade);
+
+        assert_eq!(rig.published(), [Change::Notice(notice)]);
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn library_database_made_anew_is_announced_to_a_subscriber_that_comes_later() {
+        let mut rig = rig(0);
+        let (remade, notice) = remade();
+        rig.core.library_remade(remade);
+        let (subscriber, changes) = std::sync::mpsc::channel();
+
+        rig.core.subscribe(subscriber);
+
+        assert_eq!(changes.try_iter().nth(1), Some(Change::Notice(notice)));
     }
 
     // nornheim: SOFT-34/AC5

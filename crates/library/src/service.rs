@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::cover::CoverImage;
+use crate::database::writer::{Report, Writer};
 use crate::folder::{self, FolderListing};
 use crate::metadata::TrackMetadata;
 use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
@@ -72,6 +73,11 @@ pub enum LibraryEvent {
         folder: PathBuf,
         result: Result<FolderListing, String>,
     },
+    /// How the library's database was found when the Library started, or
+    /// that it cannot be used. Sent of the Library's own accord. Without a
+    /// database the Library reads tags from the files as they are asked
+    /// for, and keeps them in memory only.
+    Database(Report),
 }
 
 /// Where the Library's answers go. Called on the Library's workers.
@@ -170,20 +176,35 @@ pub struct Library {
     /// Set while the request being walked is cancelled.
     stop_current: Arc<(Mutex<Option<u64>>, AtomicBool)>,
     reader: Reader,
+    #[expect(
+        dead_code,
+        reason = "held so that the writer lives as long as the Library; what is read is sent to it from SOFT-81 on"
+    )]
+    database: Writer,
 }
 
 impl Library {
     /// Starts the workers: one that walks folders, one that looks at single
     /// files, so that resolving a track never waits behind a walk, and a
     /// few that read tags and pictures through `tags`.
-    /// The player's own playlists are kept in `playlists`.
+    /// The player's own playlists are kept in `playlists`, and the
+    /// library's database is the file `database`, which is opened, or made,
+    /// on a thread of its own and answered for with a
+    /// [`LibraryEvent::Database`].
     pub fn start(
         extensions: ExtensionSource,
         tags: Arc<dyn TagSource>,
         playlists: PathBuf,
+        database: PathBuf,
         events: EventSink,
     ) -> Self {
         let store = PlaylistStore::new(playlists);
+        let database = {
+            let events = Arc::clone(&events);
+            Writer::start(database, move |report| {
+                events(LibraryEvent::Database(report));
+            })
+        };
         let reader = {
             let events = Arc::clone(&events);
             Reader::start(
@@ -292,6 +313,7 @@ impl Library {
             cancelled,
             stop_current,
             reader,
+            database,
         }
     }
 
@@ -363,6 +385,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::database::{self, DatabaseError, Opened, Unreadable};
     use crate::tags::{RawMetadata, RawPicture};
 
     /// A source of tags for files that have none.
@@ -387,13 +410,35 @@ mod tests {
         library_with_playlists(&playlists)
     }
 
-    fn library_with_playlists(playlists: &std::path::Path) -> (Library, Receiver<LibraryEvent>) {
+    /// A Library that keeps its files in `folder`. What it says about its
+    /// database is left out of the events, for the tests that are about
+    /// something else.
+    fn library_with_playlists(folder: &std::path::Path) -> (Library, Receiver<LibraryEvent>) {
         let (sender, events) = mpsc::channel();
         let sender = Mutex::new(sender);
         let library = Library::start(
             Arc::new(|| Extensions::new(["flac"])),
             Arc::new(NoTags),
-            playlists.join("playlists"),
+            folder.join("playlists"),
+            folder.join(database::FILE_NAME),
+            Arc::new(move |event| {
+                if !matches!(event, LibraryEvent::Database(_)) {
+                    let _ = sender.lock().unwrap().send(event);
+                }
+            }),
+        );
+        (library, events)
+    }
+
+    /// A Library whose database is the file `database`, with every event.
+    fn library_with_database(database: &std::path::Path) -> (Library, Receiver<LibraryEvent>) {
+        let (sender, events) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let library = Library::start(
+            Arc::new(|| Extensions::new(["flac"])),
+            Arc::new(NoTags),
+            database.with_file_name("playlists"),
+            database.to_owned(),
             Arc::new(move |event| {
                 let _ = sender.lock().unwrap().send(event);
             }),
@@ -648,5 +693,118 @@ mod tests {
                 }),
             }
         );
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn library_started_where_there_is_no_database_says_that_it_made_one() {
+        let folder = TempDir::new().unwrap();
+
+        let (_library, events) = library_with_database(&folder.path().join("library.db"));
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::Database(Report::Opened(Opened::Made))
+        );
+    }
+
+    // nornheim: SOFT-80/AC1
+    #[test]
+    fn library_started_a_second_time_says_that_it_found_its_database() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("library.db");
+        {
+            let (_library, events) = library_with_database(&path);
+            next(&events);
+        }
+
+        let (_library, events) = library_with_database(&path);
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::Database(Report::Opened(Opened::Existing))
+        );
+    }
+
+    // nornheim: SOFT-80/AC3
+    #[test]
+    fn library_whose_database_has_a_newer_layout_says_that_it_made_a_new_one_and_where_the_old_is()
+    {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("library.db");
+        database::tests::with_layout(&path, database::LAYOUT_VERSION + 1);
+
+        let (_library, events) = library_with_database(&path);
+
+        assert_eq!(
+            next(&events),
+            LibraryEvent::Database(Report::Opened(Opened::Remade {
+                why: Unreadable::Layout {
+                    found: database::LAYOUT_VERSION + 1
+                },
+                moved_to: folder.path().join("library.db.aside"),
+            }))
+        );
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn library_whose_database_is_not_one_says_that_it_made_a_new_one_for_damage() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("library.db");
+        std::fs::write(&path, b"not a database ".repeat(64)).unwrap();
+
+        let (_library, events) = library_with_database(&path);
+
+        let event = next(&events);
+        assert!(
+            matches!(
+                &event,
+                LibraryEvent::Database(Report::Opened(Opened::Remade {
+                    why: Unreadable::Damaged(_),
+                    moved_to,
+                })) if *moved_to == folder.path().join("library.db.aside")
+            ),
+            "{event:?}"
+        );
+    }
+
+    // nornheim: SOFT-80/AC5
+    #[test]
+    fn library_whose_database_cannot_be_made_says_that_it_has_none_and_why() {
+        let folder = TempDir::new().unwrap();
+        let in_the_way = folder.path().join("data");
+        std::fs::write(&in_the_way, b"a file where the folder should be").unwrap();
+
+        let (_library, events) = library_with_database(&in_the_way.join("library.db"));
+
+        let event = next(&events);
+        assert!(
+            matches!(
+                &event,
+                LibraryEvent::Database(Report::Failed(DatabaseError::Folder { folder, .. }))
+                    if *folder == in_the_way
+            ),
+            "{event:?}"
+        );
+    }
+
+    // nornheim: SOFT-80/AC5
+    #[test]
+    fn metadata_request_to_a_library_without_a_database_is_answered_from_the_file() {
+        let folder = TempDir::new().unwrap();
+        let in_the_way = folder.path().join("data");
+        std::fs::write(&in_the_way, b"a file where the folder should be").unwrap();
+        let directory = music(1);
+        let (library, events) = library_with_database(&in_the_way.join("library.db"));
+        next(&events);
+        let track = TrackRef::file(directory.path().join("0.flac"));
+
+        library.request_metadata(7, track, Priority::Visible);
+
+        let LibraryEvent::Metadata { result, .. } = next(&events) else {
+            panic!("the answer was not metadata");
+        };
+        assert_eq!(result.unwrap().title.as_deref(), Some("Untitled"));
     }
 }

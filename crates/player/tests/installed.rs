@@ -86,6 +86,8 @@ impl Install {
             .arg(at("config"))
             .arg("--playlists")
             .arg(at("playlists"))
+            .arg("--library")
+            .arg(at("library.db"))
             .arg(at("half-second.sxpcm"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -23,6 +23,7 @@ export global Notices {
             : row.kind == NoticeKind.visualizer-stopped ? @tr("The visualizer {} was stopped: {}", row.subject, row.detail)
             : row.kind == NoticeKind.install-failed ? @tr("{} could not be installed: {}", row.subject, row.detail)
             : row.kind == NoticeKind.remove-failed ? @tr("{} could not be removed: {}", row.subject, row.detail)
+            : row.kind == NoticeKind.library-remade ? @tr("The music library could not be read and is being made again from your files: {}", row.detail)
             : @tr("{} could not be read and was set aside: {}", row.subject, row.detail)
     }
 }

@@ -3,7 +3,8 @@
 //! ```text
 //! softaux-player [--headless] [--no-sound] [--no-desktop]
 //!                [--bundled-plugins DIR] [--plugins DIR] [--cache DIR]
-//!                [--config DIR] [--playlists DIR] [--instance-socket PATH]
+//!                [--config DIR] [--playlists DIR] [--library FILE]
+//!                [--instance-socket PATH]
 //!                FILE...
 //! ```
 //!
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
     let mut cache = None;
     let mut config = None;
     let mut playlists = None;
+    let mut library = None;
     let mut desktop = true;
     let mut instance_socket = None;
     let mut snapshot = None;
@@ -53,6 +55,7 @@ fn main() -> ExitCode {
             "--cache" => cache = directory("--cache"),
             "--config" => config = directory("--config"),
             "--playlists" => playlists = directory("--playlists"),
+            "--library" => library = directory("--library"),
             "--no-desktop" => desktop = false,
             "--snapshot" => snapshot = directory("--snapshot"),
             "--instance-socket" => instance_socket = directory("--instance-socket"),
@@ -109,15 +112,24 @@ fn main() -> ExitCode {
     let config = config.map_or_else(|| from_directories(|dirs| dirs.config.clone()), Ok);
     let playlists =
         playlists.map_or_else(|| from_directories(|dirs| dirs.data.join("playlists")), Ok);
-    let (installed, cache, config, playlists) = match (installed, cache, config, playlists) {
-        (Ok(installed), Ok(cache), Ok(config), Ok(playlists)) => {
-            (installed, cache, config, playlists)
-        }
-        (Err(error), ..) | (_, Err(error), ..) | (_, _, Err(error), _) | (.., Err(error)) => {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let library = library.map_or_else(
+        || from_directories(|dirs| dirs.data.join(softaux_library::database::FILE_NAME)),
+        Ok,
+    );
+    let (installed, cache, config, playlists, library) =
+        match (installed, cache, config, playlists, library) {
+            (Ok(installed), Ok(cache), Ok(config), Ok(playlists), Ok(library)) => {
+                (installed, cache, config, playlists, library)
+            }
+            (Err(error), ..)
+            | (_, Err(error), ..)
+            | (_, _, Err(error), ..)
+            | (_, _, _, Err(error), _)
+            | (.., Err(error)) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
 
     // An installed player has its bundled plugins in the tree it is part
     // of, wherever that tree is.
@@ -136,6 +148,7 @@ fn main() -> ExitCode {
         },
         config,
         playlists,
+        library,
         no_sound,
         recording: None,
         desktop,

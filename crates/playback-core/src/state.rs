@@ -140,6 +140,9 @@ pub enum Notice {
         moved_to: Option<PathBuf>,
         reason: String,
     },
+    /// The library's database could not be read. It was moved aside, and
+    /// the library is being made again from the music files.
+    LibraryRemade { moved_to: PathBuf, reason: String },
 }
 
 /// Identifies a slot of the DSP chain for as long as the slot exists,

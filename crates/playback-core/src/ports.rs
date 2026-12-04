@@ -198,6 +198,16 @@ pub struct Expanded {
     pub done: bool,
 }
 
+/// The Library's database could not be read when the player started. It was
+/// moved out of the way and a new one made, which the Library fills from the
+/// files again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRemade {
+    /// Where the database that could not be read is now.
+    pub moved_to: PathBuf,
+    pub reason: String,
+}
+
 /// The Library's answer to a resolve request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {

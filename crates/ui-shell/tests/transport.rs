@@ -382,6 +382,25 @@ fn notice_is_worded_from_its_kind_subject_and_reason() {
     );
 }
 
+// nornheim: SOFT-80/AC4
+#[test]
+fn notice_of_the_library_made_again_says_so_with_the_reason() {
+    let rig = showing(playing());
+
+    rig.shell.apply(&Change::Notice(Notice::LibraryRemade {
+        moved_to: "/data/library.db.aside".into(),
+        reason: "file is not a database".into(),
+    }));
+
+    assert_eq!(
+        rig.control("Notice").accessible_value().as_deref(),
+        Some(
+            "The music library could not be read and is being made again from your files: \
+             file is not a database"
+        )
+    );
+}
+
 // nornheim: SOFT-30/AC5
 #[test]
 fn following_a_notice_about_a_track_opens_the_queue() {

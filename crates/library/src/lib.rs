@@ -1,12 +1,14 @@
 //! Library: turns files, folders and playlists into track references, reads
 //! tags and cover art through decoder plugins, and loads and saves playlists.
 //!
-//! Design: "Library Design" in Nornheim Architect.
+//! Design: "Library Design" and "Indexed Library Design" in Nornheim
+//! Architect.
 //!
 //! Everything that touches the disk runs on the Library's workers and is
 //! answered with an event; see [`service::Library`].
 
 pub mod cover;
+pub mod database;
 pub mod folder;
 pub mod metadata;
 pub mod natural;

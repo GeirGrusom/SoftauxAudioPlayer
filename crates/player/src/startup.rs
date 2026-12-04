@@ -40,6 +40,8 @@ pub struct Options {
     pub config: PathBuf,
     /// Where the player's own playlists are kept.
     pub playlists: PathBuf,
+    /// The file the library's database is.
+    pub library: PathBuf,
     /// Play to nobody, at a device's pace.
     pub no_sound: bool,
     /// Play to a device that keeps what it takes, for tests of the whole
@@ -173,6 +175,7 @@ pub fn start(
         let paths = options.plugins.clone();
         let config = options.config.clone();
         let playlists = options.playlists.clone();
+        let library_database = options.library.clone();
         let no_sound = options.no_sound;
         let recording = options.recording.take();
         let tag_params = params_from(&decoder_values);
@@ -222,6 +225,7 @@ pub fn start(
                 resolver::extensions_of(Arc::clone(&decoders)),
                 Arc::clone(&tags),
                 playlists,
+                library_database,
                 resolver::to_control_and_interface(answers, interface_events),
             ));
             let _ = started.send(Ok(Arc::clone(&library)));
