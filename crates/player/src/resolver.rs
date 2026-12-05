@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use softaux_library::database::writer::Report;
 use softaux_library::database::{Opened, Unreadable};
+use softaux_library::scan::Progress;
 use softaux_library::service::{EventSink, ExtensionSource, Library, LibraryEvent};
 use softaux_library::sources::Extensions;
 use softaux_playback_core::control::Message;
-use softaux_playback_core::ports::{Expanded, LibraryPort, LibraryRemade, Resolved};
-use softaux_playback_core::state::TrackRef;
+use softaux_playback_core::ports::{Expanded, FolderReport, LibraryPort, LibraryRemade, Resolved};
+use softaux_playback_core::state::{FolderStatus, Scan, TrackRef};
 use softaux_plugin_host::decoders::Decoders;
 
 /// The extensions the enabled decoders list, read when a folder is walked,
@@ -54,6 +55,20 @@ pub fn to_control_and_interface(
                 moved_to,
             })) => Message::LibraryRemade(LibraryRemade { moved_to, reason }),
             LibraryEvent::Database(_) => return,
+            LibraryEvent::MusicFolder { folder, available } => Message::MusicFolder(FolderReport {
+                folder,
+                status: if available {
+                    FolderStatus::Read
+                } else {
+                    FolderStatus::Missing
+                },
+                unwatched: None,
+            }),
+            LibraryEvent::Scan(progress) => Message::Scan(match progress {
+                Progress::Idle => Scan::Idle,
+                Progress::Walking => Scan::Walking,
+                Progress::Reading { read, left } => Scan::Reading { read, left },
+            }),
             other @ (LibraryEvent::FolderListed { .. }
             | LibraryEvent::Playlists { .. }
             | LibraryEvent::PlaylistLoaded { .. }
@@ -98,9 +113,11 @@ impl LibraryPort for LibraryAdapter {
         self.library.cancel(ticket);
     }
 
-    // The Library has no scan yet: it comes with SOFT-83, and until then
-    // the music folders are a setting that is kept and nothing more.
-    fn set_music_folders(&mut self, _folders: &[PathBuf]) {}
+    fn set_music_folders(&mut self, folders: &[PathBuf]) {
+        self.library.set_music_folders(folders.to_vec());
+    }
 
-    fn scan_music_folders(&mut self) {}
+    fn scan_music_folders(&mut self) {
+        self.library.scan_music_folders();
+    }
 }

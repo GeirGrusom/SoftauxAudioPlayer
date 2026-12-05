@@ -15,6 +15,7 @@ pub mod natural;
 pub mod playlist;
 pub mod reading;
 pub mod resolve;
+pub mod scan;
 pub mod service;
 pub mod source;
 pub mod sources;

@@ -6,7 +6,7 @@ use rusqlite::Connection;
 /// The layout this version of the player reads and writes. It is kept in
 /// the database's `user_version`, which is 0 in a file SQLite has only just
 /// made. Raise it with every change to [`TABLES`].
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// A file is an item of a source, found by the source, the container the
 /// item is in and its id there, all kept as the source gave them. For the
@@ -17,13 +17,28 @@ pub const VERSION: u32 = 3;
 /// A track is one piece of a file. One that could not be read has the
 /// reason in `failure` and nothing else, so that it is not read again while
 /// the player runs unless the file changes.
+///
+/// A root is a container the listener has named: a music folder. A file
+/// found under one belongs to it, and goes when the root does. A file with
+/// no root is one the queue or a playlist played from elsewhere.
 const TABLES: &str = "
+CREATE TABLE roots (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    container BLOB NOT NULL,
+    -- Whether the root could be listed when it was last looked at. What is
+    -- under one that could not is kept, and shown as not available.
+    available INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (source, container)
+) STRICT;
+
 CREATE TABLE files (
     id INTEGER PRIMARY KEY,
     source TEXT NOT NULL,
     container BLOB NOT NULL,
     item BLOB NOT NULL,
     stamp BLOB NOT NULL,
+    root INTEGER REFERENCES roots (id) ON DELETE CASCADE,
     -- Seconds since 1970, when something of the file was last read or asked
     -- for. The files asked for longest ago are the first to go.
     last_used INTEGER NOT NULL,
@@ -31,6 +46,7 @@ CREATE TABLE files (
 ) STRICT;
 
 CREATE INDEX files_by_last_use ON files (last_used);
+CREATE INDEX files_by_root ON files (root, container);
 
 CREATE TABLE tracks (
     id INTEGER PRIMARY KEY,

@@ -20,7 +20,7 @@ use std::time::Duration;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 
 use crate::metadata::{ReplayGain, TrackMetadata};
-use crate::source::{ItemKey, Stamp};
+use crate::source::{ContainerId, ItemKey, Stamp};
 
 pub use layout::VERSION as LAYOUT_VERSION;
 
@@ -38,6 +38,9 @@ const BESIDE: [&str; 2] = ["-wal", "-shm"];
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored {
     pub item: ItemKey,
+    /// The music folder the item was found under, when a scan found it.
+    /// `None` leaves the item with the root it has, if it has one.
+    pub root: Option<RootKey>,
     /// Which piece of the item; 0 for an item that is one piece.
     pub subsong: u32,
     /// The item's stamp when it was read. Kept as the source gave it and
@@ -47,6 +50,27 @@ pub struct Stored {
     pub outcome: Result<TrackMetadata, String>,
 }
 
+/// A container the listener has named, a music folder: its source and
+/// which container of the source it is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RootKey {
+    pub source: String,
+    pub container: ContainerId,
+}
+
+/// An item as the database knows it, for comparing with what a source
+/// lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The item's id in its container.
+    pub item: Vec<u8>,
+    pub stamp: Stamp,
+    /// Whether it belongs to a root.
+    pub rooted: bool,
+    /// Whether its first piece has been read, or has failed to be.
+    pub read: bool,
+}
+
 /// Something to write.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
@@ -54,6 +78,19 @@ pub enum Change {
     Read(Box<Stored>),
     /// What is kept of an item was asked for and used.
     Used(ItemKey),
+    /// These are the roots, all of them. A root that is not among them
+    /// goes, with every file under it.
+    Roots(Vec<RootKey>),
+    /// Whether a root could be listed.
+    Available(RootKey, bool),
+    /// An item known already was found under a root, and belongs to it
+    /// from now on.
+    Adopt(ItemKey, RootKey),
+    /// An item is no longer there.
+    Remove(ItemKey),
+    /// A container of a root is no longer there, and nor is anything that
+    /// was in it.
+    RemoveContainer(RootKey, ContainerId),
 }
 
 /// Why the database cannot be used. The Library then runs without it.
@@ -220,6 +257,46 @@ impl Database {
                         )?
                         .execute(params![item.source, item.container.0, item.item, now])?;
                 }
+                Change::Roots(roots) => set_roots(&transaction, roots)?,
+                Change::Available(root, available) => {
+                    transaction
+                        .prepare_cached(
+                            "UPDATE roots SET available = ?3 WHERE source = ?1 AND container = ?2",
+                        )?
+                        .execute(params![root.source, root.container.0, available])?;
+                }
+                Change::Adopt(item, root) => {
+                    transaction
+                        .prepare_cached(
+                            "UPDATE files
+                             SET root = (SELECT id FROM roots WHERE source = ?4 AND container = ?5)
+                             WHERE source = ?1 AND container = ?2 AND item = ?3",
+                        )?
+                        .execute(params![
+                            item.source,
+                            item.container.0,
+                            item.item,
+                            root.source,
+                            root.container.0
+                        ])?;
+                }
+                Change::Remove(item) => {
+                    transaction
+                        .prepare_cached(
+                            "DELETE FROM files
+                             WHERE source = ?1 AND container = ?2 AND item = ?3",
+                        )?
+                        .execute(params![item.source, item.container.0, item.item])?;
+                }
+                Change::RemoveContainer(root, container) => {
+                    transaction
+                        .prepare_cached(
+                            "DELETE FROM files
+                             WHERE container = ?3 AND root =
+                                (SELECT id FROM roots WHERE source = ?1 AND container = ?2)",
+                        )?
+                        .execute(params![root.source, root.container.0, container.0])?;
+                }
             }
         }
         transaction.commit()?;
@@ -237,12 +314,14 @@ impl Database {
         Ok(())
     }
 
-    /// Keeps the `bound` files used last and removes the rest, with what
-    /// was read of them.
+    /// Of the files that are under no root, keeps the `bound` used last and
+    /// removes the rest, with what was read of them. A file under a root is
+    /// in the library for as long as it is there, used or not.
     pub fn trim(&mut self, bound: usize) -> Result<(), DatabaseError> {
         self.connection.execute(
-            "DELETE FROM files WHERE id NOT IN (
-                SELECT id FROM files ORDER BY last_used DESC, id DESC LIMIT ?1
+            "DELETE FROM files WHERE root IS NULL AND id NOT IN (
+                SELECT id FROM files WHERE root IS NULL
+                ORDER BY last_used DESC, id DESC LIMIT ?1
             )",
             [i64::try_from(bound).unwrap_or(i64::MAX)],
         )?;
@@ -270,8 +349,37 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(aside)
 }
 
+/// Makes the roots these and no others. A root that is there already keeps
+/// its files; one that is left out loses them with itself.
+fn set_roots(transaction: &Transaction<'_>, roots: &[RootKey]) -> rusqlite::Result<()> {
+    let kept: Vec<(i64, String, Vec<u8>)> = transaction
+        .prepare_cached("SELECT id, source, container FROM roots")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, source, container) in &kept {
+        let named = roots
+            .iter()
+            .any(|root| root.source == *source && root.container.0 == *container);
+        if !named {
+            transaction
+                .prepare_cached("DELETE FROM roots WHERE id = ?1")?
+                .execute([id])?;
+        }
+    }
+    for root in roots {
+        transaction
+            .prepare_cached("INSERT OR IGNORE INTO roots (source, container) VALUES (?1, ?2)")?
+            .execute(params![root.source, root.container.0])?;
+    }
+    Ok(())
+}
+
 fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqlite::Result<()> {
     let key = &record.item;
+    // A root that is not there (it was taken away while the item was being
+    // read) finds no row, and the item is stored without one.
+    let root_source = record.root.as_ref().map(|root| root.source.as_str());
+    let root_container = record.root.as_ref().map(|root| root.container.0.as_slice());
     let known = transaction
         .prepare_cached(
             "SELECT id, stamp FROM files WHERE source = ?1 AND container = ?2 AND item = ?3",
@@ -290,22 +398,36 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                     .execute([file])?;
             }
             transaction
-                .prepare_cached("UPDATE files SET stamp = ?2, last_used = ?3 WHERE id = ?1")?
-                .execute(params![file, record.stamp.0, now])?;
+                .prepare_cached(
+                    "UPDATE files SET stamp = ?2, last_used = ?3,
+                        root = coalesce(
+                            (SELECT id FROM roots WHERE source = ?4 AND container = ?5), root)
+                     WHERE id = ?1",
+                )?
+                .execute(params![
+                    file,
+                    record.stamp.0,
+                    now,
+                    root_source,
+                    root_container
+                ])?;
             file
         }
         None => {
             transaction
                 .prepare_cached(
-                    "INSERT INTO files (source, container, item, stamp, last_used)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO files (source, container, item, stamp, last_used, root)
+                     VALUES (?1, ?2, ?3, ?4, ?5,
+                        (SELECT id FROM roots WHERE source = ?6 AND container = ?7))",
                 )?
                 .execute(params![
                     key.source,
                     key.container.0,
                     key.item,
                     record.stamp.0,
-                    now
+                    now,
+                    root_source,
+                    root_container
                 ])?;
             transaction.last_insert_rowid()
         }
@@ -402,14 +524,77 @@ impl Reader {
         Ok(layout::version(&self.connection)?)
     }
 
+    /// The items the database has in a container, whatever root they are
+    /// under, for comparing with what the source lists there.
+    pub fn items_in(
+        &self,
+        source: &str,
+        container: &ContainerId,
+    ) -> Result<Vec<Known>, DatabaseError> {
+        let known = self
+            .connection
+            .prepare_cached(
+                "SELECT item, stamp, root IS NOT NULL,
+                    EXISTS (SELECT 1 FROM tracks WHERE file = files.id AND subsong = 0)
+                 FROM files WHERE source = ?1 AND container = ?2",
+            )?
+            .query_map(params![source, container.0], |row| {
+                Ok(Known {
+                    item: row.get(0)?,
+                    stamp: Stamp(row.get(1)?),
+                    rooted: row.get(2)?,
+                    read: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(known)
+    }
+
+    /// The containers that hold files of a root.
+    pub fn containers_of(&self, root: &RootKey) -> Result<Vec<ContainerId>, DatabaseError> {
+        let containers = self
+            .connection
+            .prepare_cached(
+                "SELECT DISTINCT container FROM files WHERE root =
+                    (SELECT id FROM roots WHERE source = ?1 AND container = ?2)",
+            )?
+            .query_map(params![root.source, root.container.0], |row| {
+                Ok(ContainerId(row.get(0)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(containers)
+    }
+
+    /// The roots, each with whether it could be listed when it was last
+    /// looked at.
+    pub fn roots(&self) -> Result<Vec<(RootKey, bool)>, DatabaseError> {
+        let roots = self
+            .connection
+            .prepare_cached("SELECT source, container, available FROM roots ORDER BY id")?
+            .query_map([], |row| {
+                Ok((
+                    RootKey {
+                        source: row.get(0)?,
+                        container: ContainerId(row.get(1)?),
+                    },
+                    row.get(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(roots)
+    }
+
     /// What is kept of a piece of an item, with the item's stamp when it
     /// was read. `None` when it has not been read.
     pub fn stored(&self, item: &ItemKey, subsong: u32) -> Result<Option<Stored>, DatabaseError> {
         let row = self
             .connection
             .prepare_cached(
-                "SELECT tracks.id, files.stamp, tracks.*
+                "SELECT tracks.id, files.stamp,
+                        roots.source AS root_source, roots.container AS root_container,
+                        tracks.*
                  FROM files JOIN tracks ON tracks.file = files.id
+                    LEFT JOIN roots ON roots.id = files.root
                  WHERE files.source = ?1 AND files.container = ?2 AND files.item = ?3
                    AND tracks.subsong = ?4",
             )?
@@ -418,6 +603,13 @@ impl Reader {
                 |row| {
                     let id: i64 = row.get(0)?;
                     let stamp = Stamp(row.get("stamp")?);
+                    let root = match (row.get("root_source")?, row.get("root_container")?) {
+                        (Some(source), Some(container)) => Some(RootKey {
+                            source,
+                            container: ContainerId(container),
+                        }),
+                        _ => None,
+                    };
                     let outcome = match row.get::<_, Option<String>>("failure")? {
                         Some(failure) => Err(failure),
                         None => Ok(TrackMetadata {
@@ -450,11 +642,11 @@ impl Reader {
                             subsongs: row.get("subsongs")?,
                         }),
                     };
-                    Ok((id, stamp, outcome))
+                    Ok((id, stamp, root, outcome))
                 },
             )
             .optional()?;
-        let Some((id, stamp, mut outcome)) = row else {
+        let Some((id, stamp, root, mut outcome)) = row else {
             return Ok(None);
         };
         if let Ok(metadata) = &mut outcome {
@@ -468,6 +660,7 @@ impl Reader {
         }
         Ok(Some(Stored {
             item: item.clone(),
+            root,
             subsong,
             stamp,
             outcome,
@@ -502,6 +695,7 @@ pub(crate) mod tests {
     pub fn read(path: &str) -> Stored {
         Stored {
             item: item(path),
+            root: None,
             subsong: 0,
             stamp: stamp(),
             outcome: Ok(TrackMetadata {
@@ -621,6 +815,7 @@ pub(crate) mod tests {
     fn track_without_tags_is_read_back_with_every_field_unset() {
         let record = Stored {
             item: item("/music/untagged.flac"),
+            root: None,
             subsong: 0,
             stamp: Stamp(Vec::new()),
             outcome: Ok(TrackMetadata::default()),
@@ -634,6 +829,7 @@ pub(crate) mod tests {
     fn track_that_could_not_be_read_is_read_back_with_the_reason() {
         let record = Stored {
             item: item("/music/broken.flac"),
+            root: None,
             subsong: 0,
             stamp: stamp(),
             outcome: Err("the decoder took too long".into()),

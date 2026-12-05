@@ -175,11 +175,44 @@ impl Job {
     }
 }
 
+/// Something to do when no request is waiting.
+pub type Work = Box<dyn FnOnce() + Send>;
+
+/// What a worker does next.
+enum Next {
+    Job(Job),
+    Work(Work),
+}
+
 #[derive(Default)]
 struct Pending {
     /// One queue per priority, the highest first.
     queues: [VecDeque<Job>; 3],
+    /// What is done when the queues are empty, in the order it was given.
+    work: VecDeque<Work>,
     closed: bool,
+}
+
+/// Gives the tag readers something to do when no request is waiting: the
+/// scan's reading, which is behind everything else they do and is held to
+/// the same few files at a time.
+#[derive(Clone)]
+pub struct Idle {
+    shared: Arc<Shared>,
+}
+
+impl Idle {
+    /// Has `work` done by a tag reader when it has no request to answer.
+    /// Work given to a reader that has closed is dropped.
+    pub fn run(&self, work: Work) {
+        self.shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .work
+            .push_back(work);
+        self.shared.wake.notify_one();
+    }
 }
 
 type MetadataResult = Result<Arc<TrackMetadata>, String>;
@@ -229,6 +262,7 @@ impl Shared {
                 if let Some(writer) = &self.database {
                     writer.store(Stored {
                         item: local::item(&track.path),
+                        root: None,
                         subsong: track.subsong,
                         stamp: key.stamp(),
                         outcome: read.clone().map(|metadata| (*metadata).clone()),
@@ -332,14 +366,17 @@ impl Shared {
 
     /// The next request to carry out, waiting for one if there is none.
     /// `None` when the reader is closing.
-    fn next(&self) -> Option<Job> {
+    fn next(&self) -> Option<Next> {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if pending.closed {
                 return None;
             }
             if let Some(job) = pending.queues.iter_mut().find_map(VecDeque::pop_front) {
-                return Some(job);
+                return Some(Next::Job(job));
+            }
+            if let Some(work) = pending.work.pop_front() {
+                return Some(Next::Work(work));
             }
             pending = self
                 .wake
@@ -384,14 +421,24 @@ impl Reader {
                     .name(format!("library-tags-{number}"))
                     .spawn(move || {
                         let mut connection = None;
-                        while let Some(job) = shared.next() {
-                            shared.carry_out(job, &mut connection);
+                        while let Some(next) = shared.next() {
+                            match next {
+                                Next::Job(job) => shared.carry_out(job, &mut connection),
+                                Next::Work(work) => work(),
+                            }
                         }
                     })
                     .ok()
             })
             .collect();
         Self { shared, workers }
+    }
+
+    /// A way of giving the readers work for when they have no request.
+    pub fn idle(&self) -> Idle {
+        Idle {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     fn enqueue(&self, job: Job, priority: Priority) {
@@ -699,6 +746,30 @@ mod tests {
 
         let titles: Vec<_> = (0..4).map(|_| Rig::title(&rig.next()).unwrap()).collect();
         assert_eq!(titles, ["first", "playing", "row", "rest"]);
+    }
+
+    // nornheim: SOFT-83/AC7
+    #[test]
+    fn request_made_after_idle_work_was_given_is_carried_out_before_the_work_is_done() {
+        let rig = rig();
+        let started = rig.hold();
+        rig.reader
+            .request_metadata(0, rig.track("busy"), Priority::Visible);
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (done, files_read_before_the_work) = mpsc::channel();
+        let tags = Arc::clone(&rig.tags);
+        rig.reader.idle().run(Box::new(move || {
+            let _ = done.send(tags.reads.lock().unwrap().len());
+        }));
+        rig.reader
+            .request_metadata(1, rig.track("row"), Priority::Background);
+
+        rig.release();
+
+        assert_eq!(
+            files_read_before_the_work.recv_timeout(Duration::from_secs(10)),
+            Ok(2)
+        );
     }
 
     // nornheim: SOFT-25/AC10
@@ -1047,6 +1118,7 @@ mod tests {
         let record = |name: &str| {
             database::Change::Read(Box::new(Stored {
                 item: local::item(&kept.track(name).path),
+                root: None,
                 subsong: 0,
                 stamp: stamp(name),
                 outcome: Ok(TrackMetadata::default()),
@@ -1105,6 +1177,7 @@ mod tests {
             let (mut database, _) = database::Database::open(&kept.database()).unwrap();
             let stored = Stored {
                 item,
+                root: None,
                 subsong: 0,
                 stamp,
                 outcome: Ok(TrackMetadata {

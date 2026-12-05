@@ -130,6 +130,11 @@ impl Writer {
         self.send(Change::Used(item));
     }
 
+    /// Sends a change to be written.
+    pub fn change(&self, change: Change) {
+        self.send(change);
+    }
+
     fn send(&self, change: Change) {
         let _ = self.sender.send(Message::Change(change));
     }

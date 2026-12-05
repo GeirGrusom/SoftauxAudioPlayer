@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -18,6 +18,8 @@ use crate::metadata::TrackMetadata;
 use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
 use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
 use crate::resolve::{self, Unplayable};
+use crate::scan::{Progress, SETTLE, ScanEvent, Scanner, Trust};
+use crate::source::local::{self, LocalSource};
 use crate::sources::{self, Extensions};
 use crate::tags::TagSource;
 use crate::track::TrackRef;
@@ -78,6 +80,13 @@ pub enum LibraryEvent {
     /// database the Library reads tags from the files as they are asked
     /// for, and keeps them in memory only.
     Database(Report),
+    /// A music folder was looked at, and whether it could be read. What
+    /// was found in one that could not is kept as it was. Sent of the
+    /// Library's own accord.
+    MusicFolder { folder: PathBuf, available: bool },
+    /// What the scan of the music folders is doing. Sent of the Library's
+    /// own accord.
+    Scan(Progress),
 }
 
 /// Where the Library's answers go. Called on the Library's workers.
@@ -85,6 +94,13 @@ pub type EventSink = Arc<dyn Fn(LibraryEvent) + Send + Sync>;
 
 /// Gives the extensions the enabled decoders list, as they are now.
 pub type ExtensionSource = Arc<dyn Fn() -> Extensions + Send + Sync>;
+
+enum ScanRequest {
+    /// These are the music folders, all of them.
+    Folders(Vec<PathBuf>),
+    /// Look through the music folders again.
+    Again,
+}
 
 enum WalkRequest {
     Expand {
@@ -176,6 +192,7 @@ pub struct Library {
     /// Set while the request being walked is cancelled.
     stop_current: Arc<(Mutex<Option<u64>>, AtomicBool)>,
     reader: Reader,
+    scans: Sender<ScanRequest>,
 }
 
 impl Library {
@@ -203,7 +220,7 @@ impl Library {
         let reader = {
             let events = Arc::clone(&events);
             Reader::start(
-                tags,
+                Arc::clone(&tags),
                 move |event| {
                     events(match event {
                         ReadEvent::Metadata {
@@ -230,9 +247,59 @@ impl Library {
                 },
                 WORKERS,
                 METADATA_CACHED,
-                Some(database),
+                Some(Arc::clone(&database)),
             )
         };
+        let (scans, scan_inbox) = mpsc::channel::<ScanRequest>();
+        {
+            let events = Arc::clone(&events);
+            let mut scanner = Scanner::new(
+                Arc::new(LocalSource::new(Arc::clone(&tags), Arc::clone(&extensions))),
+                database,
+                Arc::new(reader.idle()),
+                Arc::new(move |event| {
+                    events(match event {
+                        ScanEvent::Root { root, available } => LibraryEvent::MusicFolder {
+                            folder: local::folder(&root.container),
+                            available,
+                        },
+                        ScanEvent::Progress(progress) => LibraryEvent::Scan(progress),
+                    });
+                }),
+            );
+            // Ends when the Library, and with it the sender, is dropped.
+            let _scanner = thread::Builder::new()
+                .name("library-scan".into())
+                .spawn(move || {
+                    loop {
+                        // While something is waiting to be looked at
+                        // again, a request is waited for no longer than
+                        // that takes.
+                        let request = if scanner.has_unsettled() {
+                            match scan_inbox.recv_timeout(SETTLE) {
+                                Ok(request) => Some(request),
+                                Err(RecvTimeoutError::Timeout) => None,
+                                Err(RecvTimeoutError::Disconnected) => return,
+                            }
+                        } else {
+                            match scan_inbox.recv() {
+                                Ok(request) => Some(request),
+                                Err(_) => return,
+                            }
+                        };
+                        match request {
+                            Some(ScanRequest::Folders(folders)) => scanner.set_roots(
+                                folders
+                                    .iter()
+                                    .map(|folder| local::container(folder))
+                                    .collect(),
+                            ),
+                            Some(ScanRequest::Again) => scanner.scan_all(Trust::Settled),
+                            None => scanner.look_again(),
+                        }
+                    }
+                });
+        }
         let (walks, walk_inbox) = mpsc::channel::<WalkRequest>();
         let (resolves, resolve_inbox) = mpsc::channel::<(u64, TrackRef)>();
         let cancelled = Arc::new(Mutex::new(HashSet::new()));
@@ -309,7 +376,23 @@ impl Library {
             cancelled,
             stop_current,
             reader,
+            scans,
         }
+    }
+
+    /// Makes these the listener's music folders, all of them. A folder that
+    /// was not one before is scanned, and what was found in one that is no
+    /// longer one leaves the library. Answered, as the scan goes, with
+    /// [`LibraryEvent::MusicFolder`] and [`LibraryEvent::Scan`].
+    pub fn set_music_folders(&self, folders: Vec<PathBuf>) {
+        let _ = self.scans.send(ScanRequest::Folders(folders));
+    }
+
+    /// Asks for the music folders to be looked through again. What is new
+    /// or has changed is read once a second look finds it the same, since
+    /// it may be in the middle of being written.
+    pub fn scan_music_folders(&self) {
+        let _ = self.scans.send(ScanRequest::Again);
     }
 
     /// Asks for the tracks in files and folders. Answered with one or more
@@ -801,5 +884,73 @@ mod tests {
             panic!("the answer was not metadata");
         };
         assert_eq!(result.unwrap().title.as_deref(), Some("Untitled"));
+    }
+
+    /// Waits for the scan to say that it is idle, and gives what the
+    /// Library said about music folders until then.
+    fn until_idle(events: &Receiver<LibraryEvent>) -> Vec<(PathBuf, bool)> {
+        let mut folders = Vec::new();
+        loop {
+            match next(events) {
+                LibraryEvent::Scan(Progress::Idle) => return folders,
+                LibraryEvent::MusicFolder { folder, available } => {
+                    folders.push((folder, available));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn title_stored(database: &std::path::Path, file: &std::path::Path) -> Option<String> {
+        crate::database::Reader::open(database)
+            .unwrap()
+            .stored(&local::item(file), 0)
+            .unwrap()
+            .and_then(|stored| stored.outcome.ok())
+            .and_then(|metadata| metadata.title)
+    }
+
+    // nornheim: SOFT-83/AC1
+    #[test]
+    fn file_in_a_music_folder_is_in_the_database_with_its_tags_once_the_scan_is_idle() {
+        let folder = TempDir::new().unwrap();
+        let directory = music(2);
+        let database = folder.path().join("library.db");
+        let (library, events) = library_with_database(&database);
+
+        library.set_music_folders(vec![directory.path().to_owned()]);
+        until_idle(&events);
+
+        // The reading is done when the scan is idle; the writing follows.
+        drop(library);
+        let title = (0..100).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            title_stored(&database, &directory.path().join("1.flac"))
+        });
+        assert_eq!(title.as_deref(), Some("Untitled"));
+    }
+
+    // nornheim: SOFT-83/AC5
+    #[test]
+    fn music_folder_that_is_there_is_answered_for_as_available() {
+        let folder = TempDir::new().unwrap();
+        let directory = music(1);
+        let (library, events) = library_with_database(&folder.path().join("library.db"));
+
+        library.set_music_folders(vec![directory.path().to_owned()]);
+
+        assert_eq!(until_idle(&events), [(directory.path().to_owned(), true)]);
+    }
+
+    // nornheim: SOFT-83/AC5
+    #[test]
+    fn music_folder_that_is_not_there_is_answered_for_as_not_available() {
+        let folder = TempDir::new().unwrap();
+        let gone = folder.path().join("not plugged in");
+        let (library, events) = library_with_database(&folder.path().join("library.db"));
+
+        library.set_music_folders(vec![gone.clone()]);
+
+        assert_eq!(until_idle(&events), [(gone, false)]);
     }
 }
