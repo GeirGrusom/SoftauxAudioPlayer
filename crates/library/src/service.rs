@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::cover::CoverImage;
+use crate::database::search::Hit;
 use crate::database::views::{
-    AlbumKey, AlbumRow, Albums, ArtistRow, GenreRow, Page, Range, TracksOf,
+    AlbumKey, AlbumRow, Albums, ArtistRow, GenreRow, Page, Range, TrackRow, TracksOf,
 };
 use crate::database::writer::{Report, Writer};
 use crate::database::{self, DatabaseError};
@@ -118,6 +119,9 @@ pub enum View {
     /// The tracks of an album.
     Tracks(AlbumKey),
     Genres,
+    /// What a search for this text finds: artists, albums and tracks as
+    /// one list, what was most likely meant first.
+    Search(String),
 }
 
 /// A track of the library as a view shows it.
@@ -138,6 +142,15 @@ pub enum ViewRows {
     Albums(Page<AlbumRow>),
     Tracks(Page<LibraryTrack>),
     Genres(Page<GenreRow>),
+    Found(Page<Found>),
+}
+
+/// Something a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Artist(ArtistRow),
+    Album(AlbumRow),
+    Track(LibraryTrack),
 }
 
 enum Question {
@@ -161,6 +174,29 @@ fn local_track(item: &crate::source::ItemKey, subsong: u32) -> Option<TrackRef> 
     })
 }
 
+fn library_track(row: TrackRow) -> Option<LibraryTrack> {
+    Some(LibraryTrack {
+        track: local_track(&row.item, row.subsong)?,
+        title: row.title,
+        artist: row.artist,
+        track_number: row.track_number,
+        disc_number: row.disc_number,
+        duration: row.duration,
+    })
+}
+
+/// Whether a question is a search. A search that another has been asked
+/// after is not answered: whoever asked has typed on.
+fn is_search(question: &Question) -> bool {
+    matches!(
+        question,
+        Question::View {
+            view: View::Search(_),
+            ..
+        }
+    )
+}
+
 fn answer(reader: &database::Reader, question: Question) -> LibraryEvent {
     let text = |error: DatabaseError| error.to_string();
     match question {
@@ -177,18 +213,19 @@ fn answer(reader: &database::Reader, question: Question) -> LibraryEvent {
                 View::Tracks(album) => reader.tracks(&album, range).map(|page| {
                     ViewRows::Tracks(Page {
                         total: page.total,
+                        rows: page.rows.into_iter().filter_map(library_track).collect(),
+                    })
+                }),
+                View::Search(text) => reader.search(&text, range).map(|page| {
+                    ViewRows::Found(Page {
+                        total: page.total,
                         rows: page
                             .rows
                             .into_iter()
-                            .filter_map(|row| {
-                                Some(LibraryTrack {
-                                    track: local_track(&row.item, row.subsong)?,
-                                    title: row.title,
-                                    artist: row.artist,
-                                    track_number: row.track_number,
-                                    disc_number: row.disc_number,
-                                    duration: row.duration,
-                                })
+                            .filter_map(|hit| match hit {
+                                Hit::Artist(artist) => Some(Found::Artist(artist)),
+                                Hit::Album(album) => Some(Found::Album(album)),
+                                Hit::Track(track) => library_track(track).map(Found::Track),
                             })
                             .collect(),
                     })
@@ -371,7 +408,21 @@ impl Library {
                     // question that could not be asked: the database may
                     // have been made anew.
                     let mut connection: Option<database::Reader> = None;
-                    for question in question_inbox {
+                    let mut waiting = std::collections::VecDeque::new();
+                    loop {
+                        if waiting.is_empty() {
+                            match question_inbox.recv() {
+                                Ok(question) => waiting.push_back(question),
+                                Err(_) => return,
+                            }
+                        }
+                        waiting.extend(question_inbox.try_iter());
+                        let Some(question) = waiting.pop_front() else {
+                            continue;
+                        };
+                        if is_search(&question) && waiting.iter().any(is_search) {
+                            continue;
+                        }
                         if connection.is_none() {
                             // Not before the writer has made the database.
                             database.flush();
@@ -1317,5 +1368,32 @@ mod tests {
             title_stored(&database, &directory.path().join("0.flac"))
         });
         assert_eq!(title.as_deref(), Some("Untitled"));
+    }
+
+    // nornheim: SOFT-86/AC10
+    #[test]
+    fn search_is_answered_with_what_it_finds_among_the_scanned_files() {
+        let (_folder, directory, library, events) = scanned(1);
+
+        library.view(3, View::Search("untit".into()), Range::first(10));
+
+        let LibraryEvent::View {
+            result: Ok(ViewRows::Found(page)),
+            ..
+        } = answer_to(&events, 3)
+        else {
+            panic!("the answer was not what a search finds");
+        };
+        assert_eq!(
+            page.rows,
+            [Found::Track(LibraryTrack {
+                track: TrackRef::file(directory.path().join("0.flac")),
+                title: Some("Untitled".into()),
+                artist: None,
+                track_number: None,
+                disc_number: None,
+                duration: None,
+            })]
+        );
     }
 }

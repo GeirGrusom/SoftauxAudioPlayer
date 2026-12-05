@@ -116,7 +116,7 @@ pub enum TracksOf {
 
 /// Artists and albums in the order they are shown: by name, with the tracks
 /// that name no artist, and those that name no album, after the rest.
-const ALBUM_ORDER: &str = "filed_under = '', filed_under, album_folded IS NULL, min(date) IS NULL, \
+const ALBUM_ORDER: &str = "filed_sort, filed_under, album_folded IS NULL, min(date) IS NULL, \
                            min(date), album_folded";
 
 /// Tracks in the order an album plays: by disc, then by track number, then
@@ -127,7 +127,7 @@ const TRACK_ORDER: &str = "disc_number IS NULL, disc_number, track_number IS NUL
 impl Reader {
     /// The name an artist is shown under: of the names that fold to the
     /// key, the one most tracks have.
-    fn artist_name(&self, key: &str) -> Result<ArtistName, DatabaseError> {
+    pub(super) fn artist_name(&self, key: &str) -> Result<ArtistName, DatabaseError> {
         if key.is_empty() {
             return Ok(ArtistName::Unknown);
         }
@@ -169,7 +169,7 @@ impl Reader {
             .prepare_cached(
                 "SELECT filed_under, count(DISTINCT album_folded) FROM tracks
                  WHERE filed_under IS NOT NULL
-                 GROUP BY filed_under ORDER BY filed_under = '', filed_under
+                 GROUP BY filed_sort, filed_under ORDER BY filed_sort, filed_under
                  LIMIT ?1 OFFSET ?2",
             )?
             .query_map(params![range.limit, range.offset as i64], |row| {
@@ -221,25 +221,36 @@ impl Reader {
         let rows = keys
             .into_iter()
             .map(|(artist, album, date, tracks)| {
-                let title: Option<String> = self
-                    .connection
-                    .prepare_cached(
-                        "SELECT album FROM tracks
-                         WHERE filed_under = ?1 AND album_folded = ?2
-                         GROUP BY album ORDER BY count(*) DESC, album LIMIT 1",
-                    )?
-                    .query_row(params![artist, album], |row| row.get(0))
-                    .optional()?;
-                Ok(AlbumRow {
-                    artist: self.artist_name(&artist)?,
-                    key: AlbumKey { artist, album },
-                    title,
-                    date,
-                    tracks,
-                })
+                self.album_row(AlbumKey { artist, album }, date, tracks)
             })
             .collect::<Result<_, DatabaseError>>()?;
         Ok(Page { rows, total })
+    }
+
+    /// An album as a row: with the title most of its tracks spell it with,
+    /// and the name of the artist it is listed under.
+    pub(super) fn album_row(
+        &self,
+        key: AlbumKey,
+        date: Option<String>,
+        tracks: u32,
+    ) -> Result<AlbumRow, DatabaseError> {
+        let title: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT album FROM tracks
+                 WHERE filed_under = ?1 AND album_folded = ?2
+                 GROUP BY album ORDER BY count(*) DESC, album LIMIT 1",
+            )?
+            .query_row(params![key.artist, key.album], |row| row.get(0))
+            .optional()?;
+        Ok(AlbumRow {
+            artist: self.artist_name(&key.artist)?,
+            key,
+            title,
+            date,
+            tracks,
+        })
     }
 
     /// The tracks of an album, in the order it plays.
@@ -353,7 +364,7 @@ impl Reader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use tempfile::TempDir;
@@ -367,7 +378,7 @@ mod tests {
     /// A track to put in a library: where its file is, and its tags as
     /// "key=value" with the keys artist, by (the album artist), album,
     /// title, track, disc, date and genre.
-    fn track(path: &str, tags: &[&str]) -> Stored {
+    pub fn track(path: &str, tags: &[&str]) -> Stored {
         let mut metadata = TrackMetadata::default();
         for tag in tags {
             let (key, value) = tag.split_once('=').unwrap();
@@ -400,14 +411,14 @@ mod tests {
         }
     }
 
-    struct Library {
+    pub struct Library {
         _folder: TempDir,
-        database: Database,
-        reader: Reader,
+        pub database: Database,
+        pub reader: Reader,
     }
 
     /// A library of these tracks, all under the music folder "/music".
-    fn library(tracks: &[Stored]) -> Library {
+    pub fn library(tracks: &[Stored]) -> Library {
         let folder = TempDir::new().unwrap();
         let path = folder.path().join("library.db");
         let (mut database, _) = Database::open(&path).unwrap();
@@ -423,7 +434,7 @@ mod tests {
     }
 
     impl Library {
-        fn add(&mut self, tracks: &[Stored]) {
+        pub fn add(&mut self, tracks: &[Stored]) {
             let changes: Vec<Change> = tracks
                 .iter()
                 .cloned()
@@ -472,7 +483,7 @@ mod tests {
         }
     }
 
-    fn name(artist: &ArtistName) -> String {
+    pub fn name(artist: &ArtistName) -> String {
         match artist {
             ArtistName::Named(name) => name.clone(),
             ArtistName::Various => "(various)".to_owned(),
@@ -604,14 +615,50 @@ mod tests {
 
     // nornheim: SOFT-85/AC5
     #[test]
-    fn artists_whose_names_differ_in_case_and_accents_are_one_in_the_spelling_most_tracks_have() {
+    fn artists_whose_names_differ_in_case_are_one_in_the_spelling_most_tracks_have() {
         let library = library(&[
             track("/music/a/1.flac", &["artist=Björk", "album=Homogenic"]),
             track("/music/a/2.flac", &["artist=Björk", "album=Homogenic"]),
-            track("/music/b/1.flac", &["artist=BJORK", "album=Post"]),
+            track("/music/b/1.flac", &["artist=BJÖRK", "album=Post"]),
         ]);
 
         assert_eq!(library.artists(), ["Björk (2)"]);
+    }
+
+    // nornheim: SOFT-85/AC5
+    #[test]
+    fn artists_whose_names_differ_in_a_letter_or_its_mark_are_each_an_artist() {
+        let library = library(&[
+            track("/music/a/1.flac", &["artist=Röyksopp", "album=Senior"]),
+            track("/music/b/1.flac", &["artist=Røyksopp", "album=Junior"]),
+            track("/music/c/1.flac", &["artist=Royksopp", "album=Melody A.M."]),
+        ]);
+
+        assert_eq!(
+            library.artists(),
+            ["Royksopp (1)", "Röyksopp (1)", "Røyksopp (1)"]
+        );
+    }
+
+    // nornheim: SOFT-85/AC5
+    #[test]
+    fn artist_whose_name_begins_with_a_marked_letter_is_in_order_among_those_with_the_plain_one() {
+        let library = library(&[
+            track("/music/a/1.flac", &["artist=Zoot Woman"]),
+            track("/music/b/1.flac", &["artist=Ólafur Arnalds"]),
+            track("/music/c/1.flac", &["artist=Nils Frahm"]),
+            track("/music/d/1.flac", &["artist=Pan Sonic"]),
+        ]);
+
+        assert_eq!(
+            library.artists(),
+            [
+                "Nils Frahm (0)",
+                "Ólafur Arnalds (0)",
+                "Pan Sonic (0)",
+                "Zoot Woman (0)"
+            ]
+        );
     }
 
     // nornheim: SOFT-85/AC5

@@ -2,7 +2,7 @@
 // and genre. A list at a time: the artists, an artist's albums, an album's
 // tracks.
 
-import { ListView, Palette } from "std-widgets.slint";
+import { LineEdit, ListView, Palette } from "std-widgets.slint";
 import { ToolButton } from "common.slint";
 
 // What a row of the library is.
@@ -53,6 +53,10 @@ export global LibraryView {
     in property <LibraryName> heading-name;
     in property <string> heading;
     in property <bool> opened;
+    // What the listener has typed to search for. While there is any, the
+    // list is what the search finds.
+    in-out property <string> search-text;
+    in property <bool> searching;
     in-out property <int> selected: -1;
     // Why there is no library to show, when there is none.
     in property <string> problem;
@@ -66,6 +70,8 @@ export global LibraryView {
 
     // Starts from one of the lists.
     callback show(string);
+    // The listener typed in the search field.
+    callback search(string);
     // Opens the artist, album or genre in this row.
     callback open(int);
     callback up();
@@ -102,7 +108,7 @@ export global LibraryView {
 
 component TabButton inherits ToolButton {
     in property <string> tab;
-    checked: LibraryView.tab == tab && !LibraryView.opened;
+    checked: LibraryView.tab == tab && !LibraryView.opened && !LibraryView.searching;
     clicked => {
         LibraryView.show(tab);
     }
@@ -139,6 +145,16 @@ export component LibraryPane inherits Rectangle {
                 tab: "genres";
                 label: @tr("Genres");
                 text: @tr("Genres");
+            }
+
+            LineEdit {
+                width: 240px;
+                placeholder-text: @tr("Search the library");
+                accessible-label: @tr("Search the library");
+                text <=> LibraryView.search-text;
+                edited(text) => {
+                    LibraryView.search(text);
+                }
             }
 
             Text {

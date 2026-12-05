@@ -86,6 +86,7 @@ impl Writer {
                     // Once for each run of the player: see `forget_failures`.
                     database.forget_failures()?;
                     database.trim(files_kept)?;
+                    database.mend_search()?;
                     Ok((database, opened))
                 });
                 let mut database = match tidied {

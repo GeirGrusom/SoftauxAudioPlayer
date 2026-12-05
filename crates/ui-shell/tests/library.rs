@@ -9,7 +9,7 @@ use softaux_library::TrackRef;
 use softaux_library::database::views::{
     AlbumKey, AlbumRow, Albums, ArtistName, ArtistRow, GenreRow, Page, Range, TracksOf,
 };
-use softaux_library::service::{LibraryEvent, LibraryTrack, View, ViewRows};
+use softaux_library::service::{Found, LibraryEvent, LibraryTrack, View, ViewRows};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{Change, FolderStatus, MusicFolder, Scan, State};
 use softaux_ui_shell::shell::library::PAGE;
@@ -619,6 +619,184 @@ fn library_pane_shows_why_the_library_is_not_available() {
     assert_eq!(
         rig.control("Library problem").accessible_value().as_deref(),
         Some("The library is not available: the library has no database")
+    );
+}
+
+// Search
+
+fn found(rows: Vec<Found>) -> ViewRows {
+    ViewRows::Found(Page {
+        total: rows.len() as u64,
+        rows,
+    })
+}
+
+fn one_track(number: u64) -> LibraryTrack {
+    LibraryTrack {
+        track: track(number),
+        title: Some(format!("Track {number}")),
+        artist: Some("Björk".into()),
+        track_number: Some(number as u32),
+        disc_number: None,
+        duration: None,
+    }
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn typing_in_the_search_field_asks_for_what_the_text_finds() {
+    let rig = showing_artists();
+
+    library_view(&rig).invoke_search("bjork".into());
+
+    assert_eq!(
+        views_asked(&rig).last(),
+        Some(&(View::Search("bjork".into()), first_page()))
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn what_a_search_finds_is_listed_as_the_artists_albums_and_tracks_it_is() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("bjork".into());
+
+    answer(
+        &rig,
+        found(vec![
+            Found::Artist(artist("Björk", 2)),
+            Found::Album(album("Björk", "Homogenic")),
+            Found::Track(one_track(3)),
+        ]),
+    );
+
+    let kinds: Vec<ui::LibraryRowKind> = library_view(&rig)
+        .get_rows()
+        .iter()
+        .map(|row| row.kind)
+        .collect();
+    assert_eq!(
+        (titles(&rig), kinds),
+        (
+            vec![
+                "Björk".to_owned(),
+                "Homogenic".to_owned(),
+                "Track 3".to_owned()
+            ],
+            vec![
+                ui::LibraryRowKind::Artist,
+                ui::LibraryRowKind::Album,
+                ui::LibraryRowKind::Track
+            ]
+        )
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn typing_on_asks_for_what_the_longer_text_finds() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("bj".into());
+
+    library_view(&rig).invoke_search("bjo".into());
+
+    assert_eq!(
+        views_asked(&rig).last(),
+        Some(&(View::Search("bjo".into()), first_page()))
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn answer_to_a_search_that_has_been_typed_past_is_not_shown() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("bj".into());
+    let stale = rig.last_ticket(|request| match request {
+        Request::View(ticket, ..) => Some(*ticket),
+        _ => None,
+    });
+    library_view(&rig).invoke_search("low".into());
+
+    rig.shell.library_event(LibraryEvent::View {
+        ticket: stale,
+        result: Ok(found(vec![Found::Artist(artist("Björk", 2))])),
+    });
+
+    assert_eq!(titles(&rig), Vec::<String>::new());
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn emptying_the_search_field_asks_again_for_the_list_that_was_there() {
+    let rig = showing_albums();
+    library_view(&rig).invoke_search("low".into());
+
+    library_view(&rig).invoke_search("".into());
+
+    assert_eq!(
+        views_asked(&rig).last(),
+        Some(&(View::Albums(Albums::Of("björk".into())), first_page()))
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn album_found_by_a_search_is_opened_to_its_tracks() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("homo".into());
+    answer(&rig, found(vec![Found::Album(album("Björk", "Homogenic"))]));
+
+    library_view(&rig).invoke_open(0);
+
+    assert_eq!(
+        views_asked(&rig).last(),
+        Some(&(View::Tracks(album_key("Björk", "Homogenic")), first_page()))
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn going_back_from_what_was_opened_from_a_search_asks_for_the_search_again() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("homo".into());
+    answer(&rig, found(vec![Found::Album(album("Björk", "Homogenic"))]));
+    library_view(&rig).invoke_open(0);
+
+    library_view(&rig).invoke_up();
+
+    assert_eq!(
+        views_asked(&rig).last(),
+        Some(&(View::Search("homo".into()), first_page()))
+    );
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn track_found_by_a_search_is_played_when_it_is_picked_to_play() {
+    let rig = showing_artists();
+    library_view(&rig).invoke_search("track".into());
+    answer(&rig, found(vec![Found::Track(one_track(3))]));
+
+    library_view(&rig).invoke_play(0);
+
+    assert_eq!(rig.commands(), [Command::PlayTracks(vec![track(3)])]);
+}
+
+// nornheim: SOFT-86/AC10
+#[test]
+fn choosing_a_tab_ends_the_search_and_empties_the_field() {
+    let rig = showing_artists();
+    library_view(&rig).set_search_text("low".into());
+    library_view(&rig).invoke_search("low".into());
+
+    library_view(&rig).invoke_show("genres".into());
+
+    assert_eq!(
+        (
+            library_view(&rig).get_search_text().to_string(),
+            views_asked(&rig).last().cloned()
+        ),
+        (String::new(), Some((View::Genres, first_page())))
     );
 }
 

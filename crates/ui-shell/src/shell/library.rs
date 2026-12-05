@@ -13,7 +13,7 @@ use softaux_library::TrackRef;
 use softaux_library::database::views::{
     AlbumKey, AlbumRow, Albums, ArtistName, ArtistRow, GenreRow, Range, TracksOf,
 };
-use softaux_library::service::{LibraryTrack, View, ViewRows};
+use softaux_library::service::{Found, LibraryTrack, View, ViewRows};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::Scan;
 
@@ -149,6 +149,11 @@ pub(super) struct Library {
     /// What has been opened from it, one inside the other, each with the
     /// name it is shown under.
     opened: Vec<(View, ui::LibraryName, String)>,
+    /// What is searched for, while the search field has text. What it
+    /// finds is then shown in the place of the list the view starts from.
+    search: Option<String>,
+    /// What was opened when the search began, to go back to when it ends.
+    opened_before: Vec<(View, ui::LibraryName, String)>,
     /// The pages asked for and not answered yet, by ticket.
     awaited: HashMap<u64, usize>,
     /// The rows the list shows, first and last.
@@ -162,6 +167,8 @@ impl Default for Library {
         Self {
             tab: View::Artists,
             opened: Vec::new(),
+            search: None,
+            opened_before: Vec::new(),
             awaited: HashMap::new(),
             visible: (0, 0),
             wanted: HashMap::new(),
@@ -171,9 +178,11 @@ impl Default for Library {
 
 impl Library {
     fn view(&self) -> View {
-        self.opened
-            .last()
-            .map_or_else(|| self.tab.clone(), |(view, ..)| view.clone())
+        match (self.opened.last(), &self.search) {
+            (Some((view, ..)), _) => view.clone(),
+            (None, Some(text)) => View::Search(text.clone()),
+            (None, None) => self.tab.clone(),
+        }
     }
 }
 
@@ -312,7 +321,7 @@ impl Inner {
                 match library.tab {
                     View::Albums(_) => "albums",
                     View::Genres => "genres",
-                    View::Artists | View::Tracks(_) => "artists",
+                    View::Artists | View::Tracks(_) | View::Search(_) => "artists",
                 }
                 .into(),
             );
@@ -322,6 +331,10 @@ impl Inner {
                 .map(|(_, name, heading)| (*name, heading.clone()))
                 .unwrap_or_default();
             view.set_opened(!library.opened.is_empty());
+            view.set_searching(library.search.is_some());
+            if library.search.is_none() {
+                view.set_search_text("".into());
+            }
             view.set_heading_name(name);
             view.set_heading(heading.into());
             view.set_selected(-1);
@@ -349,6 +362,17 @@ impl Inner {
             Ok(ViewRows::Tracks(rows)) => {
                 (rows.rows.into_iter().map(track_entry).collect(), rows.total)
             }
+            Ok(ViewRows::Found(rows)) => (
+                rows.rows
+                    .into_iter()
+                    .map(|found| match found {
+                        Found::Artist(artist) => artist_entry(artist),
+                        Found::Album(album) => album_entry(album),
+                        Found::Track(track) => track_entry(track),
+                    })
+                    .collect(),
+                rows.total,
+            ),
             Err(problem) => {
                 self.library_rows.clear();
                 if let Some(window) = self.window() {
@@ -461,6 +485,38 @@ impl Inner {
                         _ => View::Artists,
                     };
                     library.opened.clear();
+                    library.opened_before.clear();
+                    library.search = None;
+                }
+                inner.show_library_list();
+            }
+        });
+        view.on_search({
+            let inner = Rc::clone(self);
+            move |text| {
+                {
+                    let mut library = inner.library_view.borrow_mut();
+                    let text = text.trim();
+                    match (text.is_empty(), library.search.is_some()) {
+                        // Nothing was searched for, and nothing is.
+                        (true, false) => return,
+                        // The search is over: back to what was there.
+                        (true, true) => {
+                            library.search = None;
+                            library.opened = std::mem::take(&mut library.opened_before);
+                        }
+                        // A search begins, from whatever was opened.
+                        (false, false) => {
+                            library.opened_before = std::mem::take(&mut library.opened);
+                            library.search = Some(text.to_owned());
+                        }
+                        // The listener types on: what was opened from the
+                        // results so far is left.
+                        (false, true) => {
+                            library.opened.clear();
+                            library.search = Some(text.to_owned());
+                        }
+                    }
                 }
                 inner.show_library_list();
             }

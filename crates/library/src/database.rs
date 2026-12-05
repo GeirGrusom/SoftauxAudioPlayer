@@ -12,6 +12,7 @@
 //! questions has a [`Reader`] of their own and does not wait for it.
 
 mod layout;
+pub mod search;
 pub mod views;
 pub mod writer;
 
@@ -19,9 +20,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 
-use crate::fold::fold;
+use crate::fold::{fold, plain};
 use crate::metadata::{ReplayGain, TrackMetadata};
 use crate::source::{ContainerId, ItemKey, Stamp};
 
@@ -196,6 +198,14 @@ impl Database {
     /// the tables were made now.
     fn open_as_it_is(path: &Path) -> Result<(Self, bool), Trouble> {
         let mut connection = Connection::open(path)?;
+        // The player's own folding of names, for the statements that put
+        // tracks under their artists and fill the search index.
+        connection.create_scalar_function(
+            "plain",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| Ok(context.get::<Option<String>>(0)?.map(|text| plain(&text))),
+        )?;
         // The first thing that reads the file, and so where a file that is
         // not a database is found out.
         let found = layout::version(&connection)?;
@@ -347,6 +357,27 @@ impl Database {
         Ok(())
     }
 
+    /// Makes the search index anew from the tracks when the two do not have
+    /// the same number of rows. They are written together and so do not
+    /// come apart; this is for a database that something else has been at.
+    pub fn mend_search(&mut self) -> Result<(), DatabaseError> {
+        let transaction = self.connection.transaction()?;
+        let count = |table: &str| -> rusqlite::Result<i64> {
+            transaction.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+        };
+        if count("search")? != count("tracks WHERE filed_under IS NOT NULL")? {
+            transaction.execute_batch(&format!(
+                "DELETE FROM search;
+                 INSERT INTO search ({SEARCH_COLUMNS}) SELECT {SEARCH_VALUES} FROM tracks
+                 WHERE filed_under IS NOT NULL;"
+            ))?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Of the files that are under no root, keeps the `bound` used last and
     /// removes the rest, with what was read of them. A file under a root is
     /// in the library for as long as it is there, used or not.
@@ -381,6 +412,12 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::rename(path, &aside)?;
     Ok(aside)
 }
+
+/// The columns of the search index, and what a track has in each.
+const SEARCH_COLUMNS: &str = "rowid, title, artist, album, album_artist, genre, listed, words";
+const SEARCH_VALUES: &str = "id, coalesce(plain(title), ''), coalesce(plain(artist), ''), \
+    coalesce(plain(album), ''), coalesce(plain(album_artist), ''), coalesce(plain(genre), ''), \
+    plain(filed_under), words_folded";
 
 /// The key compilations are listed under, and an artist of that name.
 pub const VARIOUS_ARTISTS: &str = "various artists";
@@ -418,7 +455,50 @@ fn file_under_artists(
              WHERE file IN (SELECT id FROM files WHERE source = ?1 AND container = ?2)",
         )?
         .execute(params![source, container.0, VARIOUS_ARTISTS])?;
+    transaction
+        .prepare_cached(
+            "UPDATE tracks SET filed_sort =
+                CASE WHEN filed_under = '' THEN char(1114111) ELSE plain(filed_under) END
+             WHERE file IN (SELECT id FROM files WHERE source = ?1 AND container = ?2)",
+        )?
+        .execute(params![source, container.0])?;
+    // What search finds by follows: the tracks of the container that are
+    // in the library, and no others.
+    transaction
+        .prepare_cached(
+            "DELETE FROM search WHERE rowid IN (
+                SELECT tracks.id FROM tracks JOIN files ON files.id = tracks.file
+                WHERE files.source = ?1 AND files.container = ?2)",
+        )?
+        .execute(params![source, container.0])?;
+    transaction
+        .prepare_cached(&format!(
+            "INSERT INTO search ({SEARCH_COLUMNS}) SELECT {SEARCH_VALUES} FROM tracks
+             WHERE filed_under IS NOT NULL
+                AND file IN (SELECT id FROM files WHERE source = ?1 AND container = ?2)"
+        ))?
+        .execute(params![source, container.0])?;
     Ok(())
+}
+
+/// A track's title, artist, album, album artist and genre, each folded,
+/// with a space between them and at both ends.
+fn words_of(metadata: &TrackMetadata, fold: fn(&str) -> String) -> String {
+    let mut words = String::from(" ");
+    for name in [
+        &metadata.title,
+        &metadata.artist,
+        &metadata.album,
+        &metadata.album_artist,
+        &metadata.genre,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        words.push_str(&fold(name));
+        words.push(' ');
+    }
+    words
 }
 
 /// A name as it is compared, or nothing where it folds to nothing.
@@ -533,11 +613,12 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                         track_gain, track_peak, album_gain, album_peak,
                         duration, format_name, sample_rate, bits_per_sample,
                         bit_rate, lossless, subsongs,
-                        artist_folded, album_folded, album_artist_folded, genre_folded
+                        artist_folded, album_folded, album_artist_folded, genre_folded,
+                        words_folded
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
                         ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
-                        ?25, ?26, ?27, ?28
+                        ?25, ?26, ?27, ?28, ?29
                     )",
                 )?
                 .execute(params![
@@ -571,6 +652,7 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                     folded(metadata.album.as_ref()),
                     folded(metadata.album_artist.as_ref()),
                     folded(metadata.genre.as_ref()),
+                    words_of(metadata, fold),
                 ])?;
             let track = transaction.last_insert_rowid();
             let mut insert = transaction.prepare_cached(

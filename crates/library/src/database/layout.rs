@@ -6,7 +6,7 @@ use rusqlite::Connection;
 /// The layout this version of the player reads and writes. It is kept in
 /// the database's `user_version`, which is 0 in a file SQLite has only just
 /// made. Raise it with every change to [`TABLES`].
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// A file is an item of a source, found by the source, the container the
 /// item is in and its id there, all kept as the source gave them. For the
@@ -75,8 +75,9 @@ CREATE TABLE tracks (
     bit_rate INTEGER,
     lossless INTEGER NOT NULL DEFAULT 0,
     subsongs INTEGER NOT NULL DEFAULT 0,
-    -- The names as they are compared: see the fold module. NULL where the
-    -- name is not there or folds to nothing.
+    -- The names as they are compared for being the same name, every letter
+    -- the letter it is: see `fold` in the fold module. NULL where the name
+    -- is not there or folds to nothing.
     artist_folded TEXT,
     album_folded TEXT,
     album_artist_folded TEXT,
@@ -87,6 +88,14 @@ CREATE TABLE tracks (
     -- under no root, or one that could not be read. Worked out for all the
     -- tracks of a container whenever one of them changes.
     filed_under TEXT,
+    -- `filed_under` in plain letters, which is what artists are put in
+    -- order by: see `plain` in the fold module. For a track with no artist
+    -- it is the last character there is, which puts those after the rest.
+    filed_sort TEXT,
+    -- The title, artist, album, album artist and genre as they are
+    -- compared, with a space between and at both ends. A word that is
+    -- found here was typed with the letters the track has.
+    words_folded TEXT,
     UNIQUE (file, subsong)
 ) STRICT;
 
@@ -96,6 +105,27 @@ CREATE INDEX tracks_by_album ON tracks (filed_under, album_folded, disc_number, 
     WHERE filed_under IS NOT NULL;
 CREATE INDEX tracks_by_genre ON tracks (genre_folded)
     WHERE filed_under IS NOT NULL AND genre_folded IS NOT NULL;
+-- The artists in the order they are shown, each with its albums, so that
+-- a page of them is read off the index and no further.
+CREATE INDEX tracks_by_artist_order ON tracks (filed_sort, filed_under, album_folded)
+    WHERE filed_under IS NOT NULL;
+
+-- What search finds by: the names of every track in the library, in plain
+-- letters, under the track's id. `listed` is the artist the track is
+-- listed under, and `words` the track's `words_folded`, kept here so that
+-- putting what is found in order needs nothing but this table. The names
+-- are folded before they come here, so the index is told to leave them as
+-- they are. A container's rows are made anew whenever its tracks are put
+-- under their artists.
+CREATE VIRTUAL TABLE search USING fts5 (
+    title, artist, album, album_artist, genre, listed, words UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 0'
+);
+
+-- A track goes in many ways: by itself, with its file, with its root.
+CREATE TRIGGER tracks_gone AFTER DELETE ON tracks BEGIN
+    DELETE FROM search WHERE rowid = old.id;
+END;
 
 CREATE TABLE other_tags (
     track INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
