@@ -32,6 +32,7 @@ licenses`, using the allow-list in [deny.toml](deny.toml):
 | Apache-2.0 | Compatible with GPLv3 (not with GPLv2) |
 | MPL-2.0 | Compatible with GPLv3 through its secondary-licence clause, as long as the code is not marked "Incompatible With Secondary Licenses". Used by `audio_thread_priority`, which is not so marked |
 | Apache-2.0 WITH LLVM-exception | Apache-2.0 with an added permission; used by Wasmtime |
+| CC0-1.0 | A public-domain dedication with a permissive fallback licence, which the Free Software Foundation lists as compatible with the GNU GPL. Used by `notify`, which watches the music folders and is offered under no other licence |
 
 Slint's royalty-free and commercial licence identifiers are deliberately not on
 the list, so the check confirms that Slint is being used through its GPL option.
