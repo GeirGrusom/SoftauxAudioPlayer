@@ -67,6 +67,9 @@ export global LibraryView {
     in property <int> scan;
     in property <int> scan-read;
     in property <int> scan-left;
+    // How many files in the music folders could not be read. They are
+    // tried again whenever the folders are scanned.
+    in property <int> unreadable;
 
     // Starts from one of the lists.
     callback show(string);
@@ -102,6 +105,7 @@ export global LibraryView {
     pure public function scan-text() -> string {
         self.scan == 1 ? @tr("Looking through the music folders…")
             : self.scan == 2 ? @tr("Reading files: {} read, {} left", self.scan-read, self.scan-left)
+            : self.unreadable > 0 ? @tr("{n} file could not be read" | "{n} files could not be read" % self.unreadable)
             : ""
     }
 }

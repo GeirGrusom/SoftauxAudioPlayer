@@ -809,6 +809,16 @@ mod tests {
 
     // nornheim: SOFT-83/AC1
     #[test]
+    fn item_that_could_not_be_read_is_read_again_by_the_next_scan() {
+        let mut rig = Rig::scanned(&["broken"]);
+
+        rig.rescan();
+
+        assert_eq!(rig.described(), ["broken", "broken"]);
+    }
+
+    // nornheim: SOFT-83/AC1
+    #[test]
     fn container_given_in_pages_has_the_items_of_every_page_stored() {
         let mut rig = Rig::new();
         rig.source.one_to_a_page.store(true, Relaxed);

@@ -82,7 +82,7 @@ pub fn to_control_and_interface(
             | LibraryEvent::PlaylistChanged { .. }
             | LibraryEvent::Metadata { .. }
             | LibraryEvent::CoverArt { .. }
-            | LibraryEvent::LibraryChanged
+            | LibraryEvent::LibraryChanged { .. }
             | LibraryEvent::View { .. }
             | LibraryEvent::TracksOf { .. }) => {
                 let _ = interface

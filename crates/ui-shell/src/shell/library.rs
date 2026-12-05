@@ -391,7 +391,12 @@ impl Inner {
     /// for again and shown as they are until the answer comes, so that the
     /// list stays where the listener has it. The rest are let go of, and
     /// asked for when the list comes to them.
-    pub(super) fn library_changed(&self) {
+    pub(super) fn library_changed(&self, unreadable: u64) {
+        if let Some(window) = self.window() {
+            window
+                .global::<ui::LibraryView>()
+                .set_unreadable(i32::try_from(unreadable).unwrap_or(i32::MAX));
+        }
         // A view that has not been shown has nothing to ask for again.
         if self.library_rows.held().is_empty() && self.library_view.borrow().awaited.is_empty() {
             return;

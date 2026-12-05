@@ -105,7 +105,10 @@ pub enum LibraryEvent {
     /// What the library's views show may be different from what it was:
     /// whoever shows one asks for it again. Sent of the Library's own
     /// accord, a few times a second at the most.
-    LibraryChanged,
+    LibraryChanged {
+        /// How many files in the music folders could not be read.
+        unreadable: u64,
+    },
     /// Rows of a view of the library, or why there are none: the library
     /// has no database.
     View {
@@ -403,7 +406,7 @@ impl Library {
             let events = Arc::clone(&events);
             Arc::new(Writer::start(database, move |report| {
                 events(match report {
-                    Report::Changed => LibraryEvent::LibraryChanged,
+                    Report::Changed { unreadable } => LibraryEvent::LibraryChanged { unreadable },
                     report => LibraryEvent::Database(report),
                 });
             }))
@@ -833,7 +836,7 @@ mod tests {
             Arc::new(move |event| {
                 if !matches!(
                     event,
-                    LibraryEvent::Database(_) | LibraryEvent::LibraryChanged
+                    LibraryEvent::Database(_) | LibraryEvent::LibraryChanged { .. }
                 ) {
                     let _ = sender.lock().unwrap().send(event);
                 }
@@ -1372,8 +1375,9 @@ mod tests {
 
         library.set_music_folders(vec![directory.path().to_owned()]);
 
-        let changed = (0..50)
-            .find_map(|_| matches!(next(&events), LibraryEvent::LibraryChanged).then_some(true));
+        let changed = (0..50).find_map(|_| {
+            matches!(next(&events), LibraryEvent::LibraryChanged { .. }).then_some(true)
+        });
         assert_eq!(changed, Some(true));
     }
 

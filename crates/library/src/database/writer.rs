@@ -37,7 +37,10 @@ pub enum Report {
     Failed(DatabaseError),
     /// What the library's views show may be different from what it was.
     /// Told at most once in [`CHANGED_EVERY`], however much is written.
-    Changed,
+    Changed {
+        /// How many items under the roots could not be read.
+        unreadable: u64,
+    },
 }
 
 /// The shortest time between two reports that the library has changed. A
@@ -56,6 +59,16 @@ pub struct Writer {
     sender: Sender<Message>,
     transactions: Arc<AtomicU64>,
     path: PathBuf,
+}
+
+/// The report that the library has changed, with what the database says
+/// of the items that could not be read.
+fn changed_report(database: Option<&Database>) -> Report {
+    Report::Changed {
+        unreadable: database
+            .and_then(|database| database.unreadable().ok())
+            .unwrap_or(0),
+    }
 }
 
 impl Writer {
@@ -108,7 +121,7 @@ impl Writer {
                         CHANGED_EVERY.saturating_sub(told.elapsed())
                     });
                     if changed && until_told.is_zero() {
-                        report(Report::Changed);
+                        report(changed_report(database.as_ref()));
                         changed = false;
                         told = Some(Instant::now());
                     }
@@ -143,7 +156,7 @@ impl Writer {
                     }
                 }
                 if changed {
-                    report(Report::Changed);
+                    report(changed_report(database.as_ref()));
                 }
             });
         Self {
@@ -441,7 +454,7 @@ mod tests {
     fn times_told_of_a_change(reports: &Receiver<Report>) -> usize {
         let mut times = 0;
         while let Ok(report) = reports.recv_timeout(CHANGED_EVERY * 3) {
-            if report == Report::Changed {
+            if matches!(report, Report::Changed { .. }) {
                 times += 1;
             }
         }
@@ -461,6 +474,28 @@ mod tests {
         writer.change(in_the_library(1));
 
         assert_eq!(times_told_of_a_change(&reports), 1);
+    }
+
+    // nornheim: SOFT-83/AC1
+    #[test]
+    fn file_under_a_music_folder_that_could_not_be_read_is_counted_in_the_change_told_of() {
+        let (_folder, path) = place();
+        let (report, reports) = reports();
+        let writer = Writer::start(path, report);
+        writer.change(Change::Roots(vec![music()]));
+        writer.flush();
+        times_told_of_a_change(&reports);
+
+        writer.change(Change::Read(Box::new(Stored {
+            root: Some(music()),
+            outcome: Err("it cannot be read".into()),
+            ..numbered(1)
+        })));
+
+        assert_eq!(
+            reports.recv_timeout(CHANGED_EVERY * 3),
+            Ok(Report::Changed { unreadable: 1 })
+        );
     }
 
     // nornheim: SOFT-85/AC9

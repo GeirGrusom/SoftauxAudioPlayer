@@ -346,6 +346,17 @@ impl Database {
         Ok(library_changed)
     }
 
+    /// How many items under the roots could not be read.
+    pub fn unreadable(&self) -> Result<u64, DatabaseError> {
+        let count: i64 = self.connection.query_row(
+            "SELECT count(DISTINCT files.id) FROM tracks JOIN files ON files.id = tracks.file
+             WHERE tracks.failure IS NOT NULL AND files.root IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     /// Forgets the tracks that could not be read, so that they are tried
     /// again. Why a file could not be read is as often about the player as
     /// about the file: a decoder that was not installed, or has been
@@ -705,7 +716,8 @@ impl Reader {
             .connection
             .prepare_cached(
                 "SELECT item, stamp, root IS NOT NULL,
-                    EXISTS (SELECT 1 FROM tracks WHERE file = files.id AND subsong = 0)
+                    EXISTS (SELECT 1 FROM tracks
+                            WHERE file = files.id AND subsong = 0 AND failure IS NULL)
                  FROM files WHERE source = ?1 AND container = ?2",
             )?
             .query_map(params![source, container.0], |row| {

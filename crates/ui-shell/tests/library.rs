@@ -499,7 +499,8 @@ fn rows_in_view_are_asked_for_again_when_the_library_has_changed() {
     library_view(&rig).invoke_visible(5010, 5030);
     answer(&rig, artists(5000, PAGE, 10_000));
 
-    rig.shell.library_event(LibraryEvent::LibraryChanged);
+    rig.shell
+        .library_event(LibraryEvent::LibraryChanged { unreadable: 0 });
 
     assert_eq!(
         views_asked(&rig)[2..],
@@ -520,7 +521,8 @@ fn rows_in_view_stay_as_they_are_until_the_changed_library_has_answered() {
     answer(&rig, artists(0, PAGE, 10_000));
     library_view(&rig).invoke_visible(10, 30);
 
-    rig.shell.library_event(LibraryEvent::LibraryChanged);
+    rig.shell
+        .library_event(LibraryEvent::LibraryChanged { unreadable: 0 });
 
     let rows = library_view(&rig).get_rows();
     assert_eq!(
@@ -537,7 +539,8 @@ fn rows_in_view_stay_as_they_are_until_the_changed_library_has_answered() {
 fn list_grows_at_its_end_when_the_changed_library_has_more_rows() {
     let rig = with_library();
     answer(&rig, artists(0, PAGE, 10_000));
-    rig.shell.library_event(LibraryEvent::LibraryChanged);
+    rig.shell
+        .library_event(LibraryEvent::LibraryChanged { unreadable: 0 });
 
     answer(&rig, artists(0, PAGE, 10_050));
 
@@ -549,7 +552,8 @@ fn list_grows_at_its_end_when_the_changed_library_has_more_rows() {
 fn library_pane_that_has_not_been_opened_asks_for_nothing_when_the_library_changes() {
     let rig = showing(State::default());
 
-    rig.shell.library_event(LibraryEvent::LibraryChanged);
+    rig.shell
+        .library_event(LibraryEvent::LibraryChanged { unreadable: 0 });
 
     assert_eq!(views_asked(&rig), []);
 }
@@ -583,6 +587,20 @@ fn library_pane_without_music_folders_leads_to_the_settings() {
     assert_eq!(
         rig.shell.window().global::<ui::Shell>().get_pane(),
         "settings"
+    );
+}
+
+// nornheim: SOFT-87/AC8
+#[test]
+fn library_pane_shows_how_many_files_could_not_be_read_when_the_scan_is_done() {
+    let rig = with_library();
+
+    rig.shell
+        .library_event(LibraryEvent::LibraryChanged { unreadable: 12 });
+
+    assert_eq!(
+        rig.control("Scan").accessible_value().as_deref(),
+        Some("12 files could not be read")
     );
 }
 

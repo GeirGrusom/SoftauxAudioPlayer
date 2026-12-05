@@ -5,6 +5,7 @@
 //! file gets a decoder instance of its own, so a file that makes a decoder
 //! fail affects that file only.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -111,20 +112,40 @@ impl Decoders {
         config: OpenConfig,
         params_of: &dyn Fn(&str) -> Vec<ParamValue>,
     ) -> Result<OpenedSource, OpenError> {
-        // A decoder that cannot be asked, for whatever reason, has not
-        // accepted the file.
-        let probe = |decoder: &RegisteredDecoder| -> ProbeMatch {
-            let Ok(source) = open_source() else {
-                return ProbeMatch::No;
-            };
-            self.instance(runtime, &decoder.id)
-                .and_then(|mut instance| instance.probe(source, hint))
-                .unwrap_or(ProbeMatch::No)
+        // A decoder that cannot be asked has not accepted the file. Why it
+        // could not is kept for a decoder that lists the file's extension:
+        // when no decoder takes the file, that is what went wrong with it,
+        // and not that the file is of no format the player knows.
+        let lists = |decoder: &RegisteredDecoder| {
+            hint.extension.as_deref().is_some_and(|extension| {
+                decoder
+                    .extensions
+                    .iter()
+                    .any(|listed| listed.eq_ignore_ascii_case(extension))
+            })
         };
-        let chosen = self
-            .registry
-            .choose(hint.extension.as_deref(), probe)
-            .ok_or(OpenError::NoDecoder)?;
+        let unasked: RefCell<Option<OpenError>> = RefCell::new(None);
+        let probe = |decoder: &RegisteredDecoder| -> ProbeMatch {
+            let asked = match open_source() {
+                Ok(source) => self
+                    .instance(runtime, &decoder.id)
+                    .and_then(|mut instance| instance.probe(source, hint))
+                    .map_err(|error| OpenError::Decoder {
+                        decoder: decoder.id.clone(),
+                        error,
+                    }),
+                Err(error) => Err(OpenError::Source(error.to_string())),
+            };
+            asked.unwrap_or_else(|error| {
+                if lists(decoder) {
+                    unasked.borrow_mut().get_or_insert(error);
+                }
+                ProbeMatch::No
+            })
+        };
+        let Some(chosen) = self.registry.choose(hint.extension.as_deref(), probe) else {
+            return Err(unasked.into_inner().unwrap_or(OpenError::NoDecoder));
+        };
 
         let failed = |error: DecodeError| OpenError::Decoder {
             decoder: chosen.id.clone(),
@@ -295,6 +316,46 @@ mod tests {
         let result = open(&decoders, &runtime, b"just some text", Some("txt"));
 
         assert!(matches!(result, Err(OpenError::NoDecoder)));
+    }
+
+    // nornheim: SOFT-9
+    #[test]
+    fn file_that_cannot_be_read_for_the_decoder_listing_its_extension_fails_with_the_reason() {
+        let (runtime, directory) = (runtime(), TempDir::new().unwrap());
+        let decoders = decoders(&runtime, &directory);
+        let hint = SourceHint {
+            extension: Some("sxpcm".to_owned()),
+            media_type: None,
+        };
+
+        let result = decoders.open(
+            &runtime,
+            &|| Err(std::io::Error::other("the disk is gone")),
+            &hint,
+            OUTPUT,
+            &|_| Vec::new(),
+        );
+
+        assert_eq!(
+            result.err(),
+            Some(OpenError::Source("the disk is gone".into()))
+        );
+    }
+
+    // nornheim: SOFT-9
+    #[test]
+    fn file_the_decoder_listing_its_extension_cannot_be_started_for_fails_naming_the_decoder() {
+        let (runtime, directory) = (runtime(), TempDir::new().unwrap());
+        let mut decoders = decoders(&runtime, &directory);
+        // No memory at all: an instance of the decoder cannot be made.
+        decoders.memory.decoder_cap_mib = 0;
+
+        let result = open(&decoders, &runtime, &pcm_file(), Some("sxpcm"));
+
+        assert!(matches!(
+            result.err(),
+            Some(OpenError::Decoder { decoder, .. }) if decoder == Fixture::PcmDecoder.id()
+        ));
     }
 
     // nornheim: SOFT-9

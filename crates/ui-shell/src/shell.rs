@@ -905,7 +905,7 @@ impl Shell {
             LibraryEvent::TracksOf { ticket, result } => {
                 inner.library_tracks_answered(ticket, result);
             }
-            LibraryEvent::LibraryChanged => inner.library_changed(),
+            LibraryEvent::LibraryChanged { unreadable } => inner.library_changed(unreadable),
             LibraryEvent::CoverArt {
                 ticket,
                 result: Ok(Some(image)),
