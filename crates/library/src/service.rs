@@ -236,6 +236,8 @@ enum ScanRequest {
     Folders(Vec<PathBuf>),
     /// Look through the music folders again.
     Again,
+    /// The files that can be played may be others than they were.
+    Formats,
 }
 
 enum WalkRequest {
@@ -426,6 +428,7 @@ impl Library {
         let (scans, scan_inbox) = mpsc::channel::<ScanRequest>();
         {
             let events = Arc::clone(&events);
+            let scan_extensions = Arc::clone(&extensions);
             let mut scanner = Scanner::new(
                 Arc::new(LocalSource::new(Arc::clone(&tags), Arc::clone(&extensions))),
                 database,
@@ -444,6 +447,9 @@ impl Library {
             let _scanner = thread::Builder::new()
                 .name("library-scan".into())
                 .spawn(move || {
+                    // The extensions the folders were last looked through
+                    // for.
+                    let mut formats = None;
                     loop {
                         // While something is waiting to be looked at
                         // again, a request is waited for no longer than
@@ -468,6 +474,15 @@ impl Library {
                                     .collect(),
                             ),
                             Some(ScanRequest::Again) => scanner.scan_all(Trust::Settled),
+                            Some(ScanRequest::Formats) => {
+                                // What is there has been there: only what
+                                // counts as playable has changed.
+                                let now = Some(scan_extensions());
+                                if formats != now {
+                                    formats = now;
+                                    scanner.scan_all(Trust::Now);
+                                }
+                            }
                             None => scanner.look_again(),
                         }
                     }
@@ -560,6 +575,17 @@ impl Library {
     /// [`LibraryEvent::MusicFolder`] and [`LibraryEvent::Scan`].
     pub fn set_music_folders(&self, folders: Vec<PathBuf>) {
         let _ = self.scans.send(ScanRequest::Folders(folders));
+    }
+
+    /// The decoders in use may be others than they were. If the extensions
+    /// they list are, the music folders are looked through again: what
+    /// can now be played is taken in, and what no longer can is left out.
+    ///
+    /// The player says this once its plugins have been found, which is
+    /// after it has given the music folders: the scan made then found no
+    /// file it could count as playable.
+    pub fn formats_changed(&self) {
+        let _ = self.scans.send(ScanRequest::Formats);
     }
 
     /// Asks for the music folders to be looked through again. What is new
@@ -1253,5 +1279,43 @@ mod tests {
                 result: Err("the library has no database".into()),
             }
         );
+    }
+
+    // nornheim: SOFT-83/AC1
+    #[test]
+    fn files_of_a_format_that_comes_into_use_are_taken_into_the_library() {
+        let folder = TempDir::new().unwrap();
+        let directory = music(1);
+        let database = folder.path().join("library.db");
+        let formats = Arc::new(Mutex::new(Vec::<&str>::new()));
+        let (sender, events) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let library = Library::start(
+            {
+                let formats = Arc::clone(&formats);
+                Arc::new(move || Extensions::new(formats.lock().unwrap().iter()))
+            },
+            Arc::new(NoTags),
+            folder.path().join("playlists"),
+            database.clone(),
+            Arc::new(move |event| {
+                let _ = sender.lock().unwrap().send(event);
+            }),
+        );
+        // As when the player starts: the folders are given before any
+        // decoder is there.
+        library.set_music_folders(vec![directory.path().to_owned()]);
+        until_idle(&events);
+
+        formats.lock().unwrap().push("flac");
+        library.formats_changed();
+        until_idle(&events);
+
+        drop(library);
+        let title = (0..100).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            title_stored(&database, &directory.path().join("0.flac"))
+        });
+        assert_eq!(title.as_deref(), Some("Untitled"));
     }
 }

@@ -279,6 +279,8 @@ mod tests {
         fn set_music_folders(&mut self, _folders: &[std::path::PathBuf]) {}
 
         fn scan_music_folders(&mut self) {}
+
+        fn formats_changed(&mut self) {}
     }
 
     fn control(seen: &Arc<Mutex<Seen>>) -> Control {

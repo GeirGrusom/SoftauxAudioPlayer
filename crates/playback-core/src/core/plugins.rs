@@ -448,6 +448,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         }
 
         self.send_visualizer();
+        // The decoders there are, and which are in use, were set above:
+        // what the music folders hold that can be played may be different.
+        self.library.formats_changed();
     }
 
     /// Handles a report about plugins. A report about something that is no
@@ -701,6 +704,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 decoder.enabled = enabled;
                 self.publish(Change::Decoders(self.state.decoders.clone()));
                 self.engine.set_decoder_enabled(&plugin, enabled);
+                self.library.formats_changed();
             }
             PluginCommand::SetDecoderPreference(first) => {
                 let before = self.state.decoders.clone();

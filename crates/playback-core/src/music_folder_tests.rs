@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crate::core::{Command, SAVE_DELAY};
 use crate::persist::{Saved, SavedFile, SavedSettings, settings_from_text};
-use crate::ports::FolderReport;
-use crate::state::{Change, FolderStatus, MusicFolder, Scan};
+use crate::ports::{EngineReport, FolderReport, PluginReport};
+use crate::state::{Change, FolderStatus, MusicFolder, Plugins, Scan};
 use crate::testing::{Rig, bare, rig, rig_of};
 
 fn folder(path: &str) -> MusicFolder {
@@ -365,4 +365,16 @@ fn scan_command_asks_the_library_to_scan() {
     rig.core.command(Command::ScanMusicFolders);
 
     assert_eq!(rig.shared.borrow().scans, 1);
+}
+
+// nornheim: SOFT-83/AC1
+#[test]
+fn library_is_told_that_the_formats_may_have_changed_when_the_plugins_have_been_found() {
+    let mut rig = rig(0);
+
+    rig.core.report(EngineReport::Plugin(PluginReport::Scanned(
+        Plugins::default(),
+    )));
+
+    assert_eq!(rig.shared.borrow().format_changes, 1);
 }

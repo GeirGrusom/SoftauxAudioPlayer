@@ -193,6 +193,10 @@ pub trait LibraryPort {
     fn set_music_folders(&mut self, folders: &[PathBuf]);
     /// Asks for the music folders to be looked through again now.
     fn scan_music_folders(&mut self);
+    /// The decoders in use may be others than they were, and with them the
+    /// files that can be played. The Library looks through the music
+    /// folders again if they are.
+    fn formats_changed(&mut self);
 }
 
 /// What the Library says of one of the music folders it was given.

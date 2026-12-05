@@ -123,4 +123,8 @@ impl LibraryPort for LibraryAdapter {
     fn scan_music_folders(&mut self) {
         self.library.scan_music_folders();
     }
+
+    fn formats_changed(&mut self) {
+        self.library.formats_changed();
+    }
 }
