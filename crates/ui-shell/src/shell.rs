@@ -19,13 +19,15 @@ use slint::{
 };
 use softaux_library::TrackRef;
 use softaux_library::cover::CoverImage;
+use softaux_library::database::views::{Range, TracksOf};
 use softaux_library::metadata::TrackMetadata;
 use softaux_library::reading::Priority;
-use softaux_library::service::{Library, LibraryEvent, PlaylistRequest};
+use softaux_library::service::{Library, LibraryEvent, PlaylistRequest, View};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntry, Repeat, State};
 
 mod chain;
+pub mod library;
 mod lists;
 mod plugins;
 mod visualization;
@@ -71,6 +73,10 @@ pub trait LibraryRequests {
     fn cancel(&self, ticket: u64);
     fn list_folder(&self, ticket: u64, folder: PathBuf);
     fn playlist(&self, ticket: u64, request: PlaylistRequest);
+    /// A range of the rows of a view of the library.
+    fn view(&self, ticket: u64, view: View, range: Range);
+    /// The tracks of an album or an artist, for playing.
+    fn tracks_of(&self, ticket: u64, whose: TracksOf);
 }
 
 /// One of the platform's own dialogs.
@@ -80,6 +86,8 @@ pub enum Dialog {
     OpenFiles { extensions: Vec<String> },
     /// A folder to browse.
     ChooseFolder,
+    /// A folder to name as holding the listener's music.
+    ChooseMusicFolder,
     /// A playlist file to open.
     OpenPlaylist,
     /// A plugin package to install.
@@ -93,6 +101,8 @@ pub enum Dialog {
 pub enum DialogResult {
     Files(Vec<PathBuf>),
     Folder(PathBuf),
+    /// A folder to name as holding the listener's music.
+    MusicFolder(PathBuf),
     PlaylistToOpen(PathBuf),
     PlaylistToSave(PathBuf),
     /// A plugin package to install.
@@ -133,6 +143,14 @@ impl LibraryRequests for Library {
     fn playlist(&self, ticket: u64, request: PlaylistRequest) {
         Library::playlist(self, ticket, request);
     }
+
+    fn view(&self, ticket: u64, view: View, range: Range) {
+        Library::view(self, ticket, view, range);
+    }
+
+    fn tracks_of(&self, ticket: u64, whose: TracksOf) {
+        Library::tracks_of(self, ticket, whose);
+    }
 }
 
 impl<T: LibraryRequests> LibraryRequests for Arc<T> {
@@ -154,6 +172,14 @@ impl<T: LibraryRequests> LibraryRequests for Arc<T> {
 
     fn playlist(&self, ticket: u64, request: PlaylistRequest) {
         (**self).playlist(ticket, request);
+    }
+
+    fn view(&self, ticket: u64, view: View, range: Range) {
+        (**self).view(ticket, view, range);
+    }
+
+    fn tracks_of(&self, ticket: u64, whose: TracksOf) {
+        (**self).tracks_of(ticket, whose);
     }
 }
 
@@ -284,6 +310,9 @@ struct Inner {
     playlists: RefCell<lists::Playlists>,
     playlist_names: Rc<VecModel<slint::SharedString>>,
     playlist_rows: Rc<VecModel<ui::PlaylistRow>>,
+    library_view: RefCell<library::Library>,
+    library_rows: Rc<library::LibraryModel>,
+    folder_rows: Rc<VecModel<ui::MusicFolderRow>>,
     /// Where the player's own playlists are kept.
     playlists_folder: PathBuf,
     /// The folder the files view starts in.
@@ -563,6 +592,8 @@ impl Shell {
         let file_rows = Rc::new(VecModel::default());
         let playlist_names = Rc::new(VecModel::default());
         let playlist_rows = Rc::new(VecModel::default());
+        let library_rows = Rc::new(library::LibraryModel::new());
+        let folder_rows = Rc::new(VecModel::default());
         let slot_rows = Rc::new(VecModel::default());
         let control_rows = Rc::new(VecModel::default());
         let preset_rows = Rc::new(VecModel::default());
@@ -590,6 +621,9 @@ impl Shell {
             playlists: RefCell::new(lists::Playlists::default()),
             playlist_names: Rc::clone(&playlist_names),
             playlist_rows: Rc::clone(&playlist_rows),
+            library_view: RefCell::new(library::Library::default()),
+            library_rows: Rc::clone(&library_rows),
+            folder_rows: Rc::clone(&folder_rows),
             playlists_folder: parts.playlists_folder,
             music_folder: parts.music_folder,
             slot_rows: Rc::clone(&slot_rows),
@@ -629,6 +663,13 @@ impl Shell {
         inner.connect_queue(&window);
         inner.connect_files(&window);
         inner.connect_playlists(&window);
+        window
+            .global::<ui::LibraryView>()
+            .set_rows(ModelRc::from(library_rows));
+        inner.connect_library(&window);
+        window
+            .global::<ui::SettingsView>()
+            .set_music_folders(ModelRc::from(folder_rows));
 
         window
             .global::<ui::QueueView>()
@@ -795,6 +836,7 @@ impl Shell {
                 inner.show_visualizers();
                 inner.show_plugins();
                 inner.show_settings();
+                inner.show_library_state();
                 let pane = inner
                     .window()
                     .map(|window| window.global::<ui::Shell>().get_pane());
@@ -829,9 +871,10 @@ impl Shell {
             }
             Change::Presets(_) => inner.show_panel(),
             Change::Settings(_) | Change::Audio(_) | Change::Devices(_) => inner.show_settings(),
-            // The state has taken them in. They are shown in the settings
-            // and the library view, which come with SOFT-88 and SOFT-87.
-            Change::MusicFolders(_) | Change::Scan(_) => {}
+            Change::MusicFolders(_) | Change::Scan(_) => {
+                inner.show_settings();
+                inner.show_library_state();
+            }
         }
     }
 
@@ -857,6 +900,11 @@ impl Shell {
                 inner.playlist_loaded(ticket, result);
             }
             LibraryEvent::PlaylistChanged { result, .. } => inner.playlist_changed(result),
+            LibraryEvent::View { ticket, result } => inner.library_rows_answered(ticket, result),
+            LibraryEvent::TracksOf { ticket, result } => {
+                inner.library_tracks_answered(ticket, result);
+            }
+            LibraryEvent::LibraryChanged => inner.library_changed(),
             LibraryEvent::CoverArt {
                 ticket,
                 result: Ok(Some(image)),

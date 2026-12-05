@@ -90,6 +90,9 @@ impl Dialogs for PlatformDialogs {
                 Dialog::ChooseFolder => rfd::FileDialog::new()
                     .pick_folder()
                     .map(DialogResult::Folder),
+                Dialog::ChooseMusicFolder => rfd::FileDialog::new()
+                    .pick_folder()
+                    .map(DialogResult::MusicFolder),
                 Dialog::OpenPlugin => rfd::FileDialog::new()
                     .add_filter("Plugins", &[PACKAGE_EXTENSION])
                     .pick_file()

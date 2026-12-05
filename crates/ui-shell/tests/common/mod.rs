@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
 use softaux_library::TrackRef;
+use softaux_library::database::views::{Range, TracksOf};
 use softaux_library::reading::Priority;
-use softaux_library::service::PlaylistRequest;
+use softaux_library::service::{PlaylistRequest, View};
 use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{
     Change, EntryId, PlayState, Queue, QueueEntry, State, Transport,
@@ -28,6 +29,8 @@ pub enum Request {
     Cancel(u64),
     ListFolder(u64, PathBuf),
     Playlist(u64, PlaylistRequest),
+    View(u64, View, Range),
+    TracksOf(u64, TracksOf),
 }
 
 #[derive(Clone, Default)]
@@ -58,6 +61,14 @@ impl LibraryRequests for FakeLibrary {
 
     fn playlist(&self, ticket: u64, request: PlaylistRequest) {
         self.0.borrow_mut().push(Request::Playlist(ticket, request));
+    }
+
+    fn view(&self, ticket: u64, view: View, range: Range) {
+        self.0.borrow_mut().push(Request::View(ticket, view, range));
+    }
+
+    fn tracks_of(&self, ticket: u64, whose: TracksOf) {
+        self.0.borrow_mut().push(Request::TracksOf(ticket, whose));
     }
 }
 

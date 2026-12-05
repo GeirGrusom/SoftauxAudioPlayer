@@ -60,6 +60,9 @@ pub enum Command {
     Enqueue(Vec<TrackRef>),
     /// Adds tracks directly after the current entry.
     EnqueueNext(Vec<TrackRef>),
+    /// Empties the queue, puts these tracks in it and plays the first of
+    /// them. With no tracks it changes nothing.
+    PlayTracks(Vec<TrackRef>),
     /// Adds what the Library finds in files and folders, as it finds it.
     /// With `play`, the first track found is played.
     Add {
@@ -851,6 +854,16 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             Command::EnqueueNext(tracks) => {
                 let anchor = self.next_anchor();
                 self.insert(tracks, anchor);
+            }
+            Command::PlayTracks(tracks) => {
+                if tracks.is_empty() {
+                    return;
+                }
+                self.clear();
+                let entries = self.insert(tracks, Anchor::End);
+                if let Some(first) = entries.first() {
+                    self.command(Command::PlayEntry(*first));
+                }
             }
             Command::Add {
                 sources,
@@ -1979,6 +1992,55 @@ mod tests {
             rig.published(),
             [Change::Queue(rig.core.state().queue.clone())]
         );
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_tracks_puts_them_in_the_queue_in_the_place_of_what_was_there() {
+        let mut rig = rig(3);
+
+        rig.core
+            .command(Command::PlayTracks(vec![track(7), track(8)]));
+
+        let tracks: Vec<TrackRef> = rig
+            .core
+            .state()
+            .queue
+            .entries
+            .iter()
+            .map(|entry| entry.track.clone())
+            .collect();
+        assert_eq!(tracks, [track(7), track(8)]);
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_tracks_starts_loading_the_first_of_them() {
+        let mut rig = rig(3);
+
+        rig.core
+            .command(Command::PlayTracks(vec![track(7), track(8)]));
+
+        let first = rig.core.state().queue.entries[0].id;
+        assert_eq!(
+            (
+                rig.core.state().transport.state,
+                rig.core.state().transport.current
+            ),
+            (PlayState::Loading, Some(first))
+        );
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_no_tracks_leaves_the_state_as_it_was() {
+        let mut rig = rig(3);
+        rig.playing();
+        let before = rig.core.state().clone();
+
+        rig.core.command(Command::PlayTracks(Vec::new()));
+
+        assert_eq!(rig.core.state(), &before);
     }
 
     // nornheim: SOFT-20/AC1

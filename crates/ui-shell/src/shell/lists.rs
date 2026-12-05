@@ -684,6 +684,7 @@ impl Inner {
                 }
             }
             DialogResult::Folder(folder) => self.list_folder(&folder),
+            DialogResult::MusicFolder(folder) => self.send(Command::AddMusicFolder(folder)),
             DialogResult::PlaylistToOpen(file) => self.send(Command::Replace(vec![file])),
             DialogResult::Plugin(package) => {
                 self.send(Command::Plugin(PluginCommand::Install(package)));

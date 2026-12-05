@@ -351,6 +351,7 @@ impl Inner {
             "settings" => self.send(Command::ListDevices),
             // A decoder's settings are shown when asked for.
             "plugins" => self.set_panel_target(None),
+            "library" => self.library_opened(),
             _ => {}
         }
         self.update_visualization_visibility();

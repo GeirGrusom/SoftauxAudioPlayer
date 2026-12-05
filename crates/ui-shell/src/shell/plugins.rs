@@ -6,7 +6,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, SharedString, TimerMode};
 use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
-    AudioSettings, PluginInfo, PluginKind, ReplayGainMode, SlotStatus, State,
+    AudioSettings, FolderStatus, PluginInfo, PluginKind, ReplayGainMode, Scan, SlotStatus, State,
 };
 
 use super::{Dialog, Inner, keys};
@@ -319,6 +319,34 @@ impl Inner {
             Some("light") => 2,
             _ => 0,
         });
+        self.folder_rows.set_vec(
+            state
+                .music_folders
+                .iter()
+                .map(|folder| ui::MusicFolderRow {
+                    path: folder.path.to_string_lossy().as_ref().into(),
+                    status: match folder.status {
+                        FolderStatus::Pending => 0,
+                        FolderStatus::Read => 1,
+                        FolderStatus::Missing => 2,
+                    },
+                    unwatched: folder.unwatched.as_deref().unwrap_or_default().into(),
+                })
+                .collect::<Vec<_>>(),
+        );
+        // A row that is asked about is not the same row after the folders
+        // have changed.
+        if usize::try_from(view.get_removing()).is_ok_and(|row| row >= state.music_folders.len()) {
+            view.set_removing(-1);
+        }
+        let (scan, read, left) = match state.scan {
+            Scan::Idle => (0, 0, 0),
+            Scan::Walking => (1, 0, 0),
+            Scan::Reading { read, left } => (2, read, left),
+        };
+        view.set_scan(scan);
+        view.set_scan_read(i32::try_from(read).unwrap_or(i32::MAX));
+        view.set_scan_left(i32::try_from(left).unwrap_or(i32::MAX));
     }
 
     /// Sends the audio settings with one of them changed.
@@ -444,6 +472,30 @@ impl Inner {
         view.on_set_preamp({
             let inner = Rc::clone(self);
             move |decibels| inner.change_audio(|audio, _| audio.preamp_db = decibels)
+        });
+        view.on_add_music_folder({
+            let inner = Rc::clone(self);
+            move || inner.dialogs.ask(Dialog::ChooseMusicFolder)
+        });
+        view.on_remove_music_folder({
+            let inner = Rc::clone(self);
+            move |index| {
+                let folder = usize::try_from(index).ok().and_then(|index| {
+                    inner
+                        .state
+                        .borrow()
+                        .music_folders
+                        .get(index)
+                        .map(|folder| folder.path.clone())
+                });
+                if let Some(folder) = folder {
+                    inner.send(Command::RemoveMusicFolder(folder));
+                }
+            }
+        });
+        view.on_scan_music_folders({
+            let inner = Rc::clone(self);
+            move || inner.send(Command::ScanMusicFolders)
         });
         view.on_set_theme({
             let inner = Rc::clone(self);

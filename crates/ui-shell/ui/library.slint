@@ -1,0 +1,329 @@
+// The library: what is in the listener's music folders, by artist, album
+// and genre. A list at a time: the artists, an artist's albums, an album's
+// tracks.
+
+import { ListView, Palette } from "std-widgets.slint";
+import { ToolButton } from "common.slint";
+
+// What a row of the library is.
+export enum LibraryRowKind {
+    // Not here yet: its rows have been asked for.
+    loading,
+    artist,
+    album,
+    track,
+    genre,
+}
+
+// What a name is shown as: as it is given, or in the player's own words
+// where there is no name to give.
+export enum LibraryName {
+    given,
+    // Compilations.
+    various,
+    // Tracks that name no artist.
+    unknown,
+    // An artist's tracks that name no album.
+    no-album,
+}
+
+export struct LibraryRow {
+    kind: LibraryRowKind,
+    name: LibraryName,
+    title: string,
+    // An album's artist, or a track's.
+    artist-name: LibraryName,
+    artist: string,
+    // An artist's or a genre's albums, an album's tracks.
+    count: int,
+    // An album's year.
+    year: string,
+    // A track's number, with its disc where there are several.
+    number: string,
+    duration: string,
+}
+
+export global LibraryView {
+    in property <[LibraryRow]> rows;
+    // Which of the lists the view starts from: "artists", "albums" or
+    // "genres".
+    in property <string> tab: "artists";
+    // What has been opened: an artist, an album or a genre. Nothing at
+    // the top.
+    in property <LibraryName> heading-name;
+    in property <string> heading;
+    in property <bool> opened;
+    in-out property <int> selected: -1;
+    // Why there is no library to show, when there is none.
+    in property <string> problem;
+    // The listener has named no music folders.
+    in property <bool> no-folders;
+    // What the scan is doing: 0 nothing, 1 looking through the folders,
+    // 2 reading files.
+    in property <int> scan;
+    in property <int> scan-read;
+    in property <int> scan-left;
+
+    // Starts from one of the lists.
+    callback show(string);
+    // Opens the artist, album or genre in this row.
+    callback open(int);
+    callback up();
+    // What is done with the row picked.
+    callback play(int);
+    callback add(int);
+    callback play-next(int);
+    // The rows the list shows now, first and last.
+    callback visible(int, int);
+    callback open-settings();
+
+    pure public function name(which: LibraryName, given: string) -> string {
+        which == LibraryName.various ? @tr("Various artists")
+            : which == LibraryName.unknown ? @tr("Unknown artist")
+            : which == LibraryName.no-album ? @tr("Tracks without an album")
+            : given
+    }
+
+    // The line under a row's title.
+    pure public function detail(row: LibraryRow) -> string {
+        row.kind == LibraryRowKind.artist || row.kind == LibraryRowKind.genre ? @tr("{n} album" | "{n} albums" % row.count)
+            : row.kind == LibraryRowKind.album ? (row.year == "" ? @tr("{0} · {n} track" | "{0} · {n} tracks" % row.count, self.name(row.artist-name, row.artist))
+                : @tr("{0} · {1} · {n} track" | "{0} · {1} · {n} tracks" % row.count, self.name(row.artist-name, row.artist), row.year))
+            : row.kind == LibraryRowKind.track ? row.artist
+            : ""
+    }
+
+    pure public function scan-text() -> string {
+        self.scan == 1 ? @tr("Looking through the music folders…")
+            : self.scan == 2 ? @tr("Reading files: {} read, {} left", self.scan-read, self.scan-left)
+            : ""
+    }
+}
+
+component TabButton inherits ToolButton {
+    in property <string> tab;
+    checked: LibraryView.tab == tab && !LibraryView.opened;
+    clicked => {
+        LibraryView.show(tab);
+    }
+}
+
+export component LibraryPane inherits Rectangle {
+    property <length> row-height: 44px;
+    // A track can be played and added. So can an artist and an album,
+    // with all their tracks. A genre is only opened.
+    property <LibraryRowKind> picked: LibraryView.selected >= 0 ? LibraryView.rows[LibraryView.selected].kind : LibraryRowKind.loading;
+    property <bool> playable: root.picked != LibraryRowKind.genre && root.picked != LibraryRowKind.loading;
+
+    function tell-visible() {
+        LibraryView.visible(floor(-list.content-y / row-height), ceil((-list.content-y + list.visible-height) / row-height));
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            TabButton {
+                tab: "artists";
+                label: @tr("Artists");
+                text: @tr("Artists");
+            }
+
+            TabButton {
+                tab: "albums";
+                label: @tr("Albums");
+                text: @tr("Albums");
+            }
+
+            TabButton {
+                tab: "genres";
+                label: @tr("Genres");
+                text: @tr("Genres");
+            }
+
+            Text {
+                text: LibraryView.scan-text();
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+                horizontal-stretch: 1;
+                color: Palette.foreground.transparentize(40%);
+                accessible-role: text;
+                accessible-label: @tr("Scan");
+                accessible-value: self.text;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-bottom: 6px;
+            spacing: 4px;
+            ToolButton {
+                label: @tr("Back");
+                text: @tr("Back");
+                enabled: LibraryView.opened;
+                clicked => {
+                    LibraryView.up();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Play");
+                text: @tr("Play");
+                enabled: root.playable;
+                clicked => {
+                    LibraryView.play(LibraryView.selected);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Add to queue");
+                text: @tr("Add to queue");
+                enabled: root.playable;
+                clicked => {
+                    LibraryView.add(LibraryView.selected);
+                }
+            }
+
+            ToolButton {
+                label: @tr("Play next");
+                text: @tr("Play next");
+                enabled: root.playable;
+                clicked => {
+                    LibraryView.play-next(LibraryView.selected);
+                }
+            }
+
+            Text {
+                text: LibraryView.opened ? LibraryView.name(LibraryView.heading-name, LibraryView.heading) : "";
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                font-weight: 600;
+                accessible-role: text;
+                accessible-label: @tr("Opened");
+                accessible-value: self.text;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            if LibraryView.problem != "": Text {
+                text: @tr("The library is not available: {}", LibraryView.problem);
+                color: Palette.foreground.transparentize(40%);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                accessible-role: text;
+                accessible-label: @tr("Library problem");
+                accessible-value: self.text;
+            }
+
+            if LibraryView.problem == "" && LibraryView.no-folders: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text {
+                    text: @tr("No music folders have been named. Name the folders your music is in, and it is shown here by artist and album.");
+                    color: Palette.foreground.transparentize(40%);
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: @tr("No music folders");
+                    accessible-value: self.text;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    ToolButton {
+                        label: @tr("Music folders in the settings");
+                        text: @tr("Open the settings");
+                        clicked => {
+                            LibraryView.open-settings();
+                        }
+                    }
+                }
+            }
+
+            list := ListView {
+                visible: LibraryView.problem == "" && !LibraryView.no-folders;
+                accessible-role: AccessibleRole.list;
+                accessible-label: @tr("Library");
+                changed content-y => {
+                    root.tell-visible();
+                }
+                changed visible-height => {
+                    root.tell-visible();
+                }
+                for row[index] in LibraryView.rows: Rectangle {
+                    height: root.row-height;
+                    background: index == LibraryView.selected ? Palette.accent-background.transparentize(55%)
+                        : touch.has-hover ? Palette.control-background
+                        : transparent;
+
+                    accessible-role: list-item;
+                    accessible-label: LibraryView.name(row.name, row.title);
+                    accessible-description: LibraryView.detail(row);
+                    accessible-item-index: index;
+                    accessible-item-selected: index == LibraryView.selected;
+                    accessible-action-default => {
+                        if row.kind == LibraryRowKind.track {
+                            LibraryView.play(index);
+                        } else {
+                            LibraryView.open(index);
+                        }
+                    }
+
+                    touch := TouchArea {
+                        clicked => {
+                            LibraryView.selected = index;
+                        }
+                        double-clicked => {
+                            if row.kind == LibraryRowKind.track {
+                                LibraryView.play(index);
+                            } else {
+                                LibraryView.open(index);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        if row.kind == LibraryRowKind.track: Text {
+                            width: 36px;
+                            text: row.number;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: LibraryView.name(row.name, row.title);
+                                overflow: elide;
+                                font-weight: row.kind == LibraryRowKind.track ? 400 : 600;
+                            }
+
+                            Text {
+                                text: LibraryView.detail(row);
+                                overflow: elide;
+                                font-size: 11px;
+                                color: Palette.foreground.transparentize(40%);
+                            }
+                        }
+
+                        if row.kind == LibraryRowKind.track: Text {
+                            text: row.duration;
+                            vertical-alignment: center;
+                            color: Palette.foreground.transparentize(40%);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
