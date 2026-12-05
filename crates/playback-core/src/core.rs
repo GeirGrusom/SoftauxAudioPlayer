@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::persist::{NoStore, SavedFile, StorePort};
 use crate::ports::{
-    EnginePort, EngineReport, EngineTrack, Expanded, FolderReport, LibraryPort, LibraryRemade,
-    PluginPort, Resolved,
+    EnginePort, EngineReport, EngineTrack, Expanded, FolderNews, FolderReport, LibraryPort,
+    LibraryRemade, PluginPort, Resolved,
 };
 use crate::state::{
     AudioSettings, Change, EntryId, MusicFolder, Notice, Output, ParamValue, PlayState, Queue,
@@ -1003,7 +1003,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             }
             Command::ListDevices => self.engine.list_devices(),
             Command::AddMusicFolder(folder) => {
-                let folder = std::path::absolute(&folder).unwrap_or(folder);
+                let folder = MusicFolder::new(std::path::absolute(&folder).unwrap_or(folder)).path;
                 let folders = &mut self.state.music_folders;
                 if !folders.iter().any(|named| folder.starts_with(&named.path)) {
                     folders.retain(|named| !named.path.starts_with(&folder));
@@ -1053,10 +1053,33 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
         else {
             return;
         };
-        if (folder.status, &folder.unwatched) != (report.status, &report.unwatched) {
-            folder.status = report.status;
-            folder.unwatched = report.unwatched;
-            self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        let before = folder.clone();
+        match report.news {
+            FolderNews::Status(status) => folder.status = status,
+            FolderNews::Watched => folder.unwatched = None,
+            FolderNews::Unwatched(reason) => folder.unwatched = Some(reason),
+        }
+        let after = folder.clone();
+        if after == before {
+            return;
+        }
+        self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        // The listener is told when a folder stops being watched, once:
+        // while it stays so, the settings say it. Whoever starts listening
+        // later is told as well, since it mostly happens as the player
+        // starts.
+        let about = |notice: &Notice| matches!(notice, Notice::MusicFolderUnwatched { folder, .. } if *folder == after.path);
+        match (before.unwatched, after.unwatched) {
+            (None, Some(reason)) => {
+                let notice = Notice::MusicFolderUnwatched {
+                    folder: after.path.clone(),
+                    reason,
+                };
+                self.startup_notices.push(notice.clone());
+                self.publish(Change::Notice(notice));
+            }
+            (Some(_), None) => self.startup_notices.retain(|notice| !about(notice)),
+            _ => {}
         }
     }
 

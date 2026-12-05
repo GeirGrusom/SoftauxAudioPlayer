@@ -143,6 +143,9 @@ pub enum Notice {
     /// The library's database could not be read. It was moved aside, and
     /// the library is being made again from the music files.
     LibraryRemade { moved_to: PathBuf, reason: String },
+    /// Changes in a music folder, or in part of it, are not noticed while
+    /// the player runs. They are found when it is next looked through.
+    MusicFolderUnwatched { folder: PathBuf, reason: String },
 }
 
 /// Identifies a slot of the DSP chain for as long as the slot exists,
@@ -375,10 +378,13 @@ pub struct MusicFolder {
 }
 
 impl MusicFolder {
-    /// A folder the Library has said nothing about yet.
+    /// A folder the Library has said nothing about yet. The path is kept
+    /// part by part, so that "/music/" and "/music" are one folder: the
+    /// Library finds a file by the folder it is in, and a folder named
+    /// with a stroke at its end would not be the folder its files are in.
     pub fn new(path: PathBuf) -> Self {
         Self {
-            path,
+            path: path.components().collect(),
             status: FolderStatus::Pending,
             unwatched: None,
         }

@@ -401,6 +401,26 @@ fn notice_of_the_library_made_again_says_so_with_the_reason() {
     );
 }
 
+// nornheim: SOFT-84/AC7
+#[test]
+fn notice_of_a_music_folder_that_is_not_watched_names_the_folder_and_the_reason() {
+    let rig = showing(playing());
+
+    rig.shell
+        .apply(&Change::Notice(Notice::MusicFolderUnwatched {
+            folder: "/music".into(),
+            reason: "the limit on watched folders was reached".into(),
+        }));
+
+    assert_eq!(
+        rig.control("Notice").accessible_value().as_deref(),
+        Some(
+            "Changes in /music are not noticed until it is scanned: the limit on watched \
+             folders was reached"
+        )
+    );
+}
+
 // nornheim: SOFT-30/AC5
 #[test]
 fn following_a_notice_about_a_track_opens_the_queue() {

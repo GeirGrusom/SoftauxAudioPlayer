@@ -115,6 +115,7 @@ pub enum NoticeKind {
     RemoveFailed,
     StateUnreadable,
     LibraryRemade,
+    FolderUnwatched,
 }
 
 /// A notice as the view shows it. The words around the subject and the
@@ -236,6 +237,12 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
         Notice::LibraryRemade { reason, .. } => view(
             NoticeKind::LibraryRemade,
             String::new(),
+            reason.clone(),
+            NoticeTarget::Nothing,
+        ),
+        Notice::MusicFolderUnwatched { folder, reason } => view(
+            NoticeKind::FolderUnwatched,
+            folder.to_string_lossy().into_owned(),
             reason.clone(),
             NoticeTarget::Nothing,
         ),

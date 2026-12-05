@@ -16,6 +16,8 @@
 
 pub mod local;
 
+use std::sync::Arc;
+
 use crate::tags::RawMetadata;
 
 /// What an item was like when it was listed. An item that has changed
@@ -63,6 +65,23 @@ pub struct Listed {
     pub more: Option<Cursor>,
 }
 
+/// What a source says of its own accord about the roots it was asked to
+/// watch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hint {
+    /// Something under this root may have changed. It says no more than
+    /// that, and is not to be trusted for more: whoever is told looks.
+    Changed(ContainerId),
+    /// Changes under this root are told of from now on.
+    Watched(ContainerId),
+    /// Changes under this root, or under part of it, are not told of, and
+    /// why. What changes there is found when the root is next looked
+    /// through.
+    Unwatched { root: ContainerId, reason: String },
+}
+
+pub type Hints = Arc<dyn Fn(Hint) + Send + Sync>;
+
 /// A source of music.
 pub trait Source: Send + Sync {
     /// What the source is called in the database. It does not change for as
@@ -79,4 +98,13 @@ pub trait Source: Send + Sync {
     /// (0 for an item that is one piece). An error is the reason there are
     /// none, and is kept in their place.
     fn describe(&self, item: &ItemKey, subsong: u32) -> Result<RawMetadata, String>;
+
+    /// Watches these roots, and no others, for changes, and tells of them
+    /// through `hints`, on a thread of the source's own. For each root it
+    /// says whether it is watched. A source that cannot tell when
+    /// something changes says nothing, and its roots are kept right by
+    /// being looked through.
+    fn watch(&self, roots: &[ContainerId], hints: Hints) {
+        let _ = (roots, hints);
+    }
 }

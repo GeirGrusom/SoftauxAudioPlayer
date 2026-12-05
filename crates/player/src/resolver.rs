@@ -10,7 +10,9 @@ use softaux_library::scan::Progress;
 use softaux_library::service::{EventSink, ExtensionSource, Library, LibraryEvent};
 use softaux_library::sources::Extensions;
 use softaux_playback_core::control::Message;
-use softaux_playback_core::ports::{Expanded, FolderReport, LibraryPort, LibraryRemade, Resolved};
+use softaux_playback_core::ports::{
+    Expanded, FolderNews, FolderReport, LibraryPort, LibraryRemade, Resolved,
+};
 use softaux_playback_core::state::{FolderStatus, Scan, TrackRef};
 use softaux_plugin_host::decoders::Decoders;
 
@@ -57,13 +59,18 @@ pub fn to_control_and_interface(
             LibraryEvent::Database(_) => return,
             LibraryEvent::MusicFolder { folder, available } => Message::MusicFolder(FolderReport {
                 folder,
-                status: if available {
+                news: FolderNews::Status(if available {
                     FolderStatus::Read
                 } else {
                     FolderStatus::Missing
-                },
-                unwatched: None,
+                }),
             }),
+            LibraryEvent::MusicFolderWatched { folder, unwatched } => {
+                Message::MusicFolder(FolderReport {
+                    folder,
+                    news: unwatched.map_or(FolderNews::Watched, FolderNews::Unwatched),
+                })
+            }
             LibraryEvent::Scan(progress) => Message::Scan(match progress {
                 Progress::Idle => Scan::Idle,
                 Progress::Walking => Scan::Walking,

@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::database::writer::Writer;
 use crate::database::{self, Change, Known, RootKey, Stored};
@@ -30,6 +30,54 @@ use crate::source::{ContainerId, ItemKey, ListedItem, Source, Stamp};
 /// How long after an item was seen new or changed it is looked at again,
 /// to find out whether it has stopped changing.
 pub const SETTLE: Duration = Duration::from_secs(2);
+
+/// How long a root has to have been quiet, with no hint of a change, before
+/// it is scanned for the hints it has had. Copying an album in gives
+/// hundreds of hints in a few seconds, and they are to cause one scan when
+/// the copying pauses and not one each.
+pub const QUIET: Duration = Duration::from_secs(1);
+
+/// Gathers the hints of changes to roots until each root has been quiet for
+/// a while.
+#[derive(Debug, Default)]
+pub struct Gatherer {
+    /// The roots hinted at, each with when it was last hinted at.
+    hinted: HashMap<ContainerId, Instant>,
+}
+
+impl Gatherer {
+    /// Takes in a hint that something under `root` may have changed.
+    pub fn hint(&mut self, root: ContainerId, now: Instant) {
+        self.hinted.insert(root, now);
+    }
+
+    /// The roots that have been hinted at and have been quiet since for
+    /// [`QUIET`]. They are scanned now, and are no longer waited for.
+    pub fn due(&mut self, now: Instant) -> Vec<ContainerId> {
+        let mut due: Vec<ContainerId> = self
+            .hinted
+            .iter()
+            .filter(|(_, last)| now.saturating_duration_since(**last) >= QUIET)
+            .map(|(root, _)| root.clone())
+            .collect();
+        due.sort();
+        for root in &due {
+            self.hinted.remove(root);
+        }
+        due
+    }
+
+    /// When the first of the roots hinted at will have been quiet for long
+    /// enough, if any is waited for.
+    pub fn next(&self) -> Option<Instant> {
+        self.hinted.values().min().map(|last| *last + QUIET)
+    }
+
+    /// Forgets the hints for every root but these.
+    pub fn keep_only(&mut self, roots: &[ContainerId]) {
+        self.hinted.retain(|root, _| roots.contains(root));
+    }
+}
 
 /// While more items than this are left to read, progress is reported for
 /// one item in this many.
@@ -236,6 +284,14 @@ impl Scanner {
         self.roots = roots;
         for root in new {
             self.scan(&root, Trust::Now);
+        }
+    }
+
+    /// Scans the root this container is, if it is one.
+    pub fn scan_root(&mut self, container: &ContainerId, trust: Trust) {
+        let root = self.root(container.clone());
+        if self.roots.contains(&root) {
+            self.scan(&root, trust);
         }
     }
 
@@ -1036,6 +1092,21 @@ mod tests {
 
     // nornheim: SOFT-83/AC6
     #[test]
+    fn item_under_a_root_that_is_replaced_by_the_container_it_is_in_is_stored_under_the_new_root() {
+        let mut rig = Rig::new();
+        rig.put("music", &[], &["disc"]);
+        rig.put("disc", &["a"], &[]);
+        rig.scanner.set_roots(vec![container("music")]);
+        rig.work_all();
+
+        rig.scanner.set_roots(vec![container("disc")]);
+        rig.work_all();
+
+        assert_eq!(rig.title("disc", "a"), Some(Ok("a as of 1".into())));
+    }
+
+    // nornheim: SOFT-83/AC6
+    #[test]
     fn item_waiting_to_be_read_when_its_root_is_taken_away_is_not_read() {
         let mut rig = Rig::new();
         rig.put("music", &["a"], &[]);
@@ -1205,5 +1276,109 @@ mod tests {
             (rig.title("music", "b"), rig.scanner.has_unsettled()),
             (None, false)
         );
+    }
+
+    // nornheim: SOFT-84/AC4
+    #[test]
+    fn items_in_a_container_that_has_appeared_are_read_once_they_have_been_seen_twice() {
+        let mut rig = Rig::scanned(&["a"]);
+        rig.put("music", &["a"], &["music/new album"]);
+        rig.put("music/new album", &["b", "c"], &[]);
+        rig.scanner.scan_root(&container("music"), Trust::Settled);
+
+        rig.scanner.look_again();
+        rig.work_all();
+
+        assert_eq!(
+            [
+                rig.title("music/new album", "b"),
+                rig.title("music/new album", "c")
+            ],
+            [Some(Ok("b as of 1".into())), Some(Ok("c as of 1".into()))]
+        );
+    }
+
+    // nornheim: SOFT-84/AC9
+    #[test]
+    fn container_that_is_not_a_root_is_not_scanned_as_one() {
+        let mut rig = Rig::scanned(&["a"]);
+        rig.put("elsewhere", &["b"], &[]);
+
+        rig.scanner.scan_root(&container("elsewhere"), Trust::Now);
+        rig.work_all();
+
+        assert_eq!(rig.title("elsewhere", "b"), None);
+    }
+
+    fn at(start: Instant, milliseconds: u64) -> Instant {
+        start + Duration::from_millis(milliseconds)
+    }
+
+    // nornheim: SOFT-84/AC1
+    #[test]
+    fn burst_of_hints_for_a_root_is_one_scan_of_it_when_it_has_been_quiet() {
+        let start = Instant::now();
+        let mut gatherer = Gatherer::default();
+        for milliseconds in [0, 100, 200, 300] {
+            gatherer.hint(container("music"), at(start, milliseconds));
+        }
+
+        let due = [900, 1300, 1400].map(|milliseconds| gatherer.due(at(start, milliseconds)));
+
+        assert_eq!(due, [vec![], vec![container("music")], vec![]]);
+    }
+
+    // nornheim: SOFT-84/AC1
+    #[test]
+    fn root_that_is_hinted_at_again_is_waited_for_from_the_last_hint() {
+        let start = Instant::now();
+        let mut gatherer = Gatherer::default();
+        gatherer.hint(container("music"), start);
+        gatherer.hint(container("music"), at(start, 800));
+
+        assert_eq!(gatherer.next(), Some(at(start, 800) + QUIET));
+    }
+
+    // nornheim: SOFT-84/AC2
+    #[test]
+    fn hints_for_two_roots_are_a_scan_of_each() {
+        let start = Instant::now();
+        let mut gatherer = Gatherer::default();
+        gatherer.hint(container("music"), start);
+        gatherer.hint(container("more"), start);
+
+        assert_eq!(
+            gatherer.due(start + QUIET),
+            [container("more"), container("music")]
+        );
+    }
+
+    // nornheim: SOFT-84/AC2
+    #[test]
+    fn root_hinted_at_later_is_scanned_later_than_one_that_has_gone_quiet() {
+        let start = Instant::now();
+        let mut gatherer = Gatherer::default();
+        gatherer.hint(container("music"), start);
+        gatherer.hint(container("more"), at(start, 700));
+
+        assert_eq!(gatherer.due(start + QUIET), [container("music")]);
+    }
+
+    // nornheim: SOFT-84/AC9
+    #[test]
+    fn hint_for_a_root_that_is_no_longer_one_is_forgotten() {
+        let start = Instant::now();
+        let mut gatherer = Gatherer::default();
+        gatherer.hint(container("music"), start);
+
+        gatherer.keep_only(&[container("more")]);
+
+        assert_eq!(gatherer.due(start + QUIET), []);
+    }
+
+    // nornheim: SOFT-84/AC1
+    #[test]
+    fn gatherer_with_no_hints_waits_for_nothing() {
+        assert_eq!(Gatherer::default().next(), None);
     }
 }

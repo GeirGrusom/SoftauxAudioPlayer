@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crate::core::{Command, SAVE_DELAY};
 use crate::persist::{Saved, SavedFile, SavedSettings, settings_from_text};
-use crate::ports::{EngineReport, FolderReport, PluginReport};
-use crate::state::{Change, FolderStatus, MusicFolder, Plugins, Scan};
+use crate::ports::{EngineReport, FolderNews, FolderReport, PluginReport};
+use crate::state::{Change, FolderStatus, MusicFolder, Notice, Plugins, Scan};
 use crate::testing::{Rig, bare, rig, rig_of};
 
 fn folder(path: &str) -> MusicFolder {
@@ -231,8 +231,7 @@ fn music_folder_the_library_has_read_is_published_as_read() {
 
     rig.core.music_folder_reported(FolderReport {
         folder: "/mnt/more".into(),
-        status: FolderStatus::Read,
-        unwatched: None,
+        news: FolderNews::Status(FolderStatus::Read),
     });
 
     assert_eq!(
@@ -254,8 +253,7 @@ fn music_folder_that_cannot_be_watched_is_published_with_the_reason() {
 
     rig.core.music_folder_reported(FolderReport {
         folder: "/music".into(),
-        status: FolderStatus::Read,
-        unwatched: Some("the limit on watches was reached".into()),
+        news: FolderNews::Unwatched("the limit on watches was reached".into()),
     });
 
     assert_eq!(
@@ -271,8 +269,7 @@ fn music_folder_that_is_not_there_is_published_as_missing() {
 
     rig.core.music_folder_reported(FolderReport {
         folder: "/music".into(),
-        status: FolderStatus::Missing,
-        unwatched: None,
+        news: FolderNews::Status(FolderStatus::Missing),
     });
 
     assert_eq!(
@@ -289,8 +286,7 @@ fn report_of_a_folder_that_is_no_longer_a_music_folder_leaves_the_state_as_it_wa
 
     rig.core.music_folder_reported(FolderReport {
         folder: "/removed".into(),
-        status: FolderStatus::Read,
-        unwatched: None,
+        news: FolderNews::Status(FolderStatus::Read),
     });
 
     assert_eq!(rig.core.state(), &before);
@@ -304,8 +300,7 @@ fn what_the_library_says_of_a_music_folder_is_not_written_to_the_settings_file()
     let written = rig.shared.borrow().saves.len();
     rig.core.music_folder_reported(FolderReport {
         folder: "/music".into(),
-        status: FolderStatus::Read,
-        unwatched: None,
+        news: FolderNews::Status(FolderStatus::Read),
     });
 
     rig.advance(SAVE_DELAY);
@@ -338,8 +333,7 @@ fn subscriber_that_comes_later_is_sent_the_music_folders_as_the_library_last_rep
     let mut rig = with_folders(&["/music"]);
     rig.core.music_folder_reported(FolderReport {
         folder: "/music".into(),
-        status: FolderStatus::Read,
-        unwatched: None,
+        news: FolderNews::Status(FolderStatus::Read),
     });
     let (subscriber, changes) = std::sync::mpsc::channel();
 
@@ -377,4 +371,137 @@ fn library_is_told_that_the_formats_may_have_changed_when_the_plugins_have_been_
     )));
 
     assert_eq!(rig.shared.borrow().format_changes, 1);
+}
+
+fn unwatched(rig: &mut Rig, folder: &str, reason: &str) {
+    rig.core.music_folder_reported(FolderReport {
+        folder: folder.into(),
+        news: FolderNews::Unwatched(reason.into()),
+    });
+}
+
+fn notices(changes: &[Change]) -> Vec<Notice> {
+    changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Notice(notice) => Some(notice.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// nornheim: SOFT-84/AC7
+#[test]
+fn music_folder_that_stops_being_watched_is_announced_with_the_reason() {
+    let mut rig = with_folders(&["/music"]);
+
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+
+    assert_eq!(
+        notices(&rig.published()),
+        [Notice::MusicFolderUnwatched {
+            folder: "/music".into(),
+            reason: "the limit on watched folders was reached".into(),
+        }]
+    );
+}
+
+// nornheim: SOFT-84/AC8
+#[test]
+fn music_folder_reported_as_not_watched_a_second_time_is_announced_once() {
+    let mut rig = with_folders(&["/music"]);
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+
+    assert_eq!(notices(&rig.published()).len(), 1);
+}
+
+// nornheim: SOFT-84/AC8
+#[test]
+fn music_folder_that_is_not_watched_keeps_what_the_library_said_of_its_contents() {
+    let mut rig = with_folders(&["/music"]);
+    rig.core.music_folder_reported(FolderReport {
+        folder: "/music".into(),
+        news: FolderNews::Status(FolderStatus::Read),
+    });
+
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+
+    assert_eq!(rig.core.state().music_folders[0].status, FolderStatus::Read);
+}
+
+// nornheim: SOFT-84/AC6
+#[test]
+fn music_folder_that_is_watched_again_is_published_without_a_reason() {
+    let mut rig = with_folders(&["/music"]);
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+
+    rig.core.music_folder_reported(FolderReport {
+        folder: "/music".into(),
+        news: FolderNews::Watched,
+    });
+
+    assert_eq!(rig.core.state().music_folders[0].unwatched, None);
+}
+
+// nornheim: SOFT-84/AC7
+#[test]
+fn subscriber_that_comes_later_is_told_of_a_music_folder_that_is_not_watched() {
+    let mut rig = with_folders(&["/music"]);
+    unwatched(
+        &mut rig,
+        "/music",
+        "the limit on watched folders was reached",
+    );
+    let (subscriber, changes) = std::sync::mpsc::channel();
+
+    rig.core.subscribe(subscriber);
+
+    let told: Vec<Change> = changes.try_iter().collect();
+    assert_eq!(
+        notices(&told),
+        [Notice::MusicFolderUnwatched {
+            folder: "/music".into(),
+            reason: "the limit on watched folders was reached".into(),
+        }]
+    );
+}
+
+// nornheim: SOFT-82/AC2
+#[test]
+fn music_folder_named_with_a_stroke_at_its_end_is_the_folder_without_it() {
+    let mut rig = rig(0);
+
+    add(&mut rig, "/music/Stellaris/");
+
+    assert_eq!(rig.core.state().music_folders, [folder("/music/Stellaris")]);
+}
+
+// nornheim: SOFT-82/AC2
+#[test]
+fn music_folder_saved_with_a_stroke_at_its_end_is_given_to_the_library_without_it() {
+    let rig = restored_with(&["/music/Stellaris/"]);
+
+    assert_eq!(given(&rig), Some(paths(&["/music/Stellaris"])));
 }

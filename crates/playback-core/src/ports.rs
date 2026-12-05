@@ -199,14 +199,22 @@ pub trait LibraryPort {
     fn formats_changed(&mut self);
 }
 
-/// What the Library says of one of the music folders it was given.
+/// Something the Library says of one of the music folders it was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderReport {
     pub folder: PathBuf,
-    pub status: FolderStatus,
-    /// Why changes in the folder, or in part of it, are not noticed while
-    /// the player runs. `None` when they are.
-    pub unwatched: Option<String>,
+    pub news: FolderNews,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderNews {
+    /// What is known of the folder's contents.
+    Status(FolderStatus),
+    /// Changes in the folder are noticed while the player runs.
+    Watched,
+    /// Changes in the folder, or in part of it, are not noticed while the
+    /// player runs, and why.
+    Unwatched(String),
 }
 
 /// Tracks the Library found in sources it was asked to expand.

@@ -487,6 +487,7 @@ impl Inner {
                 NoticeKind::RemoveFailed => ui::NoticeKind::RemoveFailed,
                 NoticeKind::StateUnreadable => ui::NoticeKind::StateUnreadable,
                 NoticeKind::LibraryRemade => ui::NoticeKind::LibraryRemade,
+                NoticeKind::FolderUnwatched => ui::NoticeKind::FolderUnwatched,
             },
             subject: view.subject.as_str().into(),
             detail: view.detail.as_str().into(),

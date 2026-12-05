@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Instant;
 
 use crate::cover::CoverImage;
 use crate::database::search::Hit;
@@ -23,8 +24,9 @@ use crate::metadata::TrackMetadata;
 use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
 use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
 use crate::resolve::{self, Unplayable};
-use crate::scan::{Progress, SETTLE, ScanEvent, Scanner, Trust};
+use crate::scan::{Gatherer, Progress, SETTLE, ScanEvent, Scanner, Trust};
 use crate::source::local::{self, LocalSource};
+use crate::source::{Hint, Hints, Source};
 use crate::sources::{self, Extensions};
 use crate::tags::TagSource;
 use crate::track::TrackRef;
@@ -89,6 +91,14 @@ pub enum LibraryEvent {
     /// was found in one that could not is kept as it was. Sent of the
     /// Library's own accord.
     MusicFolder { folder: PathBuf, available: bool },
+    /// Whether changes in a music folder are noticed while the player
+    /// runs, and when they are not, or not in all of it, why. They are
+    /// then found when the folder is next looked through. Sent of the
+    /// Library's own accord.
+    MusicFolderWatched {
+        folder: PathBuf,
+        unwatched: Option<String>,
+    },
     /// What the scan of the music folders is doing. Sent of the Library's
     /// own accord.
     Scan(Progress),
@@ -275,6 +285,8 @@ enum ScanRequest {
     Again,
     /// The files that can be played may be others than they were.
     Formats,
+    /// The source says something of the folders it watches.
+    Hint(Hint),
 }
 
 enum WalkRequest {
@@ -480,52 +492,90 @@ impl Library {
         {
             let events = Arc::clone(&events);
             let scan_extensions = Arc::clone(&extensions);
+            let source = Arc::new(LocalSource::new(Arc::clone(&tags), Arc::clone(&extensions)));
             let mut scanner = Scanner::new(
-                Arc::new(LocalSource::new(Arc::clone(&tags), Arc::clone(&extensions))),
+                Arc::clone(&source) as Arc<dyn Source>,
                 database,
                 Arc::new(reader.idle()),
-                Arc::new(move |event| {
-                    events(match event {
-                        ScanEvent::Root { root, available } => LibraryEvent::MusicFolder {
-                            folder: local::folder(&root.container),
-                            available,
-                        },
-                        ScanEvent::Progress(progress) => LibraryEvent::Scan(progress),
-                    });
-                }),
+                {
+                    let events = Arc::clone(&events);
+                    Arc::new(move |event| {
+                        events(match event {
+                            ScanEvent::Root { root, available } => LibraryEvent::MusicFolder {
+                                folder: local::folder(&root.container),
+                                available,
+                            },
+                            ScanEvent::Progress(progress) => LibraryEvent::Scan(progress),
+                        });
+                    })
+                },
             );
-            // Ends when the Library, and with it the sender, is dropped.
+            // What the source says of the folders it watches comes in with
+            // the requests, so that one thread decides what is scanned.
+            let hints: Hints = {
+                let scans = Mutex::new(scans.clone());
+                Arc::new(move |hint| {
+                    let _ = scans
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .send(ScanRequest::Hint(hint));
+                })
+            };
+            // Ends when the Library, and with it the sender, is dropped,
+            // and with the thread the source and its watching.
             let _scanner = thread::Builder::new()
                 .name("library-scan".into())
                 .spawn(move || {
                     // The extensions the folders were last looked through
                     // for.
                     let mut formats = None;
+                    let mut gatherer = Gatherer::default();
+                    // When what was seen new or changed is looked at again.
+                    let mut look_at: Option<Instant> = None;
                     loop {
-                        // While something is waiting to be looked at
-                        // again, a request is waited for no longer than
-                        // that takes.
-                        let request = if scanner.has_unsettled() {
-                            match scan_inbox.recv_timeout(SETTLE) {
-                                Ok(request) => Some(request),
-                                Err(RecvTimeoutError::Timeout) => None,
-                                Err(RecvTimeoutError::Disconnected) => return,
-                            }
+                        let now = Instant::now();
+                        for root in gatherer.due(now) {
+                            scanner.scan_root(&root, Trust::Settled);
+                        }
+                        if look_at.is_some_and(|at| at <= now) {
+                            scanner.look_again();
+                            look_at = None;
+                        }
+                        if scanner.has_unsettled() {
+                            look_at.get_or_insert(Instant::now() + SETTLE);
                         } else {
-                            match scan_inbox.recv() {
-                                Ok(request) => Some(request),
-                                Err(_) => return,
+                            look_at = None;
+                        }
+                        // A request is waited for until something is due.
+                        let due = [gatherer.next(), look_at].into_iter().flatten().min();
+                        let request = match due {
+                            Some(due) => {
+                                let wait = due.saturating_duration_since(Instant::now());
+                                match scan_inbox.recv_timeout(wait) {
+                                    Ok(request) => request,
+                                    Err(RecvTimeoutError::Timeout) => continue,
+                                    Err(RecvTimeoutError::Disconnected) => return,
+                                }
                             }
+                            None => match scan_inbox.recv() {
+                                Ok(request) => request,
+                                Err(_) => return,
+                            },
                         };
                         match request {
-                            Some(ScanRequest::Folders(folders)) => scanner.set_roots(
-                                folders
+                            ScanRequest::Folders(folders) => {
+                                let roots: Vec<_> = folders
                                     .iter()
                                     .map(|folder| local::container(folder))
-                                    .collect(),
-                            ),
-                            Some(ScanRequest::Again) => scanner.scan_all(Trust::Settled),
-                            Some(ScanRequest::Formats) => {
+                                    .collect();
+                                gatherer.keep_only(&roots);
+                                // Watched before they are scanned, so that
+                                // what changes during the scan is noticed.
+                                source.watch(&roots, Arc::clone(&hints));
+                                scanner.set_roots(roots);
+                            }
+                            ScanRequest::Again => scanner.scan_all(Trust::Settled),
+                            ScanRequest::Formats => {
                                 // What is there has been there: only what
                                 // counts as playable has changed.
                                 let now = Some(scan_extensions());
@@ -534,7 +584,21 @@ impl Library {
                                     scanner.scan_all(Trust::Now);
                                 }
                             }
-                            None => scanner.look_again(),
+                            ScanRequest::Hint(Hint::Changed(root)) => {
+                                gatherer.hint(root, Instant::now());
+                            }
+                            ScanRequest::Hint(Hint::Watched(root)) => {
+                                events(LibraryEvent::MusicFolderWatched {
+                                    folder: local::folder(&root),
+                                    unwatched: None,
+                                });
+                            }
+                            ScanRequest::Hint(Hint::Unwatched { root, reason }) => {
+                                events(LibraryEvent::MusicFolderWatched {
+                                    folder: local::folder(&root),
+                                    unwatched: Some(reason),
+                                });
+                            }
                         }
                     }
                 });
@@ -1395,5 +1459,39 @@ mod tests {
                 duration: None,
             })]
         );
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn file_made_in_a_music_folder_is_in_the_library_without_anything_being_asked() {
+        let (folder, directory, library, events) = scanned(1);
+        let database = folder.path().join("library.db");
+
+        std::fs::write(directory.path().join("new.flac"), b"audio").unwrap();
+
+        // The folder is quiet for a second, the file is seen new, and is
+        // read when it is seen the same two seconds later.
+        let title = (0..500).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            title_stored(&database, &directory.path().join("new.flac"))
+        });
+        drop((library, events));
+        assert_eq!(title.as_deref(), Some("Untitled"));
+    }
+
+    // nornheim: SOFT-84/AC6
+    #[test]
+    fn music_folder_that_is_there_is_answered_for_as_watched() {
+        let folder = TempDir::new().unwrap();
+        let directory = music(1);
+        let (library, events) = library_with_database(&folder.path().join("library.db"));
+
+        library.set_music_folders(vec![directory.path().to_owned()]);
+
+        let watched = (0..50).find_map(|_| match next(&events) {
+            LibraryEvent::MusicFolderWatched { folder, unwatched } => Some((folder, unwatched)),
+            _ => None,
+        });
+        assert_eq!(watched, Some((directory.path().to_owned(), None)));
     }
 }

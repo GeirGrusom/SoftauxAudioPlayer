@@ -5,10 +5,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{ContainerId, Cursor, ItemKey, Listed, ListedItem, Source, Stamp};
+use notify::{RecursiveMode, Watcher};
+
+use super::{ContainerId, Cursor, Hint, Hints, ItemKey, Listed, ListedItem, Source, Stamp};
 use crate::service::ExtensionSource;
 use crate::sources::is_hidden;
 use crate::tags::{RawMetadata, TagSource};
@@ -109,10 +111,94 @@ pub fn stamp_of(path: &Path) -> std::io::Result<Stamp> {
     Ok(stamp(metadata.len(), metadata.modified().ok()))
 }
 
+/// Why a folder is not watched when the operating system's limit on what a
+/// user may watch has been reached.
+#[cfg(target_os = "linux")]
+pub const LIMIT_REACHED: &str = "the limit on watched folders was reached; it is the system setting \
+                                 fs.inotify.max_user_watches";
+#[cfg(not(target_os = "linux"))]
+pub const LIMIT_REACHED: &str = "the system's limit on watched folders was reached";
+
+/// The music folder a path is in or is.
+fn folder_of<'folders>(path: &Path, folders: &'folders [PathBuf]) -> Option<&'folders PathBuf> {
+    folders.iter().find(|folder| path.starts_with(folder))
+}
+
+/// What a notice from the operating system means for the music folders.
+///
+/// A notice that something was made, changed or removed is a hint for the
+/// music folder it happened in. One that something was opened or read is
+/// nothing: the scan's own reading makes those. One that notices were
+/// lost is a hint for every folder. An error is a folder that is not
+/// watched, or not all of it.
+pub fn hints_of(notice: notify::Result<notify::Event>, folders: &[PathBuf]) -> Vec<Hint> {
+    let mut hints = Vec::new();
+    match notice {
+        Ok(event) if event.need_rescan() => {
+            hints.extend(
+                folders
+                    .iter()
+                    .map(|folder| Hint::Changed(container(folder))),
+            );
+        }
+        Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => {}
+        Ok(event) => {
+            for path in &event.paths {
+                if let Some(folder) = folder_of(path, folders) {
+                    let hint = Hint::Changed(container(folder));
+                    if !hints.contains(&hint) {
+                        hints.push(hint);
+                    }
+                }
+            }
+        }
+        Err(error) => {
+            let reason = unwatched_reason(&error);
+            // An error that names no path is about all of them.
+            let named: Vec<&PathBuf> = error
+                .paths
+                .iter()
+                .filter_map(|path| folder_of(path, folders))
+                .collect();
+            let unwatched = if named.is_empty() {
+                folders.iter().collect()
+            } else {
+                named
+            };
+            for folder in unwatched {
+                let hint = Hint::Unwatched {
+                    root: container(folder),
+                    reason: reason.clone(),
+                };
+                if !hints.contains(&hint) {
+                    hints.push(hint);
+                }
+            }
+        }
+    }
+    hints
+}
+
+fn unwatched_reason(error: &notify::Error) -> String {
+    match error.kind {
+        notify::ErrorKind::MaxFilesWatch => LIMIT_REACHED.to_owned(),
+        _ => error.to_string(),
+    }
+}
+
+/// What is watched, and what watches it.
+#[derive(Default)]
+struct Watching {
+    /// Dropping it ends the watching.
+    watcher: Option<notify::RecommendedWatcher>,
+    folders: Vec<PathBuf>,
+}
+
 /// The files of this machine as a source.
 pub struct LocalSource {
     tags: Arc<dyn TagSource>,
     extensions: ExtensionSource,
+    watching: Mutex<Watching>,
 }
 
 impl LocalSource {
@@ -120,7 +206,20 @@ impl LocalSource {
     /// asked for each time a folder is listed, and whose tags are read
     /// through `tags`.
     pub fn new(tags: Arc<dyn TagSource>, extensions: ExtensionSource) -> Self {
-        Self { tags, extensions }
+        Self {
+            tags,
+            extensions,
+            watching: Mutex::default(),
+        }
+    }
+
+    /// The folders that are watched.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        self.watching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .folders
+            .clone()
     }
 }
 
@@ -180,6 +279,55 @@ impl Source for LocalSource {
             path: file(item),
             subsong,
         })
+    }
+
+    /// Watches the folders with everything under them, in the place of
+    /// whatever was watched before. A folder that cannot be watched, or
+    /// not all of it, is told of as such and is left as far as it got:
+    /// what is watched of it still gives hints.
+    fn watch(&self, roots: &[ContainerId], hints: Hints) {
+        let mut watching = self.watching.lock().unwrap_or_else(PoisonError::into_inner);
+        // The old watches go before the new ones are made, so that the two
+        // do not count against the system's limit together.
+        *watching = Watching::default();
+        let folders: Vec<PathBuf> = roots.iter().map(folder).collect();
+        if folders.is_empty() {
+            return;
+        }
+        let made = notify::recommended_watcher({
+            let folders = folders.clone();
+            let hints = Arc::clone(&hints);
+            move |notice| {
+                for hint in hints_of(notice, &folders) {
+                    hints(hint);
+                }
+            }
+        });
+        let mut watcher = match made {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                for root in roots {
+                    hints(Hint::Unwatched {
+                        root: root.clone(),
+                        reason: unwatched_reason(&error),
+                    });
+                }
+                return;
+            }
+        };
+        for (root, folder) in roots.iter().zip(&folders) {
+            match watcher.watch(folder, RecursiveMode::Recursive) {
+                Ok(()) => {
+                    watching.folders.push(folder.clone());
+                    hints(Hint::Watched(root.clone()));
+                }
+                Err(error) => hints(Hint::Unwatched {
+                    root: root.clone(),
+                    reason: unwatched_reason(&error),
+                }),
+            }
+        }
+        watching.watcher = Some(watcher);
     }
 }
 
@@ -424,6 +572,200 @@ mod tests {
                 PathBuf::from("/music/Homogenic/01 Hunter.flac"),
                 PathBuf::from("/music/Homogenic")
             )
+        );
+    }
+
+    fn folders() -> Vec<PathBuf> {
+        vec!["/music".into(), "/mnt/more".into()]
+    }
+
+    fn changed(folder: &str) -> Hint {
+        Hint::Changed(container(Path::new(folder)))
+    }
+
+    fn notice(kind: notify::EventKind, path: &str) -> notify::Result<notify::Event> {
+        Ok(notify::Event::new(kind).add_path(path.into()))
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn notice_of_a_file_made_is_a_hint_for_the_music_folder_it_is_in() {
+        let made = notify::EventKind::Create(notify::event::CreateKind::File);
+
+        assert_eq!(
+            hints_of(notice(made, "/mnt/more/album/1.flac"), &folders()),
+            [changed("/mnt/more")]
+        );
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn notice_of_something_under_no_music_folder_is_no_hint() {
+        let made = notify::EventKind::Create(notify::event::CreateKind::File);
+
+        assert_eq!(hints_of(notice(made, "/elsewhere/1.flac"), &folders()), []);
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn notice_of_a_file_being_read_is_no_hint() {
+        let read = notify::EventKind::Access(notify::event::AccessKind::Read);
+
+        assert_eq!(
+            hints_of(notice(read, "/music/album/1.flac"), &folders()),
+            []
+        );
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn notice_of_a_file_moved_within_a_music_folder_is_one_hint_for_the_folder() {
+        let moved = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
+            notify::event::RenameMode::Both,
+        )))
+        .add_path("/music/a/1.flac".into())
+        .add_path("/music/b/1.flac".into());
+
+        assert_eq!(hints_of(Ok(moved), &folders()), [changed("/music")]);
+    }
+
+    // nornheim: SOFT-84/AC5
+    #[test]
+    fn notice_that_notices_were_lost_is_a_hint_for_every_music_folder() {
+        let lost =
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan);
+
+        assert_eq!(
+            hints_of(Ok(lost), &folders()),
+            [changed("/music"), changed("/mnt/more")]
+        );
+    }
+
+    // nornheim: SOFT-84/AC7
+    #[test]
+    fn limit_on_watches_reached_under_a_music_folder_is_that_folder_not_watched_naming_the_limit() {
+        let limit = notify::Error::new(notify::ErrorKind::MaxFilesWatch)
+            .add_path("/music/new album".into());
+
+        assert_eq!(
+            hints_of(Err(limit), &folders()),
+            [Hint::Unwatched {
+                root: container(Path::new("/music")),
+                reason: LIMIT_REACHED.to_owned(),
+            }]
+        );
+    }
+
+    // nornheim: SOFT-84/AC7
+    #[test]
+    fn limit_on_watches_reached_with_no_folder_named_is_every_music_folder_not_watched() {
+        let limit = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+
+        let roots: Vec<ContainerId> = hints_of(Err(limit), &folders())
+            .into_iter()
+            .filter_map(|hint| match hint {
+                Hint::Unwatched { root, .. } => Some(root),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            roots,
+            [
+                container(Path::new("/music")),
+                container(Path::new("/mnt/more"))
+            ]
+        );
+    }
+
+    /// Collects what a source says of what it watches.
+    fn collected() -> (Hints, Arc<Mutex<Vec<Hint>>>) {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let hints: Hints = {
+            let said = Arc::clone(&said);
+            Arc::new(move |hint| said.lock().unwrap().push(hint))
+        };
+        (hints, said)
+    }
+
+    // nornheim: SOFT-84/AC6
+    #[test]
+    fn folder_that_is_there_is_said_to_be_watched() {
+        let directory = music(&["a.flac"]);
+        let (hints, said) = collected();
+        let root = container(directory.path());
+
+        source().watch(std::slice::from_ref(&root), hints);
+
+        assert_eq!(*said.lock().unwrap(), [Hint::Watched(root)]);
+    }
+
+    // nornheim: SOFT-84/AC6
+    #[test]
+    fn folder_that_is_not_there_is_said_not_to_be_watched() {
+        let directory = TempDir::new().unwrap();
+        let (hints, said) = collected();
+        let root = container(&directory.path().join("gone"));
+
+        source().watch(std::slice::from_ref(&root), hints);
+
+        let said = said.lock().unwrap();
+        assert!(
+            matches!(&said[..], [Hint::Unwatched { root: unwatched, .. }] if *unwatched == root),
+            "{said:?}"
+        );
+    }
+
+    // nornheim: SOFT-84/AC9
+    #[test]
+    fn folders_watched_are_the_ones_given_last() {
+        let first = music(&["a.flac"]);
+        let second = music(&["b.flac"]);
+        let source = source();
+        let (hints, _) = collected();
+        source.watch(
+            &[container(first.path()), container(second.path())],
+            Arc::clone(&hints),
+        );
+
+        source.watch(&[container(second.path())], hints);
+
+        assert_eq!(source.watched(), [second.path().to_owned()]);
+    }
+
+    // nornheim: SOFT-84/AC9
+    #[test]
+    fn nothing_is_watched_when_no_folders_are_given() {
+        let directory = music(&["a.flac"]);
+        let source = source();
+        let (hints, _) = collected();
+        source.watch(&[container(directory.path())], Arc::clone(&hints));
+
+        source.watch(&[], hints);
+
+        assert_eq!(source.watched(), Vec::<PathBuf>::new());
+    }
+
+    // nornheim: SOFT-84/AC3
+    #[test]
+    fn file_made_in_a_watched_folder_is_told_of_as_a_change_to_the_folder() {
+        let directory = music(&["album/a.flac"]);
+        let root = container(directory.path());
+        let (sender, changes) = std::sync::mpsc::channel();
+        let sender = Mutex::new(sender);
+        let hints: Hints = Arc::new(move |hint| {
+            if matches!(hint, Hint::Changed(_)) {
+                let _ = sender.lock().unwrap().send(hint);
+            }
+        });
+        let source = source();
+        source.watch(std::slice::from_ref(&root), hints);
+
+        std::fs::write(directory.path().join("album/b.flac"), b"audio").unwrap();
+
+        assert_eq!(
+            changes.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(Hint::Changed(root))
         );
     }
 }
