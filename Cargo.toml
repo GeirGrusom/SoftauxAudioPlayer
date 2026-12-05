@@ -71,6 +71,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # full-text index (FTS5) that search is built on. It needs a C compiler where
 # the player is built, which the build finds by itself.
 rusqlite = { version = "0.43", features = ["bundled"] }
+# Taking the accents off letters, for comparing and searching names.
+unicode-normalization = "0.1"
 
 # Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
 # version of the WebAssembly tooling that Wasmtime itself depends on.

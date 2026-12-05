@@ -9,6 +9,7 @@
 
 pub mod cover;
 pub mod database;
+pub mod fold;
 pub mod folder;
 pub mod metadata;
 pub mod natural;

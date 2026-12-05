@@ -6,7 +6,7 @@ use rusqlite::Connection;
 /// The layout this version of the player reads and writes. It is kept in
 /// the database's `user_version`, which is 0 in a file SQLite has only just
 /// made. Raise it with every change to [`TABLES`].
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// A file is an item of a source, found by the source, the container the
 /// item is in and its id there, all kept as the source gave them. For the
@@ -75,8 +75,27 @@ CREATE TABLE tracks (
     bit_rate INTEGER,
     lossless INTEGER NOT NULL DEFAULT 0,
     subsongs INTEGER NOT NULL DEFAULT 0,
+    -- The names as they are compared: see the fold module. NULL where the
+    -- name is not there or folds to nothing.
+    artist_folded TEXT,
+    album_folded TEXT,
+    album_artist_folded TEXT,
+    genre_folded TEXT,
+    -- The artist the track is listed under, folded: its album artist, or
+    -- its artist, or the one for compilations, and the empty text for a
+    -- track with neither. NULL for a track that is not in the library: one
+    -- under no root, or one that could not be read. Worked out for all the
+    -- tracks of a container whenever one of them changes.
+    filed_under TEXT,
     UNIQUE (file, subsong)
 ) STRICT;
+
+-- The library's views go by these alone. They hold the tracks that are in
+-- the library and no others.
+CREATE INDEX tracks_by_album ON tracks (filed_under, album_folded, disc_number, track_number)
+    WHERE filed_under IS NOT NULL;
+CREATE INDEX tracks_by_genre ON tracks (genre_folded)
+    WHERE filed_under IS NOT NULL AND genre_folded IS NOT NULL;
 
 CREATE TABLE other_tags (
     track INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,

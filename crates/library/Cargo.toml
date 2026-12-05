@@ -13,6 +13,7 @@ image.workspace = true
 rusqlite.workspace = true
 softaux-plugin-host.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 softaux-test-fixtures.workspace = true

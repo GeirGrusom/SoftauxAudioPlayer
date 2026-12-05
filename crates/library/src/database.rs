@@ -12,13 +12,16 @@
 //! questions has a [`Reader`] of their own and does not wait for it.
 
 mod layout;
+pub mod views;
 pub mod writer;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 
+use crate::fold::fold;
 use crate::metadata::{ReplayGain, TrackMetadata};
 use crate::source::{ContainerId, ItemKey, Stamp};
 
@@ -244,11 +247,23 @@ impl Database {
 
     /// Writes some changes, all of them or none of them. `now`, in seconds
     /// since 1970, is when the files they are about were last used.
-    pub fn apply(&mut self, changes: &[Change], now: i64) -> Result<(), DatabaseError> {
+    ///
+    /// Answers whether the library, what its views show, may be different
+    /// for it: a change to a file under no root is not one.
+    pub fn apply(&mut self, changes: &[Change], now: i64) -> Result<bool, DatabaseError> {
         let transaction = self.connection.transaction()?;
+        let mut library_changed = false;
+        // The containers whose tracks are to be put under their artists
+        // anew.
+        let mut regroup: HashSet<(&str, &ContainerId)> = HashSet::new();
         for change in changes {
             match change {
-                Change::Read(record) => store_one(&transaction, record, now)?,
+                Change::Read(record) => {
+                    if store_one(&transaction, record, now)? {
+                        library_changed = true;
+                        regroup.insert((&record.item.source, &record.item.container));
+                    }
+                }
                 Change::Used(item) => {
                     transaction
                         .prepare_cached(
@@ -257,8 +272,12 @@ impl Database {
                         )?
                         .execute(params![item.source, item.container.0, item.item, now])?;
                 }
-                Change::Roots(roots) => set_roots(&transaction, roots)?,
+                Change::Roots(roots) => {
+                    set_roots(&transaction, roots)?;
+                    library_changed = true;
+                }
                 Change::Available(root, available) => {
+                    library_changed = true;
                     transaction
                         .prepare_cached(
                             "UPDATE roots SET available = ?3 WHERE source = ?1 AND container = ?2",
@@ -266,6 +285,8 @@ impl Database {
                         .execute(params![root.source, root.container.0, available])?;
                 }
                 Change::Adopt(item, root) => {
+                    library_changed = true;
+                    regroup.insert((&item.source, &item.container));
                     transaction
                         .prepare_cached(
                             "UPDATE files
@@ -281,14 +302,23 @@ impl Database {
                         ])?;
                 }
                 Change::Remove(item) => {
-                    transaction
+                    let rooted = transaction
                         .prepare_cached(
                             "DELETE FROM files
-                             WHERE source = ?1 AND container = ?2 AND item = ?3",
+                             WHERE source = ?1 AND container = ?2 AND item = ?3
+                             RETURNING root IS NOT NULL",
                         )?
-                        .execute(params![item.source, item.container.0, item.item])?;
+                        .query_row(params![item.source, item.container.0, item.item], |row| {
+                            row.get::<_, bool>(0)
+                        })
+                        .optional()?;
+                    if rooted == Some(true) {
+                        library_changed = true;
+                        regroup.insert((&item.source, &item.container));
+                    }
                 }
                 Change::RemoveContainer(root, container) => {
+                    library_changed = true;
                     transaction
                         .prepare_cached(
                             "DELETE FROM files
@@ -299,8 +329,11 @@ impl Database {
                 }
             }
         }
+        for (source, container) in regroup {
+            file_under_artists(&transaction, source, container)?;
+        }
         transaction.commit()?;
-        Ok(())
+        Ok(library_changed)
     }
 
     /// Forgets the tracks that could not be read, so that they are tried
@@ -349,6 +382,51 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(aside)
 }
 
+/// The key compilations are listed under, and an artist of that name.
+pub const VARIOUS_ARTISTS: &str = "various artists";
+
+/// Puts the tracks of a container under their artists anew.
+///
+/// A track is listed under its album artist. One without is listed under
+/// its artist, unless the tracks in its container with the same album
+/// title and no album artist have different artists among them: those are
+/// a compilation, and it is the container that says they belong together.
+/// A track that is not in the library is listed under nothing.
+fn file_under_artists(
+    transaction: &Transaction<'_>,
+    source: &str,
+    container: &ContainerId,
+) -> rusqlite::Result<()> {
+    transaction
+        .prepare_cached(
+            "UPDATE tracks SET filed_under = CASE
+                WHEN failure IS NOT NULL
+                    OR (SELECT root FROM files WHERE files.id = tracks.file) IS NULL
+                    THEN NULL
+                WHEN album_artist_folded IS NOT NULL THEN album_artist_folded
+                WHEN album_folded IS NOT NULL AND (
+                    SELECT count(DISTINCT coalesce(others.artist_folded, ''))
+                    FROM tracks AS others JOIN files ON files.id = others.file
+                    WHERE files.source = ?1 AND files.container = ?2
+                        AND files.root IS NOT NULL
+                        AND others.failure IS NULL
+                        AND others.album_artist_folded IS NULL
+                        AND others.album_folded = tracks.album_folded
+                    ) > 1 THEN ?3
+                ELSE coalesce(artist_folded, '')
+             END
+             WHERE file IN (SELECT id FROM files WHERE source = ?1 AND container = ?2)",
+        )?
+        .execute(params![source, container.0, VARIOUS_ARTISTS])?;
+    Ok(())
+}
+
+/// A name as it is compared, or nothing where it folds to nothing.
+fn folded(name: Option<&String>) -> Option<String> {
+    name.map(|name| fold(name))
+        .filter(|folded| !folded.is_empty())
+}
+
 /// Makes the roots these and no others. A root that is there already keeps
 /// its files; one that is left out loses them with itself.
 fn set_roots(transaction: &Transaction<'_>, roots: &[RootKey]) -> rusqlite::Result<()> {
@@ -374,7 +452,9 @@ fn set_roots(transaction: &Transaction<'_>, roots: &[RootKey]) -> rusqlite::Resu
     Ok(())
 }
 
-fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqlite::Result<()> {
+/// Stores what was read of a piece of an item. Answers whether the item is
+/// under a root.
+fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqlite::Result<bool> {
     let key = &record.item;
     // A root that is not there (it was taken away while the item was being
     // read) finds no row, and the item is stored without one.
@@ -452,10 +532,12 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                         date, genre, comment,
                         track_gain, track_peak, album_gain, album_peak,
                         duration, format_name, sample_rate, bits_per_sample,
-                        bit_rate, lossless, subsongs
+                        bit_rate, lossless, subsongs,
+                        artist_folded, album_folded, album_artist_folded, genre_folded
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-                        ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24
+                        ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
+                        ?25, ?26, ?27, ?28
                     )",
                 )?
                 .execute(params![
@@ -485,6 +567,10 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                     metadata.bit_rate,
                     metadata.lossless,
                     metadata.subsongs,
+                    folded(metadata.artist.as_ref()),
+                    folded(metadata.album.as_ref()),
+                    folded(metadata.album_artist.as_ref()),
+                    folded(metadata.genre.as_ref()),
                 ])?;
             let track = transaction.last_insert_rowid();
             let mut insert = transaction.prepare_cached(
@@ -500,7 +586,9 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
             }
         }
     }
-    Ok(())
+    transaction
+        .prepare_cached("SELECT root IS NOT NULL FROM files WHERE id = ?1")?
+        .query_row([file], |row| row.get(0))
 }
 
 /// A connection that asks and never writes.

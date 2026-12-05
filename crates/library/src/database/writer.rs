@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{Change, Database, DatabaseError, Opened, Stored};
 use crate::source::ItemKey;
@@ -35,7 +35,15 @@ pub enum Report {
     /// written. What was to be written is lost, and can be read from the
     /// files again.
     Failed(DatabaseError),
+    /// What the library's views show may be different from what it was.
+    /// Told at most once in [`CHANGED_EVERY`], however much is written.
+    Changed,
 }
+
+/// The shortest time between two reports that the library has changed. A
+/// scan changes it thousands of times in a minute, and whoever shows it
+/// asks again for what they show each time they are told.
+pub const CHANGED_EVERY: Duration = Duration::from_millis(250);
 
 enum Message {
     Change(Change),
@@ -90,14 +98,41 @@ impl Writer {
                         None
                     }
                 };
-                while let Ok(first) = inbox.recv() {
+                // Whether the library has changed since that was last told,
+                // and when it was told.
+                let mut changed = false;
+                let mut told: Option<Instant> = None;
+                loop {
+                    let until_told = told.map_or(Duration::ZERO, |told| {
+                        CHANGED_EVERY.saturating_sub(told.elapsed())
+                    });
+                    if changed && until_told.is_zero() {
+                        report(Report::Changed);
+                        changed = false;
+                        told = Some(Instant::now());
+                    }
+                    // With a change still to tell of, a message is waited
+                    // for no longer than until it may be told.
+                    let first = if changed {
+                        match inbox.recv_timeout(until_told) {
+                            Ok(first) => first,
+                            Err(RecvTimeoutError::Timeout) => continue,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match inbox.recv() {
+                            Ok(first) => first,
+                            Err(_) => break,
+                        }
+                    };
                     let (changes, flushes) = gather(first, &inbox);
                     if let Some(database) = &mut database
                         && !changes.is_empty()
                     {
                         match database.apply(&changes, now()) {
-                            Ok(()) => {
+                            Ok(library_changed) => {
                                 written.fetch_add(1, Relaxed);
+                                changed |= library_changed;
                             }
                             Err(error) => report(Report::Failed(error)),
                         }
@@ -105,6 +140,9 @@ impl Writer {
                     for flush in flushes {
                         let _ = flush.send(());
                     }
+                }
+                if changed {
+                    report(Report::Changed);
                 }
             });
         Self {
@@ -380,5 +418,82 @@ mod tests {
             .stored(&numbered(1).item, 0)
             .unwrap();
         assert_eq!(stored, None);
+    }
+
+    /// A track read under the music folder "/music".
+    fn in_the_library(number: usize) -> Change {
+        Change::Read(Box::new(Stored {
+            root: Some(music()),
+            ..numbered(number)
+        }))
+    }
+
+    fn music() -> super::super::RootKey {
+        super::super::RootKey {
+            source: crate::source::local::NAME.to_owned(),
+            container: crate::source::local::container(Path::new("/music")),
+        }
+    }
+
+    /// How many times the writer says that the library has changed, until
+    /// it has said nothing for a while.
+    fn times_told_of_a_change(reports: &Receiver<Report>) -> usize {
+        let mut times = 0;
+        while let Ok(report) = reports.recv_timeout(CHANGED_EVERY * 3) {
+            if report == Report::Changed {
+                times += 1;
+            }
+        }
+        times
+    }
+
+    // nornheim: SOFT-85/AC9
+    #[test]
+    fn track_stored_under_a_music_folder_is_told_of_as_a_change_to_the_library() {
+        let (_folder, path) = place();
+        let (report, reports) = reports();
+        let writer = Writer::start(path, report);
+        writer.change(Change::Roots(vec![music()]));
+        writer.flush();
+        times_told_of_a_change(&reports);
+
+        writer.change(in_the_library(1));
+
+        assert_eq!(times_told_of_a_change(&reports), 1);
+    }
+
+    // nornheim: SOFT-85/AC9
+    #[test]
+    fn track_stored_under_no_music_folder_is_not_a_change_to_the_library() {
+        let (_folder, path) = place();
+        let (report, reports) = reports();
+        let writer = Writer::start(path, report);
+
+        writer.store(numbered(1));
+        writer.flush();
+
+        assert_eq!(times_told_of_a_change(&reports), 0);
+    }
+
+    // nornheim: SOFT-85/AC9
+    #[test]
+    fn thousand_tracks_stored_at_once_are_told_of_as_two_changes_to_the_library() {
+        let (_folder, path) = place();
+        let (sender, inbox) = mpsc::channel();
+        sender
+            .send(Message::Change(Change::Roots(vec![music()])))
+            .unwrap();
+        for number in 0..1000 {
+            sender
+                .send(Message::Change(in_the_library(number)))
+                .unwrap();
+        }
+        let (report, reports) = reports();
+
+        let _writer = Writer::over(path, sender, inbox, FILES_KEPT, report);
+
+        // Once for what was written first, and once, when the time between
+        // two reports has passed, for all the rest.
+        assert_eq!(times_told_of_a_change(&reports), 2);
     }
 }

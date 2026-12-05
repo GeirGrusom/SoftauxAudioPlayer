@@ -12,7 +12,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::cover::CoverImage;
+use crate::database::views::{
+    AlbumKey, AlbumRow, Albums, ArtistRow, GenreRow, Page, Range, TracksOf,
+};
 use crate::database::writer::{Report, Writer};
+use crate::database::{self, DatabaseError};
 use crate::folder::{self, FolderListing};
 use crate::metadata::TrackMetadata;
 use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
@@ -87,6 +91,138 @@ pub enum LibraryEvent {
     /// What the scan of the music folders is doing. Sent of the Library's
     /// own accord.
     Scan(Progress),
+    /// What the library's views show may be different from what it was:
+    /// whoever shows one asks for it again. Sent of the Library's own
+    /// accord, a few times a second at the most.
+    LibraryChanged,
+    /// Rows of a view of the library, or why there are none: the library
+    /// has no database.
+    View {
+        ticket: u64,
+        result: Result<ViewRows, String>,
+    },
+    /// The tracks of an album or an artist, in the order the views show
+    /// them, for playing.
+    TracksOf {
+        ticket: u64,
+        result: Result<Vec<TrackRef>, String>,
+    },
+}
+
+/// A view of the library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum View {
+    /// Every artist something is listed under.
+    Artists,
+    Albums(Albums),
+    /// The tracks of an album.
+    Tracks(AlbumKey),
+    Genres,
+}
+
+/// A track of the library as a view shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryTrack {
+    pub track: TrackRef,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub duration: Option<std::time::Duration>,
+}
+
+/// Some rows of a view, with how many rows the view has.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViewRows {
+    Artists(Page<ArtistRow>),
+    Albums(Page<AlbumRow>),
+    Tracks(Page<LibraryTrack>),
+    Genres(Page<GenreRow>),
+}
+
+enum Question {
+    View {
+        ticket: u64,
+        view: View,
+        range: Range,
+    },
+    TracksOf {
+        ticket: u64,
+        whose: TracksOf,
+    },
+}
+
+/// The track an item of the local source is. Nothing else can be played
+/// yet, and an item of another source is left out.
+fn local_track(item: &crate::source::ItemKey, subsong: u32) -> Option<TrackRef> {
+    (item.source == local::NAME).then(|| TrackRef {
+        path: local::file(item),
+        subsong,
+    })
+}
+
+fn answer(reader: &database::Reader, question: Question) -> LibraryEvent {
+    let text = |error: DatabaseError| error.to_string();
+    match question {
+        Question::View {
+            ticket,
+            view,
+            range,
+        } => LibraryEvent::View {
+            ticket,
+            result: match view {
+                View::Artists => reader.artists(range).map(ViewRows::Artists),
+                View::Albums(which) => reader.albums(&which, range).map(ViewRows::Albums),
+                View::Genres => reader.genres(range).map(ViewRows::Genres),
+                View::Tracks(album) => reader.tracks(&album, range).map(|page| {
+                    ViewRows::Tracks(Page {
+                        total: page.total,
+                        rows: page
+                            .rows
+                            .into_iter()
+                            .filter_map(|row| {
+                                Some(LibraryTrack {
+                                    track: local_track(&row.item, row.subsong)?,
+                                    title: row.title,
+                                    artist: row.artist,
+                                    track_number: row.track_number,
+                                    disc_number: row.disc_number,
+                                    duration: row.duration,
+                                })
+                            })
+                            .collect(),
+                    })
+                }),
+            }
+            .map_err(text),
+        },
+        Question::TracksOf { ticket, whose } => LibraryEvent::TracksOf {
+            ticket,
+            result: reader
+                .items_of(&whose)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|(item, subsong)| local_track(item, *subsong))
+                        .collect()
+                })
+                .map_err(text),
+        },
+    }
+}
+
+/// The answer to a question when there is no database to ask.
+fn unanswered(question: Question, reason: String) -> LibraryEvent {
+    match question {
+        Question::View { ticket, .. } => LibraryEvent::View {
+            ticket,
+            result: Err(reason),
+        },
+        Question::TracksOf { ticket, .. } => LibraryEvent::TracksOf {
+            ticket,
+            result: Err(reason),
+        },
+    }
 }
 
 /// Where the Library's answers go. Called on the Library's workers.
@@ -193,6 +329,7 @@ pub struct Library {
     stop_current: Arc<(Mutex<Option<u64>>, AtomicBool)>,
     reader: Reader,
     scans: Sender<ScanRequest>,
+    questions: Sender<Question>,
 }
 
 impl Library {
@@ -214,9 +351,45 @@ impl Library {
         let database = {
             let events = Arc::clone(&events);
             Arc::new(Writer::start(database, move |report| {
-                events(LibraryEvent::Database(report));
+                events(match report {
+                    Report::Changed => LibraryEvent::LibraryChanged,
+                    report => LibraryEvent::Database(report),
+                });
             }))
         };
+        let (questions, question_inbox) = mpsc::channel::<Question>();
+        {
+            let events = Arc::clone(&events);
+            let database = Arc::clone(&database);
+            // Ends when the Library, and with it the sender, is dropped.
+            let _asker = thread::Builder::new()
+                .name("library-query".into())
+                .spawn(move || {
+                    // Opened when it is first needed, and again after a
+                    // question that could not be asked: the database may
+                    // have been made anew.
+                    let mut connection: Option<database::Reader> = None;
+                    for question in question_inbox {
+                        if connection.is_none() {
+                            // Not before the writer has made the database.
+                            database.flush();
+                            connection = database::Reader::open(database.path()).ok();
+                        }
+                        let event = match &connection {
+                            Some(reader) => answer(reader, question),
+                            None => unanswered(question, "the library has no database".into()),
+                        };
+                        if matches!(
+                            event,
+                            LibraryEvent::View { result: Err(_), .. }
+                                | LibraryEvent::TracksOf { result: Err(_), .. }
+                        ) {
+                            connection = None;
+                        }
+                        events(event);
+                    }
+                });
+        }
         let reader = {
             let events = Arc::clone(&events);
             Reader::start(
@@ -377,6 +550,7 @@ impl Library {
             stop_current,
             reader,
             scans,
+            questions,
         }
     }
 
@@ -393,6 +567,22 @@ impl Library {
     /// it may be in the middle of being written.
     pub fn scan_music_folders(&self) {
         let _ = self.scans.send(ScanRequest::Again);
+    }
+
+    /// Asks for a range of the rows of a view of the library. Answered
+    /// with a [`LibraryEvent::View`].
+    pub fn view(&self, ticket: u64, view: View, range: Range) {
+        let _ = self.questions.send(Question::View {
+            ticket,
+            view,
+            range,
+        });
+    }
+
+    /// Asks for the tracks of an album or an artist, for playing. Answered
+    /// with a [`LibraryEvent::TracksOf`].
+    pub fn tracks_of(&self, ticket: u64, whose: TracksOf) {
+        let _ = self.questions.send(Question::TracksOf { ticket, whose });
     }
 
     /// Asks for the tracks in files and folders. Answered with one or more
@@ -500,7 +690,10 @@ mod tests {
             folder.join("playlists"),
             folder.join(database::FILE_NAME),
             Arc::new(move |event| {
-                if !matches!(event, LibraryEvent::Database(_)) {
+                if !matches!(
+                    event,
+                    LibraryEvent::Database(_) | LibraryEvent::LibraryChanged
+                ) {
                     let _ = sender.lock().unwrap().send(event);
                 }
             }),
@@ -952,5 +1145,113 @@ mod tests {
         library.set_music_folders(vec![gone.clone()]);
 
         assert_eq!(until_idle(&events), [(gone, false)]);
+    }
+
+    /// A Library whose one music folder has been scanned, with the events
+    /// that come after.
+    fn scanned(files: usize) -> (TempDir, TempDir, Library, Receiver<LibraryEvent>) {
+        let folder = TempDir::new().unwrap();
+        let directory = music(files);
+        let (library, events) = library_with_database(&folder.path().join("library.db"));
+        library.set_music_folders(vec![directory.path().to_owned()]);
+        until_idle(&events);
+        (folder, directory, library, events)
+    }
+
+    /// The answer to the question asked with a ticket, passing over what
+    /// the Library says of its own accord.
+    fn answer_to(events: &Receiver<LibraryEvent>, ticket: u64) -> LibraryEvent {
+        loop {
+            let event = next(events);
+            match &event {
+                LibraryEvent::View {
+                    ticket: answered, ..
+                }
+                | LibraryEvent::TracksOf {
+                    ticket: answered, ..
+                } if *answered == ticket => {
+                    return event;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // nornheim: SOFT-85/AC7
+    #[test]
+    fn view_of_the_artists_is_answered_with_the_artists_of_the_scanned_files() {
+        use crate::database::views::ArtistName;
+        let (_folder, _directory, library, events) = scanned(3);
+
+        library.view(1, View::Artists, Range::first(10));
+
+        // The files have a title and nothing else, so they are listed
+        // under no artist.
+        assert_eq!(
+            answer_to(&events, 1),
+            LibraryEvent::View {
+                ticket: 1,
+                result: Ok(ViewRows::Artists(Page {
+                    rows: vec![ArtistRow {
+                        key: String::new(),
+                        name: ArtistName::Unknown,
+                        albums: 0,
+                    }],
+                    total: 1,
+                })),
+            }
+        );
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn tracks_of_an_artist_are_answered_as_the_files_they_are() {
+        let (_folder, directory, library, events) = scanned(2);
+
+        library.tracks_of(4, TracksOf::Artist(String::new()));
+
+        assert_eq!(
+            answer_to(&events, 4),
+            LibraryEvent::TracksOf {
+                ticket: 4,
+                result: Ok(vec![
+                    TrackRef::file(directory.path().join("0.flac")),
+                    TrackRef::file(directory.path().join("1.flac")),
+                ]),
+            }
+        );
+    }
+
+    // nornheim: SOFT-85/AC9
+    #[test]
+    fn library_says_that_it_has_changed_when_a_scan_has_stored_tracks() {
+        let folder = TempDir::new().unwrap();
+        let directory = music(1);
+        let (library, events) = library_with_database(&folder.path().join("library.db"));
+
+        library.set_music_folders(vec![directory.path().to_owned()]);
+
+        let changed = (0..50)
+            .find_map(|_| matches!(next(&events), LibraryEvent::LibraryChanged).then_some(true));
+        assert_eq!(changed, Some(true));
+    }
+
+    // nornheim: SOFT-87/AC9
+    #[test]
+    fn view_asked_of_a_library_without_a_database_is_answered_with_the_reason() {
+        let folder = TempDir::new().unwrap();
+        let in_the_way = folder.path().join("data");
+        std::fs::write(&in_the_way, b"a file where the folder should be").unwrap();
+        let (library, events) = library_with_database(&in_the_way.join("library.db"));
+
+        library.view(2, View::Genres, Range::first(10));
+
+        assert_eq!(
+            answer_to(&events, 2),
+            LibraryEvent::View {
+                ticket: 2,
+                result: Err("the library has no database".into()),
+            }
+        );
     }
 }

@@ -74,7 +74,10 @@ pub fn to_control_and_interface(
             | LibraryEvent::PlaylistLoaded { .. }
             | LibraryEvent::PlaylistChanged { .. }
             | LibraryEvent::Metadata { .. }
-            | LibraryEvent::CoverArt { .. }) => {
+            | LibraryEvent::CoverArt { .. }
+            | LibraryEvent::LibraryChanged
+            | LibraryEvent::View { .. }
+            | LibraryEvent::TracksOf { .. }) => {
                 let _ = interface
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
