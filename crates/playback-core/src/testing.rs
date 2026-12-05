@@ -60,6 +60,14 @@ pub struct Shared {
     pub expansions: Vec<(u64, Vec<PathBuf>)>,
     /// The expand requests the library was told are no longer wanted.
     pub cancelled: Vec<u64>,
+    /// The music folders the library was given, each time it was given
+    /// them.
+    pub music_folders: Vec<Vec<PathBuf>>,
+    /// How many times the library was asked to scan.
+    pub scans: u32,
+    /// How many times the library was told that the formats may have
+    /// changed.
+    pub format_changes: u32,
     /// The tickets of the requests to make a slot's instance ready.
     pub prepares: Vec<(u64, SlotId)>,
     /// What the plugins in the chain want kept when the player closes.
@@ -246,6 +254,21 @@ impl LibraryPort for FakeLibrary {
 
     fn cancel(&mut self, ticket: u64) {
         self.shared.borrow_mut().cancelled.push(ticket);
+    }
+
+    fn set_music_folders(&mut self, folders: &[PathBuf]) {
+        self.shared
+            .borrow_mut()
+            .music_folders
+            .push(folders.to_vec());
+    }
+
+    fn scan_music_folders(&mut self) {
+        self.shared.borrow_mut().scans += 1;
+    }
+
+    fn formats_changed(&mut self) {
+        self.shared.borrow_mut().format_changes += 1;
     }
 }
 

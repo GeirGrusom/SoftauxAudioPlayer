@@ -193,7 +193,9 @@ pub fn run(
                 | Change::Settings(_)
                 | Change::Audio(_)
                 | Change::Devices(_)
-                | Change::ChainLoad(_) => None,
+                | Change::ChainLoad(_)
+                | Change::MusicFolders(_)
+                | Change::Scan(_) => None,
             };
             // The position moves all the time; only a change of state is news.
             if let Some(line) = line

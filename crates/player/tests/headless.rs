@@ -85,6 +85,8 @@ impl Setup {
             .arg(self.directory.path().join("config"))
             .arg("--playlists")
             .arg(self.directory.path().join("playlists"))
+            .arg("--library")
+            .arg(self.directory.path().join("library.db"))
             .args(extra)
             .args(files.iter().map(|file| self.directory.path().join(file)))
             .stdin(Stdio::piped())
@@ -412,6 +414,25 @@ fn saved_file_that_cannot_be_read_is_announced_when_the_player_starts() {
             .unwrap()
             .starts_with("notice: SavedStateUnreadable")
             && lines.last().unwrap().contains("queue.toml.unreadable"),
+        "the last line was {:?}",
+        lines.last()
+    );
+}
+
+// nornheim: SOFT-80/AC4
+#[test]
+fn library_database_that_cannot_be_read_is_announced_when_the_player_starts() {
+    let setup = Setup::new();
+    std::fs::write(
+        setup.directory.path().join("library.db"),
+        b"not a database ".repeat(64),
+    )
+    .unwrap();
+
+    let lines = setup.run_lines(&[], "", |line| line.starts_with("notice: LibraryRemade"));
+
+    assert!(
+        lines.last().unwrap().contains("library.db.aside"),
         "the last line was {:?}",
         lines.last()
     );

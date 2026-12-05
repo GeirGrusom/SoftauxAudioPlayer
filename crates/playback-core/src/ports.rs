@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::state::{
-    AudioSettings, ChainLoad, DropoutCause, EntryId, OutputDevice, ParamValue, Plugins, SlotId,
-    TrackRef,
+    AudioSettings, ChainLoad, DropoutCause, EntryId, FolderStatus, OutputDevice, ParamValue,
+    Plugins, SlotId, TrackRef,
 };
 
 /// A track as the engine is asked to play it. The engine identifies it by
@@ -187,6 +187,34 @@ pub trait LibraryPort {
     fn expand(&mut self, ticket: u64, sources: &[PathBuf]);
     /// The tracks asked for with `ticket` are no longer wanted.
     fn cancel(&mut self, ticket: u64);
+    /// These are the listener's music folders, all of them. The Library
+    /// brings the library in line with them, and says how it goes with a
+    /// [`FolderReport`] for each and with the [`Scan`]'s progress.
+    fn set_music_folders(&mut self, folders: &[PathBuf]);
+    /// Asks for the music folders to be looked through again now.
+    fn scan_music_folders(&mut self);
+    /// The decoders in use may be others than they were, and with them the
+    /// files that can be played. The Library looks through the music
+    /// folders again if they are.
+    fn formats_changed(&mut self);
+}
+
+/// Something the Library says of one of the music folders it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderReport {
+    pub folder: PathBuf,
+    pub news: FolderNews,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderNews {
+    /// What is known of the folder's contents.
+    Status(FolderStatus),
+    /// Changes in the folder are noticed while the player runs.
+    Watched,
+    /// Changes in the folder, or in part of it, are not noticed while the
+    /// player runs, and why.
+    Unwatched(String),
 }
 
 /// Tracks the Library found in sources it was asked to expand.
@@ -196,6 +224,16 @@ pub struct Expanded {
     pub tracks: Vec<TrackRef>,
     /// Whether these are the last tracks for the request.
     pub done: bool,
+}
+
+/// The Library's database could not be read when the player started. It was
+/// moved out of the way and a new one made, which the Library fills from the
+/// files again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRemade {
+    /// Where the database that could not be read is now.
+    pub moved_to: PathBuf,
+    pub reason: String,
 }
 
 /// The Library's answer to a resolve request.

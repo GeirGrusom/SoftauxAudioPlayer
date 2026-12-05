@@ -114,6 +114,8 @@ pub enum NoticeKind {
     InstallFailed,
     RemoveFailed,
     StateUnreadable,
+    LibraryRemade,
+    FolderUnwatched,
 }
 
 /// A notice as the view shows it. The words around the subject and the
@@ -229,6 +231,18 @@ pub fn notice_view(notice: &Notice, state: &State) -> NoticeView {
             file.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            reason.clone(),
+            NoticeTarget::Nothing,
+        ),
+        Notice::LibraryRemade { reason, .. } => view(
+            NoticeKind::LibraryRemade,
+            String::new(),
+            reason.clone(),
+            NoticeTarget::Nothing,
+        ),
+        Notice::MusicFolderUnwatched { folder, reason } => view(
+            NoticeKind::FolderUnwatched,
+            folder.to_string_lossy().into_owned(),
             reason.clone(),
             NoticeTarget::Nothing,
         ),
@@ -425,6 +439,22 @@ mod tests {
         assert_eq!(
             (view.kind, view.subject.as_str()),
             (NoticeKind::DropoutDecoder, "org.example.slow")
+        );
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn notice_of_the_library_made_again_gives_the_reason_as_its_detail() {
+        let notice = Notice::LibraryRemade {
+            moved_to: "/data/library.db.aside".into(),
+            reason: "file is not a database".into(),
+        };
+
+        let view = notice_view(&notice, &State::default());
+
+        assert_eq!(
+            (view.kind, view.detail.as_str()),
+            (NoticeKind::LibraryRemade, "file is not a database")
         );
     }
 }

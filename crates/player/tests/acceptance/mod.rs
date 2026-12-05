@@ -224,6 +224,7 @@ impl Player {
                 },
                 config: at("config"),
                 playlists: at("playlists"),
+                library: at("library.db"),
                 no_sound: true,
                 recording: recorded.then(|| recording.clone()),
                 desktop: false,

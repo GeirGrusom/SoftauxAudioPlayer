@@ -10,8 +10,11 @@ use std::time::Duration;
 
 use crate::core::{Command, Core};
 use crate::persist::{NoStore, Saved, StorePort, Unreadable};
-use crate::ports::{EnginePort, EngineReport, Expanded, LibraryPort, PluginPort, Resolved};
-use crate::state::Change;
+use crate::ports::{
+    EnginePort, EngineReport, Expanded, FolderReport, LibraryPort, LibraryRemade, PluginPort,
+    Resolved,
+};
+use crate::state::{Change, Scan};
 
 /// The name of the control thread.
 pub const THREAD_NAME: &str = "control";
@@ -29,6 +32,12 @@ pub enum Message {
     Resolved(Resolved),
     /// Tracks the Library found in sources.
     Expanded(Expanded),
+    /// The Library made its database anew.
+    LibraryRemade(LibraryRemade),
+    /// What the Library says of a music folder.
+    MusicFolder(FolderReport),
+    /// What the Library is doing about the music folders.
+    Scan(Scan),
     Shutdown,
 }
 
@@ -143,6 +152,9 @@ fn run<E: PolledEngine, L: LibraryPort>(mut core: Core<E, L>, inbox: &Receiver<M
             Ok(Message::Subscribe(subscriber)) => core.subscribe(subscriber),
             Ok(Message::Resolved(resolved)) => core.resolved(resolved),
             Ok(Message::Expanded(expanded)) => core.expanded(expanded),
+            Ok(Message::LibraryRemade(remade)) => core.library_remade(remade),
+            Ok(Message::MusicFolder(report)) => core.music_folder_reported(report),
+            Ok(Message::Scan(scan)) => core.scan_reported(scan),
             Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 core.shutdown();
                 return;
@@ -263,6 +275,12 @@ mod tests {
         }
 
         fn cancel(&mut self, _ticket: u64) {}
+
+        fn set_music_folders(&mut self, _folders: &[std::path::PathBuf]) {}
+
+        fn scan_music_folders(&mut self) {}
+
+        fn formats_changed(&mut self) {}
     }
 
     fn control(seen: &Arc<Mutex<Seen>>) -> Control {

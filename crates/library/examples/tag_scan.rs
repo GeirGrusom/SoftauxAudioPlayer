@@ -68,6 +68,8 @@ fn main() {
         },
         WORKERS,
         files,
+        // Without a database: this measures reading the files.
+        None,
     );
     let visible = 30.min(files);
     let started = Instant::now();

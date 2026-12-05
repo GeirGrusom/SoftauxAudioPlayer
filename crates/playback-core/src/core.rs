@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use crate::persist::{NoStore, SavedFile, StorePort};
 use crate::ports::{
-    EnginePort, EngineReport, EngineTrack, Expanded, LibraryPort, PluginPort, Resolved,
+    EnginePort, EngineReport, EngineTrack, Expanded, FolderNews, FolderReport, LibraryPort,
+    LibraryRemade, PluginPort, Resolved,
 };
 use crate::state::{
-    AudioSettings, Change, EntryId, Notice, Output, ParamValue, PlayState, Queue, QueueEntry,
-    Repeat, SlotId, State, TrackRef, Transport,
+    AudioSettings, Change, EntryId, MusicFolder, Notice, Output, ParamValue, PlayState, Queue,
+    QueueEntry, Repeat, Scan, SlotId, State, TrackRef, Transport,
 };
 
 mod plugins;
@@ -59,6 +60,9 @@ pub enum Command {
     Enqueue(Vec<TrackRef>),
     /// Adds tracks directly after the current entry.
     EnqueueNext(Vec<TrackRef>),
+    /// Empties the queue, puts these tracks in it and plays the first of
+    /// them. With no tracks it changes nothing.
+    PlayTracks(Vec<TrackRef>),
     /// Adds what the Library finds in files and folders, as it finds it.
     /// With `play`, the first track found is played.
     Add {
@@ -96,6 +100,15 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Names a folder as holding the listener's music. A folder that is
+    /// one of the music folders already, or is inside one, changes nothing;
+    /// one that holds music folders takes their place.
+    AddMusicFolder(PathBuf),
+    /// Takes a folder out of the music folders. Its tracks leave the
+    /// library; no file is touched.
+    RemoveMusicFolder(PathBuf),
+    /// Asks for the music folders to be looked through again now.
+    ScanMusicFolders,
     /// Something about plugins.
     Plugin(PluginCommand),
 }
@@ -325,6 +338,10 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             | Change::Plugins(_)
             | Change::Devices(_)
             | Change::ChainLoad(_)
+            // The music folders are saved when the listener changes them,
+            // not when the Library says something about one.
+            | Change::MusicFolders(_)
+            | Change::Scan(_)
             | Change::Notice(_) => {}
         }
         // A subscriber that has gone is dropped.
@@ -838,6 +855,16 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 let anchor = self.next_anchor();
                 self.insert(tracks, anchor);
             }
+            Command::PlayTracks(tracks) => {
+                if tracks.is_empty() {
+                    return;
+                }
+                self.clear();
+                let entries = self.insert(tracks, Anchor::End);
+                if let Some(first) = entries.first() {
+                    self.command(Command::PlayEntry(*first));
+                }
+            }
             Command::Add {
                 sources,
                 place,
@@ -975,8 +1002,105 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 }
             }
             Command::ListDevices => self.engine.list_devices(),
+            Command::AddMusicFolder(folder) => {
+                let folder = MusicFolder::new(std::path::absolute(&folder).unwrap_or(folder)).path;
+                let folders = &mut self.state.music_folders;
+                if !folders.iter().any(|named| folder.starts_with(&named.path)) {
+                    folders.retain(|named| !named.path.starts_with(&folder));
+                    folders.push(MusicFolder::new(folder));
+                    self.music_folders_changed();
+                }
+            }
+            Command::RemoveMusicFolder(folder) => {
+                let folders = &mut self.state.music_folders;
+                let before = folders.len();
+                folders.retain(|named| named.path != folder);
+                if folders.len() != before {
+                    self.music_folders_changed();
+                }
+            }
+            Command::ScanMusicFolders => self.library.scan_music_folders(),
             Command::Plugin(command) => self.plugin_command(command),
         }
+    }
+
+    /// Publishes and saves the music folders, and gives them to the
+    /// Library.
+    fn music_folders_changed(&mut self) {
+        self.mark_dirty(SavedFile::Settings);
+        self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        self.give_music_folders();
+    }
+
+    pub(crate) fn give_music_folders(&mut self) {
+        let folders: Vec<PathBuf> = self
+            .state
+            .music_folders
+            .iter()
+            .map(|folder| folder.path.clone())
+            .collect();
+        self.library.set_music_folders(&folders);
+    }
+
+    /// Takes in what the Library says of a music folder. What it says of a
+    /// folder that is no longer one changes nothing.
+    pub fn music_folder_reported(&mut self, report: FolderReport) {
+        let Some(folder) = self
+            .state
+            .music_folders
+            .iter_mut()
+            .find(|folder| folder.path == report.folder)
+        else {
+            return;
+        };
+        let before = folder.clone();
+        match report.news {
+            FolderNews::Status(status) => folder.status = status,
+            FolderNews::Watched => folder.unwatched = None,
+            FolderNews::Unwatched(reason) => folder.unwatched = Some(reason),
+        }
+        let after = folder.clone();
+        if after == before {
+            return;
+        }
+        self.publish(Change::MusicFolders(self.state.music_folders.clone()));
+        // The listener is told when a folder stops being watched, once:
+        // while it stays so, the settings say it. Whoever starts listening
+        // later is told as well, since it mostly happens as the player
+        // starts.
+        let about = |notice: &Notice| matches!(notice, Notice::MusicFolderUnwatched { folder, .. } if *folder == after.path);
+        match (before.unwatched, after.unwatched) {
+            (None, Some(reason)) => {
+                let notice = Notice::MusicFolderUnwatched {
+                    folder: after.path.clone(),
+                    reason,
+                };
+                self.startup_notices.push(notice.clone());
+                self.publish(Change::Notice(notice));
+            }
+            (Some(_), None) => self.startup_notices.retain(|notice| !about(notice)),
+            _ => {}
+        }
+    }
+
+    /// Takes in what the Library is doing about the music folders.
+    pub fn scan_reported(&mut self, scan: Scan) {
+        if scan != self.state.scan {
+            self.state.scan = scan;
+            self.publish(Change::Scan(scan));
+        }
+    }
+
+    /// Tells the listener that the Library made its database anew, and
+    /// whoever starts listening later as well: it happens as the player
+    /// starts, usually before there is a window.
+    pub fn library_remade(&mut self, remade: LibraryRemade) {
+        let notice = Notice::LibraryRemade {
+            moved_to: remade.moved_to,
+            reason: remade.reason,
+        };
+        self.startup_notices.push(notice.clone());
+        self.publish(Change::Notice(notice));
     }
 
     /// Handles the Library's answer to a resolve request. An answer nobody
@@ -1893,6 +2017,55 @@ mod tests {
         );
     }
 
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_tracks_puts_them_in_the_queue_in_the_place_of_what_was_there() {
+        let mut rig = rig(3);
+
+        rig.core
+            .command(Command::PlayTracks(vec![track(7), track(8)]));
+
+        let tracks: Vec<TrackRef> = rig
+            .core
+            .state()
+            .queue
+            .entries
+            .iter()
+            .map(|entry| entry.track.clone())
+            .collect();
+        assert_eq!(tracks, [track(7), track(8)]);
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_tracks_starts_loading_the_first_of_them() {
+        let mut rig = rig(3);
+
+        rig.core
+            .command(Command::PlayTracks(vec![track(7), track(8)]));
+
+        let first = rig.core.state().queue.entries[0].id;
+        assert_eq!(
+            (
+                rig.core.state().transport.state,
+                rig.core.state().transport.current
+            ),
+            (PlayState::Loading, Some(first))
+        );
+    }
+
+    // nornheim: SOFT-87/AC2
+    #[test]
+    fn playing_no_tracks_leaves_the_state_as_it_was() {
+        let mut rig = rig(3);
+        rig.playing();
+        let before = rig.core.state().clone();
+
+        rig.core.command(Command::PlayTracks(Vec::new()));
+
+        assert_eq!(rig.core.state(), &before);
+    }
+
     // nornheim: SOFT-20/AC1
     #[test]
     fn tracks_added_become_entries_with_ids_of_their_own_at_the_end_of_the_queue() {
@@ -2009,6 +2182,42 @@ mod tests {
                 reason: "there is no audio output device".into()
             })]
         );
+    }
+
+    fn remade() -> (LibraryRemade, Notice) {
+        let moved_to = std::path::PathBuf::from("/data/library.db.aside");
+        let reason = "file is not a database".to_owned();
+        (
+            LibraryRemade {
+                moved_to: moved_to.clone(),
+                reason: reason.clone(),
+            },
+            Notice::LibraryRemade { moved_to, reason },
+        )
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn library_database_made_anew_is_announced_with_the_reason_and_where_the_old_one_is() {
+        let mut rig = rig(0);
+        let (remade, notice) = remade();
+
+        rig.core.library_remade(remade);
+
+        assert_eq!(rig.published(), [Change::Notice(notice)]);
+    }
+
+    // nornheim: SOFT-80/AC4
+    #[test]
+    fn library_database_made_anew_is_announced_to_a_subscriber_that_comes_later() {
+        let mut rig = rig(0);
+        let (remade, notice) = remade();
+        rig.core.library_remade(remade);
+        let (subscriber, changes) = std::sync::mpsc::channel();
+
+        rig.core.subscribe(subscriber);
+
+        assert_eq!(changes.try_iter().nth(1), Some(Change::Notice(notice)));
     }
 
     // nornheim: SOFT-34/AC5

@@ -66,6 +66,17 @@ rfd = "0.18"
 slint-build = "=1.19.1"
 i-slint-backend-testing = "=1.19.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The library's database. `bundled` compiles the SQLite that comes with the
+# crate into the player, so that it is the same on every platform and has the
+# full-text index (FTS5) that search is built on. It needs a C compiler where
+# the player is built, which the build finds by itself.
+# `functions` is for giving SQLite the player's own folding of names.
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+# Notices from the operating system that something in a music folder has
+# changed.
+notify = "9"
+# Taking the accents off letters, for comparing and searching names.
+unicode-normalization = "0.1"
 
 # Reading plugin components, and building and packaging the test fixture plugins. wit-component follows the
 # version of the WebAssembly tooling that Wasmtime itself depends on.

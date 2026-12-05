@@ -4,7 +4,44 @@
 import { ComboBox, Palette, Slider } from "std-widgets.slint";
 import { ToolButton } from "common.slint";
 
+// A folder the listener has named as holding their music.
+export struct MusicFolderRow {
+    path: string,
+    // What the library knows of it: 0 not looked at yet, 1 read, 2 not
+    // there.
+    status: int,
+    // Why changes in it, or in part of it, are not noticed while the
+    // player runs. Empty when they are.
+    unwatched: string,
+}
+
 export global SettingsView {
+    in property <[MusicFolderRow]> music-folders;
+    // The folder the listener is asked about taking away, or -1.
+    in-out property <int> removing: -1;
+    // What the scan is doing: 0 nothing, 1 looking through the folders,
+    // 2 reading files.
+    in property <int> scan;
+    in property <int> scan-read;
+    in property <int> scan-left;
+
+    callback add-music-folder();
+    callback remove-music-folder(int);
+    callback scan-music-folders();
+
+    pure public function folder-status(folder: MusicFolderRow) -> string {
+        folder.status == 2 ? @tr("Not there. What was found in it is kept.")
+            : folder.unwatched != "" ? @tr("Changes are not noticed until the next scan: {}", folder.unwatched)
+            : folder.status == 1 ? @tr("In the library")
+            : @tr("Not looked at yet")
+    }
+
+    pure public function scan-text() -> string {
+        self.scan == 1 ? @tr("Looking through the music folders…")
+            : self.scan == 2 ? @tr("Reading files: {} read, {} left", self.scan-read, self.scan-left)
+            : ""
+    }
+
     // The output devices by name. The first is the system's default.
     in property <[string]> devices;
     in property <int> device;
@@ -156,6 +193,121 @@ export component SettingsPane inherits Rectangle {
                 text: @tr("{} dB", Math.round(preamp.value * 2) / 2);
                 vertical-alignment: center;
                 accessible-role: none;
+            }
+        }
+
+        Text {
+            height: 40px;
+            text: @tr("Music folders");
+            font-weight: 600;
+            vertical-alignment: bottom;
+        }
+
+        Text {
+            text: @tr("The folders your music is in. What is in them is shown in the library. No file in them is ever changed.");
+            wrap: word-wrap;
+            color: Palette.foreground.transparentize(40%);
+            accessible-role: none;
+        }
+
+        for folder[index] in SettingsView.music-folders: VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 12px;
+                height: 40px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: folder.path;
+                        overflow: elide;
+                        accessible-role: text;
+                        accessible-label: @tr("Music folder");
+                        accessible-value: self.text;
+                    }
+
+                    Text {
+                        text: SettingsView.folder-status(folder);
+                        overflow: elide;
+                        font-size: 11px;
+                        color: Palette.foreground.transparentize(40%);
+                        accessible-role: text;
+                        accessible-label: @tr("Music folder status");
+                        accessible-value: self.text;
+                    }
+                }
+
+                ToolButton {
+                    label: @tr("Remove music folder");
+                    text: @tr("Remove");
+                    enabled: SettingsView.removing != index;
+                    clicked => {
+                        SettingsView.removing = index;
+                    }
+                }
+            }
+
+            if SettingsView.removing == index: HorizontalLayout {
+                spacing: 12px;
+                height: 40px;
+                Text {
+                    text: @tr("Its tracks leave the library. No file is touched.");
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    accessible-role: text;
+                    accessible-label: @tr("Removing a music folder");
+                    accessible-value: self.text;
+                }
+
+                ToolButton {
+                    label: @tr("Remove from the library");
+                    text: @tr("Remove from the library");
+                    clicked => {
+                        SettingsView.removing = -1;
+                        SettingsView.remove-music-folder(index);
+                    }
+                }
+
+                ToolButton {
+                    label: @tr("Keep music folder");
+                    text: @tr("Keep");
+                    clicked => {
+                        SettingsView.removing = -1;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            height: 40px;
+            ToolButton {
+                label: @tr("Add music folder");
+                text: @tr("Add a folder…");
+                clicked => {
+                    SettingsView.add-music-folder();
+                }
+            }
+
+            ToolButton {
+                label: @tr("Scan music folders");
+                text: @tr("Scan again");
+                enabled: SettingsView.music-folders.length > 0;
+                clicked => {
+                    SettingsView.scan-music-folders();
+                }
+            }
+
+            Text {
+                text: SettingsView.scan-text();
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                color: Palette.foreground.transparentize(40%);
+                accessible-role: text;
+                accessible-label: @tr("Scan of the music folders");
+                accessible-value: self.text;
             }
         }
 
