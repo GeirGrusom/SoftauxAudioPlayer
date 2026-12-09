@@ -111,6 +111,7 @@ jobs:
             --no-desktop --no-sound \
             --plugins "$RUNNER_TEMP/plugins" --cache "$RUNNER_TEMP/cache" \
             --config "$RUNNER_TEMP/config" --playlists "$RUNNER_TEMP/playlists" \
+            --library "$RUNNER_TEMP/library.db" \
             --snapshot "$RUNNER_TEMP/window-linux-${{ matrix.arch }}.png"
           test -s "$RUNNER_TEMP/window-linux-${{ matrix.arch }}.png"
       - uses: actions/upload-artifact@v4
@@ -147,6 +148,7 @@ jobs:
           timeout 120 target/release/softaux-player.exe --no-desktop \
             --plugins "$RUNNER_TEMP/plugins" --cache "$RUNNER_TEMP/cache" \
             --config "$RUNNER_TEMP/config" --playlists "$RUNNER_TEMP/playlists" \
+            --library "$RUNNER_TEMP/library.db" \
             --snapshot "$RUNNER_TEMP/window-windows-x86_64.png"
           test -s "$RUNNER_TEMP/window-windows-x86_64.png"
       - uses: actions/upload-artifact@v4
