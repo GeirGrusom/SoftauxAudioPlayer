@@ -52,7 +52,7 @@ work over.
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
 | Fixture plugins | The same three commands with `--manifest-path fixtures/Cargo.toml`; see `.github/workflows/ci.yml` for the exact packages and target |
-| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_flac --test bundled_spectrum --test bundled_equalizer --test bundled_tempo --test installed -- --ignored` |
+| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_flac --test bundled_mp3 --test bundled_spectrum --test bundled_equalizer --test bundled_tempo --test installed -- --ignored` |
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
@@ -65,6 +65,14 @@ The player decodes nothing itself: every format is a decoder plugin. The
 plugins it ships with are built and released in their own repository,
 [SoftauxAudioPlayerPlugins](https://github.com/GeirGrusom/SoftauxAudioPlayerPlugins),
 and are not built here.
+
+| Plugin | What it is |
+| --- | --- |
+| FLAC decoder | Plays FLAC files |
+| MP3 decoder | Plays MP3 files (MPEG-1, MPEG-2 and MPEG-2.5 Layer III). Built on [nanomp3](https://crates.io/crates/nanomp3), a port of minimp3 to safe Rust, under MIT or Apache-2.0 |
+| Equalizer | An effect |
+| Tempo and pitch | An effect |
+| Spectrum analyser | A visualizer |
 
 `packaging/bundled-plugins.txt` names the release and the SHA-256 of each
 package the player is bundled with. `ci/fetch-plugins.sh` downloads them

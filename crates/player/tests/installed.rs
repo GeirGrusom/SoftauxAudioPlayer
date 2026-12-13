@@ -206,10 +206,10 @@ fn with_the_bundled_plugins() -> Install {
     Install::of_packages(&packages)
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
-fn fresh_install_with_the_bundled_plugins_has_the_four_that_are_bundled() {
+fn fresh_install_with_the_bundled_plugins_has_the_five_that_are_bundled() {
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("plugins:"));
@@ -218,29 +218,29 @@ fn fresh_install_with_the_bundled_plugins_has_the_four_that_are_bundled() {
         lines.last().map(String::as_str),
         Some(
             "plugins: org.softaux.dsp.equalizer org.softaux.decoder.flac \
-             org.softaux.visualizer.spectrum org.softaux.dsp.tempo"
+             org.softaux.decoder.mp3 org.softaux.visualizer.spectrum org.softaux.dsp.tempo"
         )
     );
 }
 
-// nornheim: SOFT-48
+// nornheim: SOFT-48, SOFT-103
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
-fn fresh_install_loads_the_bundled_flac_decoder_from_its_precompiled_code() {
+fn fresh_install_loads_the_bundled_decoders_from_their_precompiled_code() {
     // Run without a window the player has no GPU and loads no visualizer's
     // code, and an effect's is loaded when it is put in the chain, so the
-    // decoder's is all there is to load.
+    // two decoders' is all there is to load.
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("code:"));
 
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("code: 1 precompiled, 0 from the cache, 0 compiled")
+        Some("code: 2 precompiled, 0 from the cache, 0 compiled")
     );
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
@@ -261,6 +261,7 @@ fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
         [
             "equalizer-2.0.0.softaux-plugin.cwasm",
             "flac-decoder-2.0.0.softaux-plugin.cwasm",
+            "mp3-decoder-2.0.0.softaux-plugin.cwasm",
             "spectrum-analyser-2.0.0.softaux-plugin.cwasm",
             "tempo-and-pitch-2.0.0.softaux-plugin.cwasm"
         ]
