@@ -47,6 +47,10 @@ through a defined interface. Their licences are their authors' choice and are
 outside the scope of this file. The decoder plugins bundled with the player are
 developed in their own repositories and state their own licences.
 
+The bundled MP3 decoder does its decoding with
+[nanomp3](https://crates.io/crates/nanomp3), which is offered under MIT or
+Apache-2.0. It is compiled into the plugin's package, not into the player.
+
 ## The GPU interface
 
 `wit/gpu.wit` is a reduced copy of the WebGPU interface proposed for WASI,
