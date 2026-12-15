@@ -633,13 +633,31 @@ impl Worker {
     }
 
     /// Decodes one block of the current track into `pending`.
+    ///
+    /// A decoder may give fewer frames than it is asked for, and is then
+    /// asked for the rest, until the block is whole or the track has ended.
+    /// So a decoder that answers a little at a time puts as much audio
+    /// ahead of the listener as one that answers in full, which matters
+    /// most as a track starts: the output begins with the first audio that
+    /// reaches it.
     fn decode_block(&mut self) {
-        let Some(open) = &mut self.current else {
-            return;
-        };
+        let mut wanted = DECODE_FRAMES;
+        while wanted > 0
+            && let Some(frames) = self.decode_some(wanted)
+        {
+            wanted = wanted.saturating_sub(frames);
+        }
+    }
+
+    /// Asks the current track's decoder for up to `wanted` frames, once,
+    /// and puts what it gives into `pending`. Returns how many frames that
+    /// was, or `None` when the track has ended, by its own account or by
+    /// failure.
+    fn decode_some(&mut self, wanted: u32) -> Option<u32> {
+        let open = self.current.as_mut()?;
         let start = Instant::now();
         self.setup.progress.call_begins();
-        let result = open.instance.decode(DECODE_FRAMES);
+        let result = open.instance.decode(wanted);
         open.decode_time += start.elapsed();
         if let Ok(block) = &result {
             let frames = block.len() as u64 / u64::from(open.source_channels.max(1));
@@ -655,32 +673,31 @@ impl Worker {
         }
 
         let event = match result {
-            Ok(block) if block.is_empty() => Some(DecodeEvent::TrackDecoded { track: open.track }),
+            Ok(block) if block.is_empty() => DecodeEvent::TrackDecoded { track: open.track },
             Ok(block) => {
                 let frames = block.len() as u64 / u64::from(open.source_channels.max(1));
                 open.audio_time +=
                     Duration::from_micros(frames * 1_000_000 / u64::from(open.source_rate.max(1)));
                 open.converter.push(&block, &mut self.pending);
-                None
+                self.judge_speed();
+                // The host lets no block through that holds more frames
+                // than were asked for.
+                return Some(frames as u32);
             }
-            Err(error) => Some(DecodeEvent::TrackFailed {
+            Err(error) => DecodeEvent::TrackFailed {
                 track: open.track,
                 decoder: Some(open.decoder.clone()),
                 failure: TrackFailure::Decode(error),
-            }),
+            },
         };
-        match event {
-            Some(event) => {
-                // The end of the track, by its own account or by failure.
-                // What it produced until now is kept and plays out.
-                open.converter.finish(&mut self.pending);
-                self.current_done = true;
-                // The decoder has no more to do.
-                self.setup.progress.track_closed();
-                self.event(event);
-            }
-            None => self.judge_speed(),
-        }
+        // The end of the track, by its own account or by failure. What it
+        // produced until now is kept and plays out.
+        open.converter.finish(&mut self.pending);
+        self.current_done = true;
+        // The decoder has no more to do.
+        self.setup.progress.track_closed();
+        self.event(event);
+        None
     }
 
     /// Reports the current decoder as slow when it produces audio more slowly
@@ -984,6 +1001,19 @@ mod tests {
             }
             audio.extend(self.read_all());
             (audio, markers)
+        }
+
+        /// How many samples the buffer holds when it first holds any.
+        fn first_to_arrive(&self) -> usize {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                let count = self.decoded.slots();
+                if count > 0 {
+                    return count;
+                }
+                assert!(Instant::now() < deadline, "no audio arrived");
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         fn read_all(&mut self) -> Vec<f32> {
@@ -1423,7 +1453,7 @@ mod tests {
         rig.send(DecodeCommand::SetNext(Some(second)));
         rig.events_until(is_end_of(2));
 
-        assert_eq!(rig.read_all(), as_f32(&[100, 200, 300, 400, 500, 600], 16));
+        assert_eq!(rig.read(6), as_f32(&[100, 200, 300, 400, 500, 600], 16));
     }
 
     // nornheim: SOFT-16
@@ -1527,6 +1557,24 @@ mod tests {
             ParamValue::Integer(0),
             ParamValue::Integer(good_frames),
         ]
+    }
+
+    // nornheim: SOFT-116
+    #[test]
+    fn decoder_that_gives_fewer_frames_than_asked_for_is_asked_for_the_rest_of_the_block() {
+        // The decoder's first answer is 100 frames, and its later ones are
+        // as long as they are asked to be. The buffer holds one block, so
+        // what is in it first is what the first block was.
+        let mut rig = rig(RigOptions {
+            faulty_params: faulty_after(faulty_decoder::Mode::Good, 100),
+            buffer_frames: DECODE_FRAMES as usize,
+            ..RigOptions::default()
+        });
+        let track = rig.track("a.sxfault", b"");
+
+        rig.send(DecodeCommand::Play(track));
+
+        assert_eq!(rig.first_to_arrive(), DECODE_FRAMES as usize * 2);
     }
 
     // nornheim: SOFT-13/AC12

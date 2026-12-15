@@ -104,7 +104,8 @@ impl ChannelMap {
 struct Resampling {
     resampler: Async<f32>,
     channels: usize,
-    ratio: f64,
+    from_rate: u32,
+    to_rate: u32,
     /// Mapped input frames not yet resampled.
     pending: Vec<f32>,
     scratch: Vec<f32>,
@@ -139,7 +140,8 @@ impl Resampling {
             to_trim: resampler.output_delay(),
             resampler,
             channels,
-            ratio,
+            from_rate,
+            to_rate,
             pending: Vec::new(),
             scratch,
             frames_in: 0,
@@ -147,9 +149,12 @@ impl Resampling {
         }
     }
 
-    /// Output frames the input so far amounts to.
+    /// Output frames the input so far amounts to. Worked out in whole
+    /// numbers: the ratio as a fraction is a hair off for some pairs of
+    /// rates, 88.2 kHz to 48 kHz among them, and rounding up then gives a
+    /// frame too many.
     fn frames_owed(&self) -> u64 {
-        (self.frames_in as f64 * self.ratio).ceil() as u64
+        (self.frames_in * u64::from(self.to_rate)).div_ceil(u64::from(self.from_rate))
     }
 
     /// Resamples `frames` frames from the start of `pending`. With `partial`
@@ -349,6 +354,16 @@ mod tests {
 
         // 10 000 * 48 000 / 44 100 = 10 884.35...
         assert_eq!(out.len(), 10_885);
+    }
+
+    // nornheim: SOFT-116
+    #[test]
+    fn resampled_track_whose_length_times_the_rate_ratio_is_whole_has_that_length() {
+        let source = sine(1000.0, 88_200, 88_200);
+
+        let out = converted(Converter::new(88_200, 1, 48_000, 1), &[&source]);
+
+        assert_eq!(out.len(), 48_000);
     }
 
     // nornheim: SOFT-13/AC8

@@ -293,9 +293,11 @@ fn file_whose_decoder_traps_mid_track_is_marked_as_its_plugin_having_crashed() {
 fn file_whose_decoder_returns_a_block_that_is_not_whole_frames_is_marked_with_the_blocks_size() {
     let run = decoder_run(faulty_decoder::Mode::MalformedBlock);
 
+    // The decoder's 12 000 good frames end 288 short of a block of 4096,
+    // and it is asked for those: the block that follows is one sample more.
     assert_eq!(
         unplayable_because(run),
-        "decoding stopped: the decoder returned 8193 samples for 2 channels when asked for at most 4096 frames"
+        "decoding stopped: the decoder returned 577 samples for 2 channels when asked for at most 288 frames"
     );
 }
 
@@ -304,9 +306,11 @@ fn file_whose_decoder_returns_a_block_that_is_not_whole_frames_is_marked_with_th
 fn file_whose_decoder_returns_more_frames_than_asked_for_is_marked_with_the_blocks_size() {
     let run = decoder_run(faulty_decoder::Mode::TooManyFrames);
 
+    // The decoder's 12 000 good frames end 288 short of a block of 4096,
+    // and it is asked for those: the block that follows is one frame more.
     assert_eq!(
         unplayable_because(run),
-        "decoding stopped: the decoder returned 8194 samples for 2 channels when asked for at most 4096 frames"
+        "decoding stopped: the decoder returned 578 samples for 2 channels when asked for at most 288 frames"
     );
 }
 
