@@ -403,6 +403,16 @@ pub enum Scan {
     Reading { read: u64, left: u64 },
 }
 
+/// How far the Library has come with measuring how loud the library's
+/// tracks are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Measuring {
+    /// Tracks measured, or tried.
+    pub measured: u64,
+    /// Tracks that are to be measured, those included.
+    pub of: u64,
+}
+
 /// Everything Playback Core owns.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
@@ -429,6 +439,9 @@ pub struct State {
     pub music_folders: Vec<MusicFolder>,
     /// What the Library is doing about them, as last reported.
     pub scan: Scan,
+    /// How far the Library has come with measuring loudness, as last
+    /// reported.
+    pub measuring: Measuring,
 }
 
 impl State {
@@ -451,6 +464,7 @@ impl State {
             Change::ChainLoad(load) => self.chain_load = *load,
             Change::MusicFolders(folders) => self.music_folders.clone_from(folders),
             Change::Scan(scan) => self.scan = *scan,
+            Change::Measuring(measuring) => self.measuring = *measuring,
             Change::Notice(_) => {}
         }
     }
@@ -475,5 +489,6 @@ pub enum Change {
     ChainLoad(ChainLoad),
     MusicFolders(Vec<MusicFolder>),
     Scan(Scan),
+    Measuring(Measuring),
     Notice(Notice),
 }

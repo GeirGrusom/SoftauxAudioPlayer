@@ -1,5 +1,5 @@
 // The settings the listener can change: where the sound goes, how it is
-// buffered, ReplayGain, and how the player looks.
+// buffered, volume normalization, and how the player looks.
 
 import { ComboBox, Palette, Slider } from "std-widgets.slint";
 import { ToolButton } from "common.slint";
@@ -46,8 +46,19 @@ export global SettingsView {
     in property <[string]> devices;
     in property <int> device;
     in property <int> buffer-ms: 150;
-    // Off, track, album.
+    // Volume normalization: off, by track, by album.
     in property <int> replay-gain;
+    // How many tracks have had their loudness measured, and how many are
+    // to be: those that do not have the ReplayGain tags to play by.
+    in property <int> measured;
+    in property <int> to-measure;
+
+    pure public function measuring-text() -> string {
+        self.replay-gain == 0 ? @tr("Loudness is not measured while volume normalization is off.")
+            : self.to-measure == 0 ? @tr("No track needs its loudness measured.")
+            : self.measured >= self.to-measure ? @tr("Loudness measured for all {} tracks that need it.", self.to-measure)
+            : @tr("Loudness measured for {} of {} tracks.", self.measured, self.to-measure)
+    }
     in property <float> preamp-db;
     // As the system has it, dark, light.
     in property <int> theme;
@@ -149,11 +160,11 @@ export component SettingsPane inherits Rectangle {
         }
 
         Setting {
-            name: @tr("ReplayGain");
+            name: @tr("Volume normalization");
             ComboBox {
                 property <int> reported: SettingsView.replay-gain;
                 horizontal-stretch: 1;
-                accessible-label: @tr("ReplayGain");
+                accessible-label: @tr("Volume normalization");
                 model: [@tr("Off"), @tr("Each track equally loud"), @tr("Each album equally loud")];
                 init => {
                     self.current-index = SettingsView.replay-gain;
@@ -165,6 +176,12 @@ export component SettingsPane inherits Rectangle {
                     SettingsView.set-replay-gain(self.current-index);
                 }
             }
+        }
+
+        Text {
+            text: SettingsView.measuring-text();
+            wrap: word-wrap;
+            color: Palette.foreground.transparentize(40%);
         }
 
         Setting {

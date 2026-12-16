@@ -8,11 +8,12 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Instant;
 
 use crate::cover::CoverImage;
+use crate::database::measured::Progress as MeasuringProgress;
 use crate::database::search::Hit;
 use crate::database::views::{
     AlbumKey, AlbumRow, Albums, ArtistRow, GenreRow, Page, Range, TrackRow, TracksOf,
@@ -20,6 +21,7 @@ use crate::database::views::{
 use crate::database::writer::{Report, Writer};
 use crate::database::{self, DatabaseError};
 use crate::folder::{self, FolderListing};
+use crate::measure::{AudioSource, MeasureEvent, Measurer};
 use crate::metadata::TrackMetadata;
 use crate::playlist::{self, EntryStatus, Playlist, PlaylistEntry, PlaylistStore, StoreError};
 use crate::reading::{METADATA_CACHED, Priority, ReadEvent, Reader, Unavailable, WORKERS};
@@ -109,6 +111,14 @@ pub enum LibraryEvent {
         /// How many files in the music folders could not be read.
         unreadable: u64,
     },
+    /// How far the measuring of the tracks' loudness has come. Sent of the
+    /// Library's own accord while it measures, a few times a second at the
+    /// most, and when nothing is left to measure.
+    Measuring(MeasuringProgress),
+    /// A track's loudness could not be measured, because it could not be
+    /// decoded to its end. It is not tried again until its file changes.
+    /// Sent of the Library's own accord, once for the track.
+    NotMeasured { track: TrackRef, reason: String },
     /// Rows of a view of the library, or why there are none: the library
     /// has no database.
     View {
@@ -384,6 +394,7 @@ pub struct Library {
     reader: Reader,
     scans: Sender<ScanRequest>,
     questions: Sender<Question>,
+    measurer: Measurer,
 }
 
 impl Library {
@@ -397,20 +408,50 @@ impl Library {
     pub fn start(
         extensions: ExtensionSource,
         tags: Arc<dyn TagSource>,
+        audio: Arc<dyn AudioSource>,
         playlists: PathBuf,
         database: PathBuf,
         events: EventSink,
     ) -> Self {
         let store = PlaylistStore::new(playlists);
+        // What tells the worker that measures to look for tracks again,
+        // once there is one: it needs the database, which is started
+        // first.
+        let look_again: Arc<OnceLock<Sender<()>>> = Arc::default();
         let database = {
             let events = Arc::clone(&events);
+            let look_again = Arc::clone(&look_again);
             Arc::new(Writer::start(database, move |report| {
+                // A library that has changed, or a database that has just
+                // been opened, may hold tracks that are to be measured.
+                if !matches!(report, Report::Failed(_))
+                    && let Some(look_again) = look_again.get()
+                {
+                    let _ = look_again.send(());
+                }
                 events(match report {
                     Report::Changed { unreadable } => LibraryEvent::LibraryChanged { unreadable },
                     report => LibraryEvent::Database(report),
                 });
             }))
         };
+        let measurer = {
+            let events = Arc::clone(&events);
+            Measurer::start(
+                audio,
+                Arc::clone(&tags),
+                Arc::clone(&database),
+                move |event| {
+                    events(match event {
+                        MeasureEvent::Progress(progress) => LibraryEvent::Measuring(progress),
+                        MeasureEvent::Failed { track, reason } => {
+                            LibraryEvent::NotMeasured { track, reason }
+                        }
+                    });
+                },
+            )
+        };
+        let _ = look_again.set(measurer.waker());
         let (questions, question_inbox) = mpsc::channel::<Question>();
         {
             let events = Arc::clone(&events);
@@ -684,7 +725,21 @@ impl Library {
             reader,
             scans,
             questions,
+            measurer,
         }
+    }
+
+    /// Sets whether the loudness of tracks is measured: it is while volume
+    /// normalization is on. Answered, as the measuring goes, with
+    /// [`LibraryEvent::Measuring`].
+    pub fn measure_loudness(&self, on: bool) {
+        self.measurer.set_running(on);
+    }
+
+    /// Names the tracks that are about to be played, in the order they
+    /// will be. They are measured before any other.
+    pub fn about_to_play(&self, tracks: &[TrackRef]) {
+        self.measurer.about_to_play(tracks);
     }
 
     /// Makes these the listener's music folders, all of them. A folder that
@@ -800,6 +855,19 @@ mod tests {
     use crate::database::{self, DatabaseError, Opened, Unreadable};
     use crate::tags::{RawMetadata, RawPicture};
 
+    /// A source of audio for files that have none.
+    struct NoAudio;
+
+    impl AudioSource for NoAudio {
+        fn decode(
+            &self,
+            _track: &TrackRef,
+            _take: &mut dyn FnMut(crate::measure::Audio<'_>) -> bool,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
     /// A source of tags for files that have none.
     struct NoTags;
 
@@ -831,6 +899,7 @@ mod tests {
         let library = Library::start(
             Arc::new(|| Extensions::new(["flac"])),
             Arc::new(NoTags),
+            Arc::new(NoAudio),
             folder.join("playlists"),
             folder.join(database::FILE_NAME),
             Arc::new(move |event| {
@@ -852,6 +921,7 @@ mod tests {
         let library = Library::start(
             Arc::new(|| Extensions::new(["flac"])),
             Arc::new(NoTags),
+            Arc::new(NoAudio),
             database.with_file_name("playlists"),
             database.to_owned(),
             Arc::new(move |event| {
@@ -1415,6 +1485,7 @@ mod tests {
                 Arc::new(move || Extensions::new(formats.lock().unwrap().iter()))
             },
             Arc::new(NoTags),
+            Arc::new(NoAudio),
             folder.path().join("playlists"),
             database.clone(),
             Arc::new(move |event| {

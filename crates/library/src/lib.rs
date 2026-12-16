@@ -11,6 +11,8 @@ pub mod cover;
 pub mod database;
 pub mod fold;
 pub mod folder;
+pub mod loudness;
+pub mod measure;
 pub mod metadata;
 pub mod natural;
 pub mod playlist;

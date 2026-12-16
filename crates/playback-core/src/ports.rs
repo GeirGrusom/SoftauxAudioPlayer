@@ -197,6 +197,13 @@ pub trait LibraryPort {
     /// files that can be played. The Library looks through the music
     /// folders again if they are.
     fn formats_changed(&mut self);
+    /// Sets whether the Library measures how loud tracks are: it does
+    /// while volume normalization is on. How far it has come is told with
+    /// a [`Measuring`].
+    fn measure_loudness(&mut self, on: bool);
+    /// Names the tracks that are about to be played, in the order they
+    /// will be. The Library measures them before any other.
+    fn about_to_play(&mut self, tracks: &[TrackRef]);
 }
 
 /// Something the Library says of one of the music folders it was given.

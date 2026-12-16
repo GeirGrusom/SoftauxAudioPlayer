@@ -12,7 +12,7 @@ use crate::ports::{EngineReport, PluginReport};
 use crate::state::AudioSettings;
 use crate::state::{
     ChainSlot, Change, EntryId, Notice, Origin, Output, ParamValue, PlayState, PluginInfo,
-    PluginKind, Plugins, Repeat, SlotId, SlotStatus, Transport,
+    PluginKind, Plugins, Repeat, ReplayGainMode, SlotId, SlotStatus, Transport,
 };
 use crate::testing::{Call, Rig, bare, rig, rig_of, track};
 
@@ -602,4 +602,41 @@ fn entry_waiting_for_the_plugins_is_asked_for_when_they_have_been_found() {
         .report(EngineReport::Plugin(PluginReport::Scanned(eq_plugin())));
 
     assert_eq!(rig.shared.borrow().requests.last().unwrap().1, track(1));
+}
+
+/// Saved settings with volume normalization on.
+fn normalizing() -> SavedSettings {
+    SavedSettings {
+        output: Output::default(),
+        audio: AudioSettings {
+            replay_gain: ReplayGainMode::Track,
+            ..AudioSettings::default()
+        },
+        ui: Vec::new(),
+        music_folders: Vec::new(),
+    }
+}
+
+// nornheim: SOFT-108/AC5
+#[test]
+fn restored_queue_is_named_to_the_library_from_the_entry_after_the_saved_one() {
+    let mut saved = saved_queue();
+    saved.settings = Some(normalizing());
+
+    let rig = restored(saved, Vec::new());
+
+    assert_eq!(rig.shared.borrow().ahead, [vec![track(3)]]);
+}
+
+// nornheim: SOFT-107/AC7
+#[test]
+fn library_is_told_to_measure_when_the_saved_settings_have_normalization_on() {
+    let saved = Saved {
+        settings: Some(normalizing()),
+        ..Saved::default()
+    };
+
+    let rig = restored(saved, Vec::new());
+
+    assert_eq!(rig.shared.borrow().measuring, [true]);
 }

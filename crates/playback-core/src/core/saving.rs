@@ -190,6 +190,9 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             };
             self.resume_at = Some(session.position);
         }
+        // The queue and the settings are as they were saved: the Library
+        // is told what follows from them.
+        self.tell_what_is_ahead();
 
         if let Some(plugins) = saved.plugins {
             for saved in plugins.chain {

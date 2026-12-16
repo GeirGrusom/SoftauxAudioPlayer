@@ -9,6 +9,8 @@ use std::time::Duration;
 use softaux_audio_engine::engine::{Engine, EngineConfig};
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
+use softaux_library::loudness::Adjustments;
+use softaux_library::measure::{AudioSource, DecoderAudio};
 use softaux_library::service::{Library, LibraryEvent};
 use softaux_library::tags::{DecoderParams, DecoderTags, TagSource};
 use softaux_platform::audio_device::{
@@ -219,11 +221,21 @@ pub fn start(
             let tags: Arc<dyn TagSource> = Arc::new(DecoderTags {
                 runtime: Arc::clone(&runtime),
                 decoders: Arc::clone(&decoders),
+                params: Arc::clone(&tag_params),
+            });
+            let adjustments = Arc::new(Adjustments::new(
+                Arc::clone(&tags),
+                library_database.clone(),
+            ));
+            let measured_audio: Arc<dyn AudioSource> = Arc::new(DecoderAudio {
+                runtime: Arc::clone(&runtime),
+                decoders: Arc::clone(&decoders),
                 params: tag_params,
             });
             let library = Arc::new(Library::start(
                 resolver::extensions_of(Arc::clone(&decoders)),
                 Arc::clone(&tags),
+                measured_audio,
                 playlists,
                 library_database,
                 resolver::to_control_and_interface(answers, interface_events),
@@ -241,7 +253,7 @@ pub fn start(
                 visualization: link,
                 no_output,
                 audio,
-                tags,
+                adjustments,
                 scan_pending: discovery == Discovery::InBackground,
             };
             Some(Parts {

@@ -170,7 +170,7 @@ fn settings_controls_carry_the_names_shown_beside_them() {
             &[
                 "Output device",
                 "Buffer length",
-                "ReplayGain",
+                "Volume normalization",
                 "Pre-amplification",
                 "Colours"
             ]

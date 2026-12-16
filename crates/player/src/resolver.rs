@@ -13,7 +13,7 @@ use softaux_playback_core::control::Message;
 use softaux_playback_core::ports::{
     Expanded, FolderNews, FolderReport, LibraryPort, LibraryRemade, Resolved,
 };
-use softaux_playback_core::state::{FolderStatus, Scan, TrackRef};
+use softaux_playback_core::state::{FolderStatus, Measuring, Scan, TrackRef};
 use softaux_plugin_host::decoders::Decoders;
 
 /// The extensions the enabled decoders list, read when a folder is walked,
@@ -76,6 +76,17 @@ pub fn to_control_and_interface(
                 Progress::Walking => Scan::Walking,
                 Progress::Reading { read, left } => Scan::Reading { read, left },
             }),
+            LibraryEvent::Measuring(progress) => Message::Measuring(Measuring {
+                measured: progress.measured,
+                of: progress.of,
+            }),
+            LibraryEvent::NotMeasured { track, reason } => {
+                eprintln!(
+                    "the loudness of {} could not be measured: {reason}",
+                    track.path.display()
+                );
+                return;
+            }
             other @ (LibraryEvent::FolderListed { .. }
             | LibraryEvent::Playlists { .. }
             | LibraryEvent::PlaylistLoaded { .. }
@@ -133,5 +144,13 @@ impl LibraryPort for LibraryAdapter {
 
     fn formats_changed(&mut self) {
         self.library.formats_changed();
+    }
+
+    fn measure_loudness(&mut self, on: bool) {
+        self.library.measure_loudness(on);
+    }
+
+    fn about_to_play(&mut self, tracks: &[TrackRef]) {
+        self.library.about_to_play(tracks);
     }
 }

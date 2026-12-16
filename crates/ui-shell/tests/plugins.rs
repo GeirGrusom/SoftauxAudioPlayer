@@ -8,8 +8,9 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model};
 use softaux_playback_core::core::{Command, PluginCommand};
 use softaux_playback_core::state::{
-    AudioSettings, ChainSlot, Change, DecoderConfig, Origin, OutputDevice, PluginInfo, PluginKind,
-    Plugins, RejectedPackage, ReplayGainMode, Settings, SlotId, SlotStatus, State, Visualizer,
+    AudioSettings, ChainSlot, Change, DecoderConfig, Measuring, Origin, OutputDevice, PluginInfo,
+    PluginKind, Plugins, RejectedPackage, ReplayGainMode, Settings, SlotId, SlotStatus, State,
+    Visualizer,
 };
 use softaux_ui_shell::shell::{DETAILS_INTERVAL, Dialog, DialogResult, PluginDiagnostics};
 use softaux_ui_shell::ui;
@@ -781,4 +782,42 @@ fn devices_reported_later_are_offered() {
     rig.shell.apply(&Change::Devices(with_devices().devices));
 
     assert_eq!(settings(&rig).get_devices().row_count(), 3);
+}
+
+/// What the settings say of the measuring, with normalization as `mode`
+/// has it and this many tracks measured of those to be.
+fn measuring_text(mode: ReplayGainMode, measured: u64, of: u64) -> String {
+    let mut state = with_devices();
+    state.audio.replay_gain = mode;
+    let rig = showing(state);
+    rig.shell
+        .apply(&Change::Measuring(Measuring { measured, of }));
+    settings(&rig).invoke_measuring_text().to_string()
+}
+
+// nornheim: SOFT-109/AC2
+#[test]
+fn settings_show_how_many_tracks_are_measured_of_how_many_while_some_are_left() {
+    assert_eq!(
+        measuring_text(ReplayGainMode::Track, 1204, 10331),
+        "Loudness measured for 1204 of 10331 tracks."
+    );
+}
+
+// nornheim: SOFT-109/AC2
+#[test]
+fn settings_say_that_every_track_is_measured_when_none_are_left() {
+    assert_eq!(
+        measuring_text(ReplayGainMode::Album, 12, 12),
+        "Loudness measured for all 12 tracks that need it."
+    );
+}
+
+// nornheim: SOFT-109/AC3
+#[test]
+fn settings_say_that_nothing_is_measured_while_normalization_is_off() {
+    assert_eq!(
+        measuring_text(ReplayGainMode::Off, 3, 12),
+        "Loudness is not measured while volume normalization is off."
+    );
 }

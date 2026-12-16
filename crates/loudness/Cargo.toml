@@ -1,0 +1,12 @@
+[package]
+name = "softaux-loudness"
+description = "How loud audio is, in LUFS: integrated loudness by ITU-R BS.1770 with the gating of EBU R128, for volume normalization"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
