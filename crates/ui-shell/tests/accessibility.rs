@@ -6,8 +6,8 @@ mod common;
 use i_slint_backend_testing::AccessibleRole;
 use slint::ComponentHandle;
 use softaux_playback_core::state::{
-    ChainSlot, Origin, Param, ParamKind, PluginInfo, PluginKind, Plugins, Scale, SlotId,
-    SlotStatus, State,
+    ChainSlot, Origin, Param, ParamKind, PluginInfo, PluginKind, Plugins, ReplayGainMode, Scale,
+    SlotId, SlotStatus, State,
 };
 use softaux_ui_shell::ui;
 
@@ -171,7 +171,7 @@ fn settings_controls_carry_the_names_shown_beside_them() {
                 "Output device",
                 "Buffer length",
                 "Volume normalization",
-                "Pre-amplification",
+                "Level",
                 "Colours"
             ]
         ),
@@ -183,4 +183,26 @@ fn settings_controls_carry_the_names_shown_beside_them() {
             Some(AccessibleRole::Combobox)
         ]
     );
+}
+
+/// Whether the control for the level can be used with normalization as
+/// `mode` has it.
+fn level_is_enabled(mode: ReplayGainMode) -> Option<bool> {
+    let mut state = playing();
+    state.audio.replay_gain = mode;
+    let rig = showing(state);
+    rig.activate("Settings");
+    rig.control("Level").accessible_enabled()
+}
+
+// nornheim: SOFT-117/AC3
+#[test]
+fn level_is_disabled_while_normalization_is_off() {
+    assert_eq!(level_is_enabled(ReplayGainMode::Off), Some(false));
+}
+
+// nornheim: SOFT-117/AC3
+#[test]
+fn level_is_enabled_while_normalization_is_on() {
+    assert_eq!(level_is_enabled(ReplayGainMode::Track), Some(true));
 }

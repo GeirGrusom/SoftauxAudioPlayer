@@ -602,7 +602,7 @@ fn with_devices() -> State {
             device: Some("headphones".into()),
             buffer_ms: 200,
             replay_gain: ReplayGainMode::Track,
-            preamp_db: -3.0,
+            level_lufs: -16.0,
         },
         settings: Settings {
             ui: vec![("theme".into(), "light".into())],
@@ -640,7 +640,7 @@ fn output_devices_are_offered_after_the_systems_default() {
 
 // nornheim: SOFT-34/AC5
 #[test]
-fn settings_show_the_device_buffer_replay_gain_and_colours_that_are_set() {
+fn settings_show_the_device_buffer_normalization_level_and_colours_that_are_set() {
     let rig = showing(with_devices());
 
     let view = settings(&rig);
@@ -649,10 +649,10 @@ fn settings_show_the_device_buffer_replay_gain_and_colours_that_are_set() {
             view.get_device(),
             view.get_buffer_ms(),
             view.get_replay_gain(),
-            view.get_preamp_db(),
+            view.get_level(),
             view.get_theme()
         ),
-        (2, 200, 1, -3.0, 2)
+        (2, 200, 1, -16.0, 2)
     );
 }
 
@@ -720,17 +720,17 @@ fn choosing_album_loudness_sets_replay_gain_to_album() {
     );
 }
 
-// nornheim: SOFT-34/AC5
+// nornheim: SOFT-117/AC3
 #[test]
-fn moving_the_pre_amplification_sets_it_in_decibels() {
+fn moving_the_level_sets_it_in_lufs() {
     let rig = showing(with_devices());
 
-    settings(&rig).invoke_set_preamp(4.5);
+    settings(&rig).invoke_set_level(-11.5);
 
     assert_eq!(
         audio_set(&rig),
         [AudioSettings {
-            preamp_db: 4.5,
+            level_lufs: -11.5,
             ..with_devices().audio
         }]
     );

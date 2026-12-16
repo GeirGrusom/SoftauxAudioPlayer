@@ -59,7 +59,8 @@ export global SettingsView {
             : self.measured >= self.to-measure ? @tr("Loudness measured for all {} tracks that need it.", self.to-measure)
             : @tr("Loudness measured for {} of {} tracks.", self.measured, self.to-measure)
     }
-    in property <float> preamp-db;
+    // The level tracks are normalized to, in LUFS.
+    in property <float> level;
     // As the system has it, dark, light.
     in property <int> theme;
     // What the first choice of device is called.
@@ -69,7 +70,7 @@ export global SettingsView {
     callback refresh-devices();
     callback set-buffer(int);
     callback set-replay-gain(int);
-    callback set-preamp(float);
+    callback set-level(float);
     callback set-theme(int);
 }
 
@@ -185,29 +186,29 @@ export component SettingsPane inherits Rectangle {
         }
 
         Setting {
-            name: @tr("Pre-amplification");
-            preamp := Slider {
-                property <float> reported: SettingsView.preamp-db;
+            name: @tr("Level");
+            level := Slider {
+                property <float> reported: SettingsView.level;
                 horizontal-stretch: 1;
-                accessible-label: @tr("Pre-amplification");
+                accessible-label: @tr("Level");
                 enabled: SettingsView.replay-gain != 0;
-                minimum: -15;
-                maximum: 15;
+                minimum: -24;
+                maximum: -8;
                 step: 0.5;
                 init => {
-                    self.value = SettingsView.preamp-db;
+                    self.value = SettingsView.level;
                 }
                 changed reported => {
                     self.value = self.reported;
                 }
                 changed(value) => {
-                    SettingsView.set-preamp(Math.round(value * 2) / 2);
+                    SettingsView.set-level(Math.round(value * 2) / 2);
                 }
             }
 
             Text {
                 width: 80px;
-                text: @tr("{} dB", Math.round(preamp.value * 2) / 2);
+                text: @tr("{} LUFS", Math.round(level.value * 2) / 2);
                 vertical-alignment: center;
                 accessible-role: none;
             }

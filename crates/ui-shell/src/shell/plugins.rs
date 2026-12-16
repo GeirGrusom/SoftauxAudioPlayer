@@ -322,7 +322,7 @@ impl Inner {
             ReplayGainMode::Track => 1,
             ReplayGainMode::Album => 2,
         });
-        view.set_preamp_db(state.audio.preamp_db);
+        view.set_level(state.audio.level_lufs);
         view.set_measured(i32::try_from(state.measuring.measured).unwrap_or(i32::MAX));
         view.set_to_measure(i32::try_from(state.measuring.of).unwrap_or(i32::MAX));
         view.set_theme(match state.settings.ui(keys::THEME) {
@@ -480,9 +480,9 @@ impl Inner {
                 });
             }
         });
-        view.on_set_preamp({
+        view.on_set_level({
             let inner = Rc::clone(self);
-            move |decibels| inner.change_audio(|audio, _| audio.preamp_db = decibels)
+            move |level| inner.change_audio(|audio, _| audio.level_lufs = level)
         });
         view.on_add_music_folder({
             let inner = Rc::clone(self);

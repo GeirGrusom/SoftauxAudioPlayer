@@ -2183,7 +2183,7 @@ mod tests {
             device: Some("headphones".into()),
             buffer_ms: 300,
             replay_gain: crate::state::ReplayGainMode::Album,
-            preamp_db: -2.0,
+            level_lufs: -16.0,
         }
     }
 
@@ -2217,17 +2217,17 @@ mod tests {
         assert_eq!(rig.core.state().audio.buffer_ms, 50);
     }
 
-    // nornheim: SOFT-34/AC5
+    // nornheim: SOFT-117/AC2
     #[test]
-    fn pre_amplification_above_the_most_is_brought_down_to_the_most() {
+    fn level_above_the_loudest_is_brought_down_to_the_loudest() {
         let mut rig = rig(0);
 
         rig.core.command(Command::SetAudio(AudioSettings {
-            preamp_db: 40.0,
+            level_lufs: 0.0,
             ..AudioSettings::default()
         }));
 
-        assert_eq!(rig.core.state().audio.preamp_db, 15.0);
+        assert_eq!(rig.core.state().audio.level_lufs, -8.0);
     }
 
     // nornheim: SOFT-38/AC6

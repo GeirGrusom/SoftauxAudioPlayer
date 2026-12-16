@@ -211,8 +211,12 @@ pub enum ReplayGainMode {
 /// milliseconds.
 pub const BUFFER_MS: std::ops::RangeInclusive<u32> = 50..=500;
 
-/// The least and most pre-amplification, in decibels.
-pub const PREAMP_DB: std::ops::RangeInclusive<f32> = -15.0..=15.0;
+/// The quietest and loudest level tracks can be normalized to, in LUFS.
+pub const LEVEL_LUFS: std::ops::RangeInclusive<f32> = -24.0..=-8.0;
+
+/// The level tracks are normalized to until the listener chooses another,
+/// in LUFS. It is the one most streaming services use.
+pub const DEFAULT_LEVEL_LUFS: f32 = -14.0;
 
 /// How the listener has set the output up.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,8 +228,8 @@ pub struct AudioSettings {
     /// rides out more, shorter makes controls answer sooner.
     pub buffer_ms: u32,
     pub replay_gain: ReplayGainMode,
-    /// Added to a track's adjustment, in decibels.
-    pub preamp_db: f32,
+    /// The level tracks are normalized to, in LUFS.
+    pub level_lufs: f32,
 }
 
 impl Default for AudioSettings {
@@ -234,7 +238,7 @@ impl Default for AudioSettings {
             device: None,
             buffer_ms: 150,
             replay_gain: ReplayGainMode::Off,
-            preamp_db: 0.0,
+            level_lufs: DEFAULT_LEVEL_LUFS,
         }
     }
 }
@@ -243,10 +247,11 @@ impl AudioSettings {
     /// The settings with every value brought into its range.
     pub fn fitted(mut self) -> Self {
         self.buffer_ms = self.buffer_ms.clamp(*BUFFER_MS.start(), *BUFFER_MS.end());
-        self.preamp_db = if self.preamp_db.is_finite() {
-            self.preamp_db.clamp(*PREAMP_DB.start(), *PREAMP_DB.end())
+        self.level_lufs = if self.level_lufs.is_finite() {
+            self.level_lufs
+                .clamp(*LEVEL_LUFS.start(), *LEVEL_LUFS.end())
         } else {
-            0.0
+            DEFAULT_LEVEL_LUFS
         };
         self
     }
