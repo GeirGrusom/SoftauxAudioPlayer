@@ -14,3 +14,4 @@ spectrum-analyser-v2.0.0  spectrum-analyser-2.0.0.softaux-plugin  148ceb44a0bd3a
 equalizer-v2.0.0  equalizer-2.0.0.softaux-plugin  f302c23db146eb14cec1ae412025f902a69188545edcd770857cb86081a1f553
 tempo-and-pitch-v2.0.0  tempo-and-pitch-2.0.0.softaux-plugin  508365c5e042a704352d88295d0072cf208242e6e5d912211e782d39912a389c
 mp3-decoder-v2.0.0  mp3-decoder-2.0.0.softaux-plugin  36cbcb511561336fb53d198c4cc411c1b55829f8e39ad08385f09ff6ba1c42c7
+dsd-decoder-v2.0.0  dsd-decoder-2.0.0.softaux-plugin  9d3f7a126fdb606b2072c64daf2364ed4d682896e24fb49d3d5e63126e63dc40
