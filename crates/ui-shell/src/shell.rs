@@ -872,6 +872,7 @@ impl Shell {
             }
             Change::Presets(_) => inner.show_panel(),
             Change::Settings(_) | Change::Audio(_) | Change::Devices(_) => inner.show_settings(),
+            Change::Measuring(_) => inner.show_measuring(),
             Change::MusicFolders(_) | Change::Scan(_) => {
                 inner.show_settings();
                 inner.show_library_state();

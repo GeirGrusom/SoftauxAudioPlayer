@@ -14,7 +14,7 @@ use crate::ports::{
     EnginePort, EngineReport, Expanded, FolderReport, LibraryPort, LibraryRemade, PluginPort,
     Resolved,
 };
-use crate::state::{Change, Scan};
+use crate::state::{Change, Measuring, Scan};
 
 /// The name of the control thread.
 pub const THREAD_NAME: &str = "control";
@@ -38,6 +38,8 @@ pub enum Message {
     MusicFolder(FolderReport),
     /// What the Library is doing about the music folders.
     Scan(Scan),
+    /// How far the Library has come with measuring loudness.
+    Measuring(Measuring),
     Shutdown,
 }
 
@@ -155,6 +157,7 @@ fn run<E: PolledEngine, L: LibraryPort>(mut core: Core<E, L>, inbox: &Receiver<M
             Ok(Message::LibraryRemade(remade)) => core.library_remade(remade),
             Ok(Message::MusicFolder(report)) => core.music_folder_reported(report),
             Ok(Message::Scan(scan)) => core.scan_reported(scan),
+            Ok(Message::Measuring(measuring)) => core.measuring_reported(measuring),
             Ok(Message::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
                 core.shutdown();
                 return;
@@ -259,6 +262,10 @@ mod tests {
     }
 
     impl LibraryPort for AnsweringLibrary {
+        fn measure_loudness(&mut self, _on: bool) {}
+
+        fn about_to_play(&mut self, _tracks: &[TrackRef]) {}
+
         fn resolve(&mut self, ticket: u64, track: &TrackRef) {
             let _ = self.answers.send(Message::Resolved(Resolved {
                 ticket,

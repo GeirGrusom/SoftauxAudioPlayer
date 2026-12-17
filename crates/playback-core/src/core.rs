@@ -11,9 +11,13 @@ use crate::ports::{
     LibraryRemade, PluginPort, Resolved,
 };
 use crate::state::{
-    AudioSettings, Change, EntryId, MusicFolder, Notice, Output, ParamValue, PlayState, Queue,
-    QueueEntry, Repeat, Scan, SlotId, State, TrackRef, Transport,
+    AudioSettings, Change, EntryId, Measuring, MusicFolder, Notice, Output, ParamValue, PlayState,
+    Queue, QueueEntry, Repeat, ReplayGainMode, Scan, SlotId, State, TrackRef, Transport,
 };
+
+/// How many of the tracks after the current one the Library is told of,
+/// to measure before the others.
+const NAMED_AHEAD: usize = 16;
 
 mod plugins;
 mod saving;
@@ -192,6 +196,12 @@ pub struct Core<E, L> {
     /// The play order while shuffle is on: every entry once. What comes
     /// before the current entry is what was played.
     order: Vec<EntryId>,
+    /// Whether the Library was last told to measure loudness, once it has
+    /// been told.
+    measuring_told: Option<bool>,
+    /// The entry that was current, and the tracks after it, when the
+    /// Library was last told what is about to be played.
+    ahead_told: (Option<EntryId>, Vec<TrackRef>),
     expansions: Vec<Expansion>,
     /// How many tracks in a row could not be played.
     failures: u32,
@@ -273,6 +283,8 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             seek_pending: false,
             pending_start: None,
             startup_notices: Vec::new(),
+            measuring_told: None,
+            ahead_told: (None, Vec::new()),
             plugins_known: true,
             deferred_load: None,
         }
@@ -342,7 +354,19 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             // not when the Library says something about one.
             | Change::MusicFolders(_)
             | Change::Scan(_)
+            | Change::Measuring(_)
             | Change::Notice(_) => {}
+        }
+        // What the Library measures first follows the queue, the track
+        // that is current and whether normalization is on. The position
+        // in a track, which moves many times a second, changes nothing.
+        let ahead_changed = match &change {
+            Change::Queue(_) | Change::Audio(_) => true,
+            Change::Transport(transport) => transport.current != self.ahead_told.0,
+            _ => false,
+        };
+        if ahead_changed {
+            self.tell_what_is_ahead();
         }
         // A subscriber that has gone is dropped.
         self.subscribers
@@ -1080,6 +1104,45 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
             }
             (Some(_), None) => self.startup_notices.retain(|notice| !about(notice)),
             _ => {}
+        }
+    }
+
+    /// Tells the Library whether to measure loudness, which it does while
+    /// volume normalization is on, and which tracks are about to be
+    /// played: those after the current one in the play order, the first
+    /// [`NAMED_AHEAD`] of them. It is told only what is new to it.
+    pub(crate) fn tell_what_is_ahead(&mut self) {
+        let on = self.state.audio.replay_gain != ReplayGainMode::Off;
+        let turned_on = on && self.measuring_told != Some(true);
+        if self.measuring_told != Some(on) {
+            self.measuring_told = Some(on);
+            self.library.measure_loudness(on);
+        }
+        if !on {
+            return;
+        }
+        let current = self.state.transport.current;
+        let order = self.play_order();
+        let from = current
+            .and_then(|current| order.iter().position(|id| *id == current))
+            .map_or(0, |position| position + 1);
+        let ahead: Vec<TrackRef> = order[from.min(order.len())..]
+            .iter()
+            .filter_map(|id| self.state.queue.entry(*id))
+            .take(NAMED_AHEAD)
+            .map(|entry| entry.track.clone())
+            .collect();
+        if turned_on || self.ahead_told != (current, ahead.clone()) {
+            self.library.about_to_play(&ahead);
+            self.ahead_told = (current, ahead);
+        }
+    }
+
+    /// Takes in how far the Library has come with measuring loudness.
+    pub fn measuring_reported(&mut self, measuring: Measuring) {
+        if measuring != self.state.measuring {
+            self.state.measuring = measuring;
+            self.publish(Change::Measuring(measuring));
         }
     }
 
@@ -2120,7 +2183,7 @@ mod tests {
             device: Some("headphones".into()),
             buffer_ms: 300,
             replay_gain: crate::state::ReplayGainMode::Album,
-            preamp_db: -2.0,
+            level_lufs: -16.0,
         }
     }
 
@@ -2154,17 +2217,17 @@ mod tests {
         assert_eq!(rig.core.state().audio.buffer_ms, 50);
     }
 
-    // nornheim: SOFT-34/AC5
+    // nornheim: SOFT-117/AC2
     #[test]
-    fn pre_amplification_above_the_most_is_brought_down_to_the_most() {
+    fn level_above_the_loudest_is_brought_down_to_the_loudest() {
         let mut rig = rig(0);
 
         rig.core.command(Command::SetAudio(AudioSettings {
-            preamp_db: 40.0,
+            level_lufs: 0.0,
             ..AudioSettings::default()
         }));
 
-        assert_eq!(rig.core.state().audio.preamp_db, 15.0);
+        assert_eq!(rig.core.state().audio.level_lufs, -8.0);
     }
 
     // nornheim: SOFT-38/AC6
@@ -2346,5 +2409,72 @@ mod tests {
         rig.core.tick();
 
         assert_eq!(rig.core.state(), &before);
+    }
+
+    fn normalization(mode: ReplayGainMode) -> Command {
+        Command::SetAudio(AudioSettings {
+            replay_gain: mode,
+            ..AudioSettings::default()
+        })
+    }
+
+    // nornheim: SOFT-107/AC7
+    #[test]
+    fn library_measures_while_normalization_is_on_and_is_told_to_stop_when_it_is_off() {
+        let mut rig = rig(0);
+        rig.shared.borrow_mut().measuring.clear();
+
+        rig.core.command(normalization(ReplayGainMode::Track));
+        rig.core.command(normalization(ReplayGainMode::Album));
+        rig.core.command(normalization(ReplayGainMode::Off));
+
+        assert_eq!(rig.shared.borrow().measuring, [true, false]);
+    }
+
+    // nornheim: SOFT-108/AC5
+    #[test]
+    fn tracks_after_the_current_one_are_named_to_the_library_when_the_queue_changes() {
+        let mut rig = rig(2);
+        rig.playing();
+        rig.core.command(normalization(ReplayGainMode::Track));
+
+        rig.core.command(Command::Enqueue(vec![track(7)]));
+
+        assert_eq!(
+            rig.shared.borrow().ahead,
+            [vec![track(2)], vec![track(2), track(7)]]
+        );
+    }
+
+    // nornheim: SOFT-108/AC5
+    #[test]
+    fn tracks_named_to_the_library_start_after_the_track_that_became_current() {
+        let mut rig = rig(4);
+        rig.core.command(normalization(ReplayGainMode::Track));
+
+        rig.playing_entry(2);
+
+        assert_eq!(
+            rig.shared.borrow().ahead.last(),
+            Some(&vec![track(3), track(4)])
+        );
+    }
+
+    // nornheim: SOFT-109/AC2
+    #[test]
+    fn how_far_measuring_has_come_is_published_as_the_library_reports_it() {
+        let mut rig = rig(0);
+        rig.changes.try_iter().count();
+        let measuring = Measuring {
+            measured: 3,
+            of: 10,
+        };
+
+        rig.core.measuring_reported(measuring);
+
+        assert_eq!(
+            rig.changes.try_iter().collect::<Vec<_>>(),
+            [Change::Measuring(measuring)]
+        );
     }
 }

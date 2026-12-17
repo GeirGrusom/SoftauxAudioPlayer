@@ -1,6 +1,7 @@
 //! ReplayGain: how much louder or quieter a track is played, from the
 //! adjustments stored with it and the listener's settings.
 
+use softaux_library::loudness::REFERENCE;
 use softaux_library::metadata::ReplayGain;
 
 use crate::state::{AudioSettings, ReplayGainMode};
@@ -8,8 +9,9 @@ use crate::state::{AudioSettings, ReplayGainMode};
 /// The factor a track's samples are multiplied by.
 ///
 /// In track mode the track's own adjustment is used, in album mode the
-/// album's; where the one asked for is not stored, the other stands in. The
-/// pre-amplification is added to it. A track with no adjustment stored is
+/// album's; where the one asked for is not stored, the other stands in. An
+/// adjustment brings a track to [`REFERENCE`], and from there it is brought
+/// to the level the listener chose. A track with no adjustment stored is
 /// played as it is. Where the peak is stored, the factor is held down so
 /// that the peak stays within full scale.
 pub fn factor(settings: &AudioSettings, stored: &ReplayGain) -> f32 {
@@ -24,7 +26,8 @@ pub fn factor(settings: &AudioSettings, stored: &ReplayGain) -> f32 {
         ((Some(gain), peak), _) | ((None, _), (Some(gain), peak)) => (gain, peak),
         ((None, _), (None, _)) => return 1.0,
     };
-    let factor = 10f32.powf((gain + settings.preamp_db) / 20.0);
+    let from_reference = settings.level_lufs - REFERENCE as f32;
+    let factor = 10f32.powf((gain + from_reference) / 20.0);
     match peak {
         Some(peak) if peak > 0.0 => factor.min(1.0 / peak),
         _ => factor,
@@ -35,10 +38,10 @@ pub fn factor(settings: &AudioSettings, stored: &ReplayGain) -> f32 {
 mod tests {
     use super::*;
 
-    fn settings(mode: ReplayGainMode, preamp_db: f32) -> AudioSettings {
+    fn settings(mode: ReplayGainMode, level_lufs: f32) -> AudioSettings {
         AudioSettings {
             replay_gain: mode,
-            preamp_db,
+            level_lufs,
             ..AudioSettings::default()
         }
     }
@@ -60,7 +63,7 @@ mod tests {
     // nornheim: SOFT-34/AC5
     #[test]
     fn track_mode_plays_a_track_at_its_own_adjustment() {
-        let factor = factor(&settings(ReplayGainMode::Track, 0.0), &stored());
+        let factor = factor(&settings(ReplayGainMode::Track, -18.0), &stored());
 
         assert!((decibels(factor) + 6.0).abs() < 0.001, "{factor}");
     }
@@ -68,7 +71,7 @@ mod tests {
     // nornheim: SOFT-34/AC5
     #[test]
     fn album_mode_plays_a_track_at_its_albums_adjustment() {
-        let factor = factor(&settings(ReplayGainMode::Album, 0.0), &stored());
+        let factor = factor(&settings(ReplayGainMode::Album, -18.0), &stored());
 
         assert!((decibels(factor) + 3.0).abs() < 0.001, "{factor}");
     }
@@ -81,15 +84,15 @@ mod tests {
             ..stored()
         };
 
-        let factor = factor(&settings(ReplayGainMode::Album, 0.0), &stored);
+        let factor = factor(&settings(ReplayGainMode::Album, -18.0), &stored);
 
         assert!((decibels(factor) + 6.0).abs() < 0.001, "{factor}");
     }
 
-    // nornheim: SOFT-34/AC5
+    // nornheim: SOFT-117/AC1
     #[test]
-    fn pre_amplification_is_added_to_the_adjustment() {
-        let factor = factor(&settings(ReplayGainMode::Track, 4.0), &stored());
+    fn level_4_lu_above_the_reference_plays_a_track_4_db_louder_than_its_adjustment() {
+        let factor = factor(&settings(ReplayGainMode::Track, -14.0), &stored());
 
         assert!((decibels(factor) + 2.0).abs() < 0.001, "{factor}");
     }
@@ -97,7 +100,10 @@ mod tests {
     // nornheim: SOFT-34/AC5
     #[test]
     fn off_plays_a_track_as_it_is() {
-        assert_eq!(factor(&settings(ReplayGainMode::Off, 4.0), &stored()), 1.0);
+        assert_eq!(
+            factor(&settings(ReplayGainMode::Off, -14.0), &stored()),
+            1.0
+        );
     }
 
     // nornheim: SOFT-34/AC5
@@ -105,14 +111,14 @@ mod tests {
     fn track_with_no_adjustment_stored_is_played_as_it_is() {
         assert_eq!(
             factor(
-                &settings(ReplayGainMode::Track, 4.0),
+                &settings(ReplayGainMode::Track, -14.0),
                 &ReplayGain::default()
             ),
             1.0
         );
     }
 
-    // nornheim: SOFT-34/AC5
+    // nornheim: SOFT-34/AC5, SOFT-117/AC6
     #[test]
     fn factor_is_held_down_so_that_the_stored_peak_stays_within_full_scale() {
         let stored = ReplayGain {
@@ -121,7 +127,7 @@ mod tests {
             ..ReplayGain::default()
         };
 
-        let factor = factor(&settings(ReplayGainMode::Track, 0.0), &stored);
+        let factor = factor(&settings(ReplayGainMode::Track, -18.0), &stored);
 
         assert_eq!(factor, 1.25);
     }

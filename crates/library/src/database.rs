@@ -3,15 +3,17 @@
 //!
 //! Design: "Indexed Library Design" in Nornheim Architect.
 //!
-//! Everything in it can be read from the files again. That is what lets a
+//! Everything in it can be made from the files again. That is what lets a
 //! database that cannot be read be moved out of the way and made anew,
 //! where a file holding something of the listener's own would have to be
-//! repaired.
+//! repaired. What was measured of the tracks takes hours to make, though,
+//! so a database of an older layout is brought up to date and kept.
 //!
 //! One connection writes, on the [`writer`]'s thread. Whoever asks
 //! questions has a [`Reader`] of their own and does not wait for it.
 
 mod layout;
+pub mod measured;
 pub mod search;
 pub mod views;
 pub mod writer;
@@ -96,6 +98,8 @@ pub enum Change {
     /// A container of a root is no longer there, and nor is anything that
     /// was in it.
     RemoveContainer(RootKey, ContainerId),
+    /// What measuring a piece of an item came to.
+    Measured(measured::Piece, measured::Measuring),
 }
 
 /// Why the database cannot be used. The Library then runs without it.
@@ -326,6 +330,9 @@ impl Database {
                         library_changed = true;
                         regroup.insert((&item.source, &item.container));
                     }
+                }
+                Change::Measured(piece, measuring) => {
+                    measured::store(&transaction, piece, measuring)?;
                 }
                 Change::RemoveContainer(root, container) => {
                     library_changed = true;
@@ -567,6 +574,10 @@ fn store_one(transaction: &Transaction<'_>, record: &Stored, now: i64) -> rusqli
                 transaction
                     .prepare_cached("DELETE FROM tracks WHERE file = ?1")?
                     .execute([file])?;
+                // Nor does what was measured of it.
+                transaction
+                    .prepare_cached("DELETE FROM measurements WHERE file = ?1")?
+                    .execute([file])?;
             }
             transaction
                 .prepare_cached(
@@ -764,6 +775,20 @@ impl Reader {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(roots)
+    }
+
+    /// An item's stamp when it was last read or found. `None` for an item
+    /// that is not known.
+    pub fn stamp(&self, item: &ItemKey) -> Result<Option<Stamp>, DatabaseError> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT stamp FROM files WHERE source = ?1 AND container = ?2 AND item = ?3",
+            )?
+            .query_row(params![item.source, item.container.0, item.item], |row| {
+                Ok(Stamp(row.get(0)?))
+            })
+            .optional()?)
     }
 
     /// What is kept of a piece of an item, with the item's stamp when it

@@ -95,7 +95,8 @@ anything else: the other tests use the fixture plugins in `fixtures/`.
 | `crates/audio-engine` | Decode, convert, DSP chain, device output |
 | `crates/plugin-host` | Wasmtime, plugin packages, sandbox and limits |
 | `crates/visualization-host` | Analysis frames, visualizer scheduling, the WebGPU interface |
-| `crates/library` | Sources, tags, cover art, playlists |
+| `crates/library` | Sources, tags, cover art, playlists, measuring loudness in the background |
+| `crates/loudness` | How loud audio is, in LUFS (ITU-R BS.1770, EBU R128) |
 | `crates/platform` | Operating system layers behind platform-neutral interfaces |
 | `crates/test-fixtures` | Builds the fixture plugins and hands them to tests |
 | `wit` | The plugin interface package `softaux:plugin` |

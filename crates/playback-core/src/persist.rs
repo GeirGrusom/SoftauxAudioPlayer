@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use softaux_library::loudness::REFERENCE;
 
 use crate::state::{
     AudioSettings, ChainSlot, DecoderConfig, Output, ParamValue, ParamValues, PluginPresets,
@@ -222,7 +223,26 @@ struct AudioFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replay_gain: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    level_lufs: Option<f64>,
+    /// What earlier versions had in place of the level: an amount added to
+    /// adjustments that aim for the reference. Read, and not written.
+    #[serde(default, skip_serializing)]
     preamp_db: Option<f64>,
+}
+
+impl AudioFile {
+    /// The level that is saved, or the one that a saved pre-amplification
+    /// gave. One of nothing was never chosen, so it gives no level.
+    fn level_lufs(&self) -> Option<f32> {
+        let from_preamp = || {
+            self.preamp_db
+                .filter(|decibels| *decibels != 0.0)
+                .map(|decibels| REFERENCE + decibels)
+        };
+        self.level_lufs
+            .or_else(from_preamp)
+            .map(|level| level as f32)
+    }
 }
 
 fn replay_gain_name(mode: ReplayGainMode) -> &'static str {
@@ -244,7 +264,8 @@ pub fn settings_to_text(settings: &SavedSettings) -> String {
             device: settings.audio.device.clone(),
             buffer_ms: Some(settings.audio.buffer_ms),
             replay_gain: Some(replay_gain_name(settings.audio.replay_gain).to_owned()),
-            preamp_db: Some(tidy(settings.audio.preamp_db)),
+            level_lufs: Some(tidy(settings.audio.level_lufs)),
+            preamp_db: None,
         },
         ui: settings.ui.iter().cloned().collect(),
         music_folder: settings
@@ -273,6 +294,7 @@ pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
         },
         audio: {
             let defaults = AudioSettings::default();
+            let level_lufs = file.audio.level_lufs().unwrap_or(defaults.level_lufs);
             AudioSettings {
                 device: file.audio.device,
                 buffer_ms: file.audio.buffer_ms.unwrap_or(defaults.buffer_ms),
@@ -282,10 +304,7 @@ pub fn settings_from_text(text: &str) -> Result<SavedSettings, LoadError> {
                     Some("album") => ReplayGainMode::Album,
                     _ => ReplayGainMode::Off,
                 },
-                preamp_db: file
-                    .audio
-                    .preamp_db
-                    .map_or(defaults.preamp_db, |decibels| decibels as f32),
+                level_lufs,
             }
             .fitted()
         },
@@ -974,7 +993,7 @@ mod tests {
                 device: Some("alsa:hw:1".into()),
                 buffer_ms: 300,
                 replay_gain: ReplayGainMode::Album,
-                preamp_db: -2.5,
+                level_lufs: -16.5,
             },
             ..half_volume()
         };
@@ -1003,6 +1022,32 @@ mod tests {
         );
 
         assert_eq!(read.map(|settings| settings.audio.buffer_ms), Ok(500));
+    }
+
+    /// The level read from settings with this in their audio section.
+    fn level_read_from(audio: &str) -> Result<f32, LoadError> {
+        settings_from_text(&format!(
+            "schema = 1\n[output]\nvolume = 0.5\nmuted = false\n[audio]\n{audio}\n"
+        ))
+        .map(|settings| settings.audio.level_lufs)
+    }
+
+    // nornheim: SOFT-117/AC5
+    #[test]
+    fn saved_pre_amplification_of_minus_3_db_is_read_as_a_level_of_minus_21_lufs() {
+        assert_eq!(level_read_from("preamp_db = -3.0"), Ok(-21.0));
+    }
+
+    // nornheim: SOFT-117/AC5
+    #[test]
+    fn saved_pre_amplification_of_0_db_is_read_as_the_default_level() {
+        assert_eq!(level_read_from("preamp_db = 0.0"), Ok(-14.0));
+    }
+
+    // nornheim: SOFT-117/AC5
+    #[test]
+    fn saved_pre_amplification_past_the_loudest_level_is_read_as_the_loudest() {
+        assert_eq!(level_read_from("preamp_db = 15.0"), Ok(-8.0));
     }
 
     // nornheim: SOFT-22/AC1

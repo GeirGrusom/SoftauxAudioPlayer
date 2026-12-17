@@ -291,8 +291,17 @@ impl Inner {
         view.set_details_open(true);
     }
 
+    /// Shows how far the measuring of the tracks' loudness has come.
+    pub(super) fn show_measuring(&self) {
+        let Some(window) = self.window() else { return };
+        let view = window.global::<ui::SettingsView>();
+        let measuring = self.state.borrow().measuring;
+        view.set_measured(i32::try_from(measuring.measured).unwrap_or(i32::MAX));
+        view.set_to_measure(i32::try_from(measuring.of).unwrap_or(i32::MAX));
+    }
+
     /// Shows the settings: the output devices and the one chosen, the
-    /// buffer, ReplayGain, and the colours.
+    /// buffer, volume normalization, and the colours.
     pub(super) fn show_settings(&self) {
         let Some(window) = self.window() else { return };
         let view = window.global::<ui::SettingsView>();
@@ -313,7 +322,9 @@ impl Inner {
             ReplayGainMode::Track => 1,
             ReplayGainMode::Album => 2,
         });
-        view.set_preamp_db(state.audio.preamp_db);
+        view.set_level(state.audio.level_lufs);
+        view.set_measured(i32::try_from(state.measuring.measured).unwrap_or(i32::MAX));
+        view.set_to_measure(i32::try_from(state.measuring.of).unwrap_or(i32::MAX));
         view.set_theme(match state.settings.ui(keys::THEME) {
             Some("dark") => 1,
             Some("light") => 2,
@@ -469,9 +480,9 @@ impl Inner {
                 });
             }
         });
-        view.on_set_preamp({
+        view.on_set_level({
             let inner = Rc::clone(self);
-            move |decibels| inner.change_audio(|audio, _| audio.preamp_db = decibels)
+            move |level| inner.change_audio(|audio, _| audio.level_lufs = level)
         });
         view.on_add_music_folder({
             let inner = Rc::clone(self);

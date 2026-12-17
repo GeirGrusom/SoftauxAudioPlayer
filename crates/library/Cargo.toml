@@ -12,8 +12,10 @@ publish.workspace = true
 image.workspace = true
 notify.workspace = true
 rusqlite.workspace = true
+softaux-loudness.workspace = true
 softaux-plugin-host.workspace = true
 thiserror.workspace = true
+thread-priority.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]

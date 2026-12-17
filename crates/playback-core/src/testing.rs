@@ -68,6 +68,12 @@ pub struct Shared {
     /// How many times the library was told that the formats may have
     /// changed.
     pub format_changes: u32,
+    /// Whether the library was told to measure loudness, each time it was
+    /// told.
+    pub measuring: Vec<bool>,
+    /// The tracks the library was told are about to be played, each time
+    /// it was told.
+    pub ahead: Vec<Vec<TrackRef>>,
     /// The tickets of the requests to make a slot's instance ready.
     pub prepares: Vec<(u64, SlotId)>,
     /// What the plugins in the chain want kept when the player closes.
@@ -269,6 +275,14 @@ impl LibraryPort for FakeLibrary {
 
     fn formats_changed(&mut self) {
         self.shared.borrow_mut().format_changes += 1;
+    }
+
+    fn measure_loudness(&mut self, on: bool) {
+        self.shared.borrow_mut().measuring.push(on);
+    }
+
+    fn about_to_play(&mut self, tracks: &[TrackRef]) {
+        self.shared.borrow_mut().ahead.push(tracks.to_vec());
     }
 }
 

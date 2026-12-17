@@ -75,6 +75,9 @@ rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 # Notices from the operating system that something in a music folder has
 # changed.
 notify = "9"
+# The lowest priority for the thread that measures loudness, on every
+# platform, without unsafe code of our own.
+thread-priority = "3"
 # Taking the accents off letters, for comparing and searching names.
 unicode-normalization = "0.1"
 
@@ -90,6 +93,7 @@ softaux-fixture-model = { path = "fixtures/model" }
 # Workspace crates.
 softaux-audio-engine = { path = "crates/audio-engine" }
 softaux-library = { path = "crates/library" }
+softaux-loudness = { path = "crates/loudness" }
 softaux-platform = { path = "crates/platform" }
 softaux-visualization-host = { path = "crates/visualization-host" }
 softaux-ui-shell = { path = "crates/ui-shell" }
@@ -139,4 +143,9 @@ opt-level = 3
 [profile.dev.package.num-complex]
 opt-level = 3
 [profile.dev.package.num-traits]
+opt-level = 3
+
+# Measuring loudness passes every sample of a track through two filters; it
+# is optimized in debug builds for the same reason.
+[profile.dev.package.softaux-loudness]
 opt-level = 3

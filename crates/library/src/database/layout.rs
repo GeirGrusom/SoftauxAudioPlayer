@@ -6,7 +6,7 @@ use rusqlite::Connection;
 /// The layout this version of the player reads and writes. It is kept in
 /// the database's `user_version`, which is 0 in a file SQLite has only just
 /// made. Raise it with every change to [`TABLES`].
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// A file is an item of a source, found by the source, the container the
 /// item is in and its id there, all kept as the source gave them. For the
@@ -136,6 +136,35 @@ CREATE TABLE other_tags (
 ) STRICT, WITHOUT ROWID;
 ";
 
+/// What the player measured of a piece of a file: how loud it is. Added
+/// with layout 7.
+///
+/// It is kept by the file and the piece, not by the track's row, which is
+/// made anew whenever the piece is read again. It goes when the file does,
+/// and when the file is found to have changed. A piece that could not be
+/// decoded to its end has a row that says so and nothing else, so that it
+/// is not tried again until the file changes.
+const MEASUREMENTS: &str = "
+CREATE TABLE measurements (
+    file INTEGER NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+    subsong INTEGER NOT NULL,
+    -- The version of the measuring that made the row. One made by another
+    -- version is made again.
+    method INTEGER NOT NULL,
+    -- Whether the piece could not be decoded to its end.
+    failed INTEGER NOT NULL DEFAULT 0,
+    -- Integrated loudness in LUFS. NULL for a piece that is silent
+    -- throughout or shorter than the measure needs.
+    loudness REAL,
+    -- The largest sample, as a part of full scale.
+    peak REAL,
+    -- How many blocks of the piece are at each loudness, packed: what an
+    -- album's loudness is worked out from.
+    blocks BLOB,
+    PRIMARY KEY (file, subsong)
+) STRICT, WITHOUT ROWID;
+";
+
 /// The layout the database says it has.
 pub fn version(connection: &Connection) -> rusqlite::Result<u32> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -146,6 +175,7 @@ pub fn version(connection: &Connection) -> rusqlite::Result<u32> {
 pub fn make(connection: &mut Connection) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     transaction.execute_batch(TABLES)?;
+    transaction.execute_batch(MEASUREMENTS)?;
     transaction.pragma_update(None, "user_version", VERSION)?;
     transaction.commit()
 }
@@ -154,8 +184,20 @@ pub fn make(connection: &mut Connection) -> rusqlite::Result<()> {
 /// a way to. `false` when there is none, and the database has to be made
 /// again from the files.
 ///
-/// There is no older layout yet. When there is, this is where the steps go,
-/// one for each version left behind.
-pub fn bring_up_to_date(_connection: &mut Connection, _from: u32) -> rusqlite::Result<bool> {
-    Ok(false)
+/// Until layout 7 every change of layout was answered that way, since all
+/// that the database held was quick to read from the files again. What the
+/// player has measured is not: it is hours of decoding. So from layout 6
+/// on, a database is brought up to date where it is, one step for each
+/// version left behind, all of them or none.
+pub fn bring_up_to_date(connection: &mut Connection, from: u32) -> rusqlite::Result<bool> {
+    if from < 6 {
+        return Ok(false);
+    }
+    let transaction = connection.transaction()?;
+    if from == 6 {
+        transaction.execute_batch(MEASUREMENTS)?;
+    }
+    transaction.pragma_update(None, "user_version", VERSION)?;
+    transaction.commit()?;
+    Ok(true)
 }

@@ -13,8 +13,8 @@ use softaux_audio_engine::chain::{ChainEvent, ChainUpdate, PreparedSlot, Retired
 use softaux_audio_engine::decode::TrackRequest;
 use softaux_audio_engine::engine::{Engine, EngineEvent};
 use softaux_library::TrackRef;
-use softaux_library::metadata::{ReplayGain, TrackMetadata};
-use softaux_library::tags::TagSource;
+use softaux_library::loudness::Adjustments;
+use softaux_library::metadata::ReplayGain;
 use softaux_platform::audio_device::DeviceChoice;
 use softaux_playback_core::control::PolledEngine;
 use softaux_playback_core::ports::{
@@ -70,8 +70,8 @@ pub struct PluginSetup {
     pub no_output: Option<String>,
     /// How the output was set up when the engine was started.
     pub audio: AudioSettings,
-    /// Reads the loudness adjustments stored with a track.
-    pub tags: Arc<dyn TagSource>,
+    /// Finds the loudness adjustments of a track.
+    pub adjustments: Arc<Adjustments>,
     /// Whether the plugin directories are still to be looked through: the
     /// adapter then does it in the background and tells Playback Core
     /// when it is done, instead of telling it at once what was found.
@@ -257,7 +257,7 @@ pub struct EngineAdapter {
     load_reported: std::time::Instant,
     visualization: Option<VisualizationLink>,
     audio: AudioSettings,
-    tags: Arc<dyn TagSource>,
+    adjustments: Arc<Adjustments>,
     /// The loudness adjustments read for the tracks given to the engine,
     /// by entry.
     gains: HashMap<u64, ReplayGain>,
@@ -321,7 +321,7 @@ impl EngineAdapter {
             load_reported: std::time::Instant::now(),
             visualization: setup.visualization,
             audio: setup.audio,
-            tags: setup.tags,
+            adjustments: setup.adjustments,
             gains: HashMap::new(),
             heard: None,
             visualizer_choice: Arc::default(),
@@ -338,10 +338,9 @@ impl EngineAdapter {
         adapter
     }
 
-    /// Has the loudness adjustments stored with a track read, off this
-    /// thread. They are applied when the track is heard.
+    /// Has the loudness adjustments of a track found, off this thread. They are applied when the track is heard.
     fn read_gain(&self, track: &EngineTrack) {
-        let tags = Arc::clone(&self.tags);
+        let adjustments = Arc::clone(&self.adjustments);
         let done = self.done_sender.clone();
         let entry = track.entry.0;
         let track = TrackRef {
@@ -351,11 +350,7 @@ impl EngineAdapter {
         let _reader = thread::Builder::new()
             .name("replay-gain".into())
             .spawn(move || {
-                // A track whose tags cannot be read is played as it is.
-                let stored = tags
-                    .metadata(&track)
-                    .map(|raw| TrackMetadata::from_decoder(&raw.tags, &raw.facts).replay_gain)
-                    .unwrap_or_default();
+                let stored = adjustments.of(&track);
                 let _ = done.send(Done::Gain { entry, stored });
             });
     }
