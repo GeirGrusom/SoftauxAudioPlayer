@@ -163,6 +163,8 @@ export component BodyStrongText inherits Text {
 export component LabelText inherits Text {
     in property <string> label;
     text: label.to-uppercase();
+    accessible-role: text;
+    accessible-label: label;
     font-family: Tokens.font-sans;
     font-size: 12px;
     font-weight: 600;

@@ -2,8 +2,9 @@
 // and genre. A list at a time: the artists, an artist's albums, an album's
 // tracks.
 
-import { LineEdit, ListView, Palette } from "std-widgets.slint";
-import { ToolButton } from "common.slint";
+import { ListView } from "std-widgets.slint";
+import { Tokens, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText } from "tokens.slint";
+import { Button, ButtonKind, ControlSize, Slider, TextField, Glyph, SurfacePanel } from "controls.slint";
 
 // What a row of the library is.
 export enum LibraryRowKind {
@@ -110,7 +111,8 @@ export global LibraryView {
     }
 }
 
-component TabButton inherits ToolButton {
+component TabButton inherits Button {
+    size: ControlSize.small;
     in property <string> tab;
     checked: LibraryView.tab == tab && !LibraryView.opened && !LibraryView.searching;
     clicked => {
@@ -131,8 +133,8 @@ export component LibraryPane inherits Rectangle {
 
     VerticalLayout {
         HorizontalLayout {
-            padding: 6px;
-            spacing: 4px;
+            padding: Tokens.space-2;
+            spacing: Tokens.space-2;
             TabButton {
                 tab: "artists";
                 label: @tr("Artists");
@@ -151,23 +153,23 @@ export component LibraryPane inherits Rectangle {
                 text: @tr("Genres");
             }
 
-            LineEdit {
+            TextField {
                 width: 240px;
-                placeholder-text: @tr("Search the library");
-                accessible-label: @tr("Search the library");
+                placeholder: @tr("Search the library");
+                label: @tr("Search the library");
                 text <=> LibraryView.search-text;
                 edited(text) => {
                     LibraryView.search(text);
                 }
             }
 
-            Text {
+            BodyText {
                 text: LibraryView.scan-text();
                 vertical-alignment: center;
                 horizontal-alignment: right;
                 overflow: elide;
                 horizontal-stretch: 1;
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
                 accessible-role: text;
                 accessible-label: @tr("Scan");
                 accessible-value: self.text;
@@ -175,11 +177,12 @@ export component LibraryPane inherits Rectangle {
         }
 
         HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            padding-bottom: 6px;
-            spacing: 4px;
-            ToolButton {
+            padding-left: Tokens.space-2;
+            padding-right: Tokens.space-2;
+            padding-bottom: Tokens.space-2;
+            spacing: Tokens.space-2;
+            Button {
+                size: ControlSize.small;
                 label: @tr("Back");
                 text: @tr("Back");
                 enabled: LibraryView.opened;
@@ -188,7 +191,9 @@ export component LibraryPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Play");
                 text: @tr("Play");
                 enabled: root.playable;
@@ -197,7 +202,9 @@ export component LibraryPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Add to queue");
                 text: @tr("Add to queue");
                 enabled: root.playable;
@@ -206,7 +213,9 @@ export component LibraryPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Play next");
                 text: @tr("Play next");
                 enabled: root.playable;
@@ -215,7 +224,7 @@ export component LibraryPane inherits Rectangle {
                 }
             }
 
-            Text {
+            BodyText {
                 text: LibraryView.opened ? LibraryView.name(LibraryView.heading-name, LibraryView.heading) : "";
                 vertical-alignment: center;
                 overflow: elide;
@@ -229,9 +238,9 @@ export component LibraryPane inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            if LibraryView.problem != "": Text {
+            if LibraryView.problem != "": BodyText {
                 text: @tr("The library is not available: {}", LibraryView.problem);
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 wrap: word-wrap;
@@ -243,9 +252,9 @@ export component LibraryPane inherits Rectangle {
             if LibraryView.problem == "" && LibraryView.no-folders: VerticalLayout {
                 alignment: center;
                 spacing: 8px;
-                Text {
+                BodyText {
                     text: @tr("No music folders have been named. Name the folders your music is in, and it is shown here by artist and album.");
-                    color: Palette.foreground.transparentize(40%);
+                    color: Tokens.ink-muted;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                     accessible-role: text;
@@ -255,7 +264,8 @@ export component LibraryPane inherits Rectangle {
 
                 HorizontalLayout {
                     alignment: center;
-                    ToolButton {
+                    Button {
+                        size: ControlSize.small;
                         label: @tr("Music folders in the settings");
                         text: @tr("Open the settings");
                         clicked => {
@@ -266,6 +276,8 @@ export component LibraryPane inherits Rectangle {
             }
 
             list := ListView {
+
+                horizontal-scrollbar-policy: always-off;
                 visible: LibraryView.problem == "" && !LibraryView.no-folders;
                 accessible-role: AccessibleRole.list;
                 accessible-label: @tr("Library");
@@ -277,9 +289,18 @@ export component LibraryPane inherits Rectangle {
                 }
                 for row[index] in LibraryView.rows: Rectangle {
                     height: root.row-height;
-                    background: index == LibraryView.selected ? Palette.accent-background.transparentize(55%)
-                        : touch.has-hover ? Palette.control-background
+                    background: index == LibraryView.selected ? Tokens.foam
+                        : touch.has-hover ? Tokens.foam.transparentize(45%)
                         : transparent;
+                    border-radius: Tokens.radius-sm;
+
+                    // What is picked is tinted, and carries a check as well.
+                    if index == LibraryView.selected: Glyph {
+                        x: parent.width - 24px;
+                        y: (parent.height - self.height) / 2;
+                        kind: "check";
+                        colour: Tokens.tide;
+                    }
 
                     accessible-role: list-item;
                     accessible-label: LibraryView.name(row.name, row.title);
@@ -309,37 +330,37 @@ export component LibraryPane inherits Rectangle {
 
                     HorizontalLayout {
                         padding-left: 12px;
-                        padding-right: 12px;
+                        padding-right: 32px;
                         spacing: 8px;
-                        if row.kind == LibraryRowKind.track: Text {
+                        if row.kind == LibraryRowKind.track: DataText {
                             width: 36px;
                             text: row.number;
                             vertical-alignment: center;
                             horizontal-alignment: right;
-                            color: Palette.foreground.transparentize(40%);
+                            color: Tokens.ink-muted;
                         }
 
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
-                            Text {
+                            BodyText {
                                 text: LibraryView.name(row.name, row.title);
                                 overflow: elide;
                                 font-weight: row.kind == LibraryRowKind.track ? 400 : 600;
                             }
 
-                            Text {
+                            BodyText {
                                 text: LibraryView.detail(row);
                                 overflow: elide;
-                                font-size: 11px;
-                                color: Palette.foreground.transparentize(40%);
+                                font-size: 12px;
+                                color: Tokens.ink-muted;
                             }
                         }
 
-                        if row.kind == LibraryRowKind.track: Text {
+                        if row.kind == LibraryRowKind.track: DataText {
                             text: row.duration;
                             vertical-alignment: center;
-                            color: Palette.foreground.transparentize(40%);
+                            color: Tokens.ink-muted;
                         }
                     }
                 }

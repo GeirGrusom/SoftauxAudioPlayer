@@ -1,7 +1,8 @@
 // The transport: what is playing, and the controls for it.
 
-import { Palette } from "std-widgets.slint";
-import { PlayState, RepeatMode, ToolButton, ValueBar } from "common.slint";
+import { PlayState, RepeatMode } from "common.slint";
+import { Tokens, BodyText, BodyStrongText, DataText } from "tokens.slint";
+import { Button, PrimaryButton, ControlSize, Slider, SurfacePanel } from "controls.slint";
 
 export global Transport {
     in property <string> title;
@@ -36,20 +37,19 @@ export global Transport {
     callback cycle-repeat();
 }
 
-export component TransportBar inherits Rectangle {
-    background: Palette.alternate-background;
-    height: 84px;
+export component TransportBar inherits SurfacePanel {
+    height: 92px;
+    inset: Tokens.space-3;
 
     HorizontalLayout {
-        padding: 10px;
-        spacing: 12px;
+        spacing: Tokens.space-4;
 
         // Cover art, or a plain square when the track has none.
         Rectangle {
             width: 64px;
             height: 64px;
-            border-radius: 4px;
-            background: Palette.control-background;
+            border-radius: Tokens.radius-sm;
+            background: Tokens.surface-sunken;
             clip: true;
             if Transport.has-cover: Image {
                 source: Transport.cover;
@@ -62,34 +62,33 @@ export component TransportBar inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 4px;
+            spacing: Tokens.space-2;
             alignment: center;
 
-            Text {
+            BodyStrongText {
                 text: Transport.title;
-                font-weight: 600;
                 overflow: elide;
                 accessible-role: text;
                 accessible-label: @tr("Track");
                 accessible-value: self.text;
             }
 
-            Text {
+            BodyText {
                 text: Transport.subtitle;
-                color: Palette.foreground.transparentize(35%);
+                color: Tokens.ink-muted;
                 overflow: elide;
             }
 
             HorizontalLayout {
                 spacing: 8px;
-                Text {
+                DataText {
                     text: Transport.position-text;
                     vertical-alignment: center;
                     min-width: 40px;
                 }
 
                 // A track with no length has nowhere to seek to.
-                if Transport.has-duration: ValueBar {
+                if Transport.has-duration: Slider {
                     horizontal-stretch: 1;
                     label: @tr("Position");
                     value-text: Transport.position-text;
@@ -105,7 +104,7 @@ export component TransportBar inherits Rectangle {
                     horizontal-stretch: 1;
                 }
 
-                Text {
+                DataText {
                     text: Transport.duration-text;
                     vertical-alignment: center;
                     min-width: 40px;
@@ -115,11 +114,12 @@ export component TransportBar inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 2px;
+            spacing: Tokens.space-2;
             alignment: center;
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Previous");
                     icon: "previous";
                     enabled: Transport.has-entries;
@@ -131,7 +131,7 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                PrimaryButton {
                     label: Transport.state == PlayState.playing ? @tr("Pause") : @tr("Play");
                     icon: Transport.state == PlayState.playing ? "pause" : "play";
                     enabled: Transport.has-entries;
@@ -143,7 +143,8 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Stop");
                     icon: "stop";
                     enabled: Transport.state != PlayState.stopped;
@@ -155,7 +156,8 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Next");
                     icon: "next";
                     enabled: Transport.has-entries;
@@ -167,10 +169,11 @@ export component TransportBar inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 4px;
+            spacing: Tokens.space-2;
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Shuffle");
                     text: @tr("Shuffle");
                     checked: Transport.shuffle;
@@ -182,7 +185,8 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: Transport.repeat == RepeatMode.off ? @tr("Repeat: off")
                         : Transport.repeat == RepeatMode.all ? @tr("Repeat: all")
                         : @tr("Repeat: one");
@@ -196,7 +200,8 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: Transport.muted ? @tr("Unmute") : @tr("Mute");
                     text: Transport.muted ? @tr("Muted") : @tr("Vol");
                     checked: Transport.muted;
@@ -208,7 +213,7 @@ export component TransportBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                ValueBar {
+                Slider {
                     width: 90px;
                     label: @tr("Volume");
                     value-text: round(Transport.volume * 100) + "%";

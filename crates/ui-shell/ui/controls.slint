@@ -69,8 +69,11 @@ export component Button {
     height: size == ControlSize.small ? Tokens.control-sm
         : size == ControlSize.large ? Tokens.control-lg
         : Tokens.control;
-    min-width: max(self.height, content.preferred-width + 2 * (text == "" ? Tokens.space-2 : Tokens.space-4));
+    min-width: max(self.height, content.preferred-width + 2 * (text == "" ? Tokens.space-2 : size == ControlSize.small ? Tokens.space-3 : Tokens.space-4));
     opacity: enabled ? 1 : 0.45;
+    // A button is as wide as what is on it, unless it is given a width.
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
 
     accessible-role: button;
     accessible-label: label;
@@ -115,6 +118,10 @@ export component Button {
         width: 100%;
         height: 100%;
         border-radius: Tokens.radius-md;
+        // One that stays down is marked by more than its place: a line
+        // of the action's colour runs around it.
+        border-width: checked ? 1px : 0px;
+        border-color: Tokens.tide;
         background: checked ? Tokens.foam
             : kind == ButtonKind.primary ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide)
             : kind == ButtonKind.danger ? @linear-gradient(180deg, Tokens.danger.brighter(12%), Tokens.danger)
@@ -834,4 +841,9 @@ export component TextField {
             }
         }
     }
+}
+
+// The one button of a view that carries its main action.
+export component PrimaryButton inherits Button {
+    kind: ButtonKind.primary;
 }
