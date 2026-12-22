@@ -132,7 +132,9 @@ export component Button {
         }
 
         // The line of light along the top, clear of the round corners.
-        Rectangle {
+        // One that stays down has none: it would lie over the line that
+        // runs around it.
+        if !checked: Rectangle {
             x: Tokens.radius-md;
             y: 0;
             width: parent.width - 2 * Tokens.radius-md;
