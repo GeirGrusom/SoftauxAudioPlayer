@@ -1,9 +1,10 @@
 // The effects: the chain's slots in the order the audio passes through
 // them, and the settings of the one picked.
 
-import { ComboBox, ListView, Palette } from "std-widgets.slint";
-import { ToolButton } from "common.slint";
+import { ListView } from "std-widgets.slint";
 import { ParamPanel } from "panel.slint";
+import { Tokens, BodyText, BodyStrongText } from "tokens.slint";
+import { Button, ControlSize, Dropdown } from "controls.slint";
 
 export enum SlotState { preparing, active, bypassed, switched-off, missing }
 
@@ -49,35 +50,42 @@ export global ChainView {
 
 export component ChainPane inherits Rectangle {
     HorizontalLayout {
+        spacing: Tokens.space-2;
         VerticalLayout {
             horizontal-stretch: 1;
 
             HorizontalLayout {
-                padding: 6px;
-                spacing: 4px;
-                choice := ComboBox {
+                padding: Tokens.space-2;
+                spacing: Tokens.space-2;
+                Dropdown {
                     horizontal-stretch: 1;
-                    accessible-label: @tr("Effect to add");
-                    model: ChainView.available;
-                    current-index <=> ChainView.choice;
+                    label: @tr("Effect to add");
+                    choices: ChainView.available;
+                    current: ChainView.choice;
+                    picked(index) => {
+                        ChainView.choice = index;
+                    }
                 }
 
-                ToolButton {
+                Button {
+
+                    size: ControlSize.small;
                     label: @tr("Add effect");
                     text: @tr("Add");
                     enabled: ChainView.available.length > 0;
                     clicked => {
-                        ChainView.add(choice.current-index);
+                        ChainView.add(ChainView.choice);
                     }
                 }
             }
 
             HorizontalLayout {
-                padding-left: 6px;
-                padding-bottom: 6px;
-                spacing: 4px;
+                padding-left: Tokens.space-2;
+                padding-bottom: Tokens.space-2;
+                spacing: Tokens.space-2;
                 alignment: start;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Remove effect");
                     text: @tr("Remove");
                     enabled: ChainView.selected >= 0;
@@ -86,7 +94,9 @@ export component ChainPane inherits Rectangle {
                     }
                 }
 
-                ToolButton {
+                Button {
+
+                    size: ControlSize.small;
                     label: @tr("Move effect earlier");
                     text: @tr("Earlier");
                     enabled: ChainView.selected > 0;
@@ -96,7 +106,9 @@ export component ChainPane inherits Rectangle {
                     }
                 }
 
-                ToolButton {
+                Button {
+
+                    size: ControlSize.small;
                     label: @tr("Move effect later");
                     text: @tr("Later");
                     enabled: ChainView.selected >= 0 && ChainView.selected < ChainView.slots.length - 1;
@@ -106,10 +118,10 @@ export component ChainPane inherits Rectangle {
                     }
                 }
 
-                Text {
+                BodyText {
                     text: ChainView.load == "" ? "" : @tr("The effects take {} of real time", ChainView.load);
                     vertical-alignment: center;
-                    color: Palette.foreground.transparentize(40%);
+                    color: Tokens.ink-muted;
                     accessible-role: text;
                     accessible-label: @tr("Effects load");
                     accessible-value: ChainView.load;
@@ -118,9 +130,9 @@ export component ChainPane inherits Rectangle {
 
             Rectangle {
                 vertical-stretch: 1;
-                if ChainView.slots.length == 0: Text {
+                if ChainView.slots.length == 0: BodyText {
                     text: @tr("No effects. Add one from the list above.");
-                    color: Palette.foreground.transparentize(40%);
+                    color: Tokens.ink-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -130,8 +142,8 @@ export component ChainPane inherits Rectangle {
                     accessible-label: @tr("Effects");
                     for row[index] in ChainView.slots: Rectangle {
                         height: 44px;
-                        background: index == ChainView.selected ? Palette.accent-background.transparentize(55%)
-                            : touch.has-hover ? Palette.control-background
+                        background: index == ChainView.selected ? Tokens.foam
+                            : touch.has-hover ? Tokens.foam.transparentize(45%)
                             : transparent;
 
                         accessible-role: list-item;
@@ -154,26 +166,26 @@ export component ChainPane inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 8px;
-                            spacing: 8px;
+                            spacing: Tokens.space-2;
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
-                                Text {
+                                BodyStrongText {
                                     text: row.name;
                                     overflow: elide;
-                                    font-weight: 600;
                                 }
 
-                                Text {
+                                BodyText {
                                     text: row.load == "" ? ChainView.state-text(row) : @tr("{} · takes {}", ChainView.state-text(row), row.load);
                                     overflow: elide;
-                                    color: Palette.foreground.transparentize(40%);
+                                    color: Tokens.ink-muted;
                                 }
                             }
 
                             if row.state == SlotState.switched-off: VerticalLayout {
                                 alignment: center;
-                                ToolButton {
+                                Button {
+                                    size: ControlSize.small;
                                     label: @tr("Try {} again", row.name);
                                     text: @tr("Try again");
                                     clicked => {
@@ -184,7 +196,8 @@ export component ChainPane inherits Rectangle {
 
                             VerticalLayout {
                                 alignment: center;
-                                ToolButton {
+                                Button {
+                                    size: ControlSize.small;
                                     label: row.bypassed ? @tr("Stop bypassing {}", row.name) : @tr("Bypass {}", row.name);
                                     text: @tr("Bypass");
                                     checked: row.bypassed;

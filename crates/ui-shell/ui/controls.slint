@@ -350,6 +350,7 @@ component Thumb {
 // value is reported when it is let go, or all the while if it is live.
 export component Slider {
     in property <float> value;
+    in property <float> minimum: 0;
     in property <float> maximum: 1;
     // How far an arrow key moves the value.
     in property <float> step: 0.05;
@@ -360,9 +361,11 @@ export component Slider {
     out property <bool> held: touch.pressed;
     callback moved(float);
 
-    property <float> shown: held ? pointed : min(max(value, 0), maximum);
+    // The value the knob is at: where the pointer has it while it is
+    // held, and otherwise the value given.
+    out property <float> shown: held ? pointed : min(max(value, minimum), maximum);
     property <float> pointed: 0;
-    property <float> part: maximum > 0 ? shown / maximum : 0;
+    property <float> part: maximum > minimum ? (shown - minimum) / (maximum - minimum) : 0;
 
     height: Tokens.control-sm;
     min-width: 80px;
@@ -372,14 +375,14 @@ export component Slider {
     accessible-enabled: enabled;
     accessible-label: label;
     accessible-value: value-text;
-    accessible-value-minimum: 0;
+    accessible-value-minimum: minimum;
     accessible-value-maximum: maximum;
     accessible-value-step: step;
     accessible-action-increment => {
         root.moved(min(value + step, maximum));
     }
     accessible-action-decrement => {
-        root.moved(max(value - step, 0));
+        root.moved(max(value - step, minimum));
     }
 
     if scope.has-focus: ring := FocusRing {
@@ -396,7 +399,7 @@ export component Slider {
                 return accept;
             }
             if event.text == Key.LeftArrow || event.text == Key.DownArrow {
-                root.moved(max(value - step, 0));
+                root.moved(max(value - step, minimum));
                 return accept;
             }
             return reject;
@@ -406,7 +409,7 @@ export component Slider {
     touch := TouchArea {
         enabled: root.enabled;
         function at(x: length) -> float {
-            return min(max((x - knob.width / 2) / (self.width - knob.width), 0), 1) * maximum;
+            return minimum + min(max((x - knob.width / 2) / (self.width - knob.width), 0), 1) * (maximum - minimum);
         }
         pointer-event(event) => {
             if event.kind == PointerEventKind.down {
@@ -631,22 +634,26 @@ export component Row {
     }
 }
 
-export enum StatusKind { good, attention, failure }
+export enum StatusKind { good, attention, failure, idle }
 
 // The mark of a state: a colour, and a shape that changes with it, so that
 // the state is not told by colour alone. A disc is good, a square needs
-// attention, a diamond is a failure.
+// attention, a diamond is a failure. What is at rest, neither good nor
+// bad, is a ring in the colour of quiet text.
 export component StatusMark inherits Path {
     in property <StatusKind> kind;
     width: 10px;
     height: 10px;
     viewbox-width: 10;
     viewbox-height: 10;
-    stroke-width: 0px;
+    stroke-width: kind == StatusKind.idle ? 1.6px : 0px;
+    stroke: Tokens.ink-muted;
     fill: kind == StatusKind.good ? Tokens.success
         : kind == StatusKind.attention ? Tokens.warning
+        : kind == StatusKind.idle ? transparent
         : Tokens.danger;
     commands: kind == StatusKind.good ? "M 5 0 A 5 5 0 1 1 5 10 A 5 5 0 1 1 5 0 Z"
+        : kind == StatusKind.idle ? "M 5 1 A 4 4 0 1 1 5 9 A 4 4 0 1 1 5 1 Z"
         : kind == StatusKind.attention ? "M 1 1 L 9 1 L 9 9 L 1 9 Z"
         : "M 5 0 L 10 5 L 5 10 L 0 5 Z";
 }
@@ -658,7 +665,8 @@ export component StatusLine inherits HorizontalLayout {
     in property <string> word;
     in property <string> text;
     spacing: Tokens.space-2;
-    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text == "" ? root.word : root.word + ": " + root.text;
 
     VerticalLayout {
         alignment: center;
@@ -672,12 +680,19 @@ export component StatusLine inherits HorizontalLayout {
         vertical-alignment: center;
         color: root.kind == StatusKind.good ? Tokens.success
             : root.kind == StatusKind.attention ? Tokens.warning
+            : root.kind == StatusKind.idle ? Tokens.ink-muted
             : Tokens.danger;
+        accessible-role: none;
+        accessible-label: "";
     }
 
     BodyText {
+        horizontal-stretch: 1;
         text: root.text;
         vertical-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+        accessible-label: "";
     }
 }
 
@@ -773,10 +788,11 @@ export component TextField {
             CaptionText {
                 width: 100%;
                 height: 100%;
-                font-size: 14px;
+                font-size: Tokens.text-size;
                 vertical-alignment: center;
                 text: input.text == "" && input.preedit-text == "" ? root.placeholder : "";
                 accessible-role: none;
+                accessible-label: "";
             }
 
             ContextMenuArea {
@@ -825,7 +841,7 @@ export component TextField {
                     single-line: true;
                     vertical-alignment: center;
                     font-family: Tokens.font-sans;
-                    font-size: 14px;
+                    font-size: Tokens.text-size;
                     color: Tokens.ink;
                     selection-background-color: Tokens.tide;
                     selection-foreground-color: Tokens.on-tide;

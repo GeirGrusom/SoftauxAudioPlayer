@@ -3,8 +3,8 @@
 // tracks.
 
 import { ListView } from "std-widgets.slint";
-import { Tokens, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText } from "tokens.slint";
-import { Button, ButtonKind, ControlSize, Slider, TextField, Glyph, SurfacePanel } from "controls.slint";
+import { Tokens, BodyText, DataText, CaptionText } from "tokens.slint";
+import { Button, ControlSize, TextField, Glyph } from "controls.slint";
 
 // What a row of the library is.
 export enum LibraryRowKind {
@@ -349,10 +349,9 @@ export component LibraryPane inherits Rectangle {
                                 font-weight: row.kind == LibraryRowKind.track ? 400 : 600;
                             }
 
-                            BodyText {
+                            CaptionText {
                                 text: LibraryView.detail(row);
                                 overflow: elide;
-                                font-size: 12px;
                                 color: Tokens.ink-muted;
                             }
                         }

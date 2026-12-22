@@ -1,9 +1,10 @@
 // The plugins: what is installed, by kind, what could not be loaded and
 // why, and how one plugin is doing.
 
-import { Palette, ScrollView } from "std-widgets.slint";
-import { ToolButton } from "common.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Panel, ParamPanel } from "panel.slint";
+import { Tokens, BodyText, BodyStrongText, LabelText } from "tokens.slint";
+import { Button, ControlSize, StatusKind, StatusLine } from "controls.slint";
 
 export enum PluginType { decoder, effect, visualizer }
 
@@ -85,6 +86,15 @@ export global PluginsView {
             : @tr("Visualizers")
     }
 
+    // The state in a word or two, without the reason.
+    pure public function status-word(row: PluginRow) -> string {
+        row.status == PluginStatus.in-use ? @tr("In use")
+            : row.status == PluginStatus.not-in-use ? @tr("Not in use")
+            : row.status == PluginStatus.enabled ? @tr("Enabled")
+            : row.status == PluginStatus.disabled ? @tr("Disabled")
+            : @tr("Switched off")
+    }
+
     pure public function status-text(row: PluginRow) -> string {
         row.status == PluginStatus.in-use ? @tr("In use")
             : row.status == PluginStatus.not-in-use ? @tr("Not in use")
@@ -97,36 +107,37 @@ export global PluginsView {
 component Figure inherits HorizontalLayout {
     in property <string> name;
     in property <string> value;
-    spacing: 8px;
+    spacing: Tokens.space-2;
     accessible-role: text;
     accessible-label: root.name;
     accessible-value: root.value;
 
-    Text {
+    LabelText {
         width: 200px;
-        text: root.name;
-        color: Palette.foreground.transparentize(40%);
+        label: root.name;
+        wrap: word-wrap;
         accessible-role: none;
+        accessible-label: "";
     }
 
-    Text {
+    BodyText {
         horizontal-stretch: 1;
         text: root.value;
         wrap: word-wrap;
         accessible-role: none;
+        accessible-label: "";
     }
 }
 
 component Details inherits VerticalLayout {
-    padding: 12px;
-    spacing: 8px;
+    padding: Tokens.space-3;
+    spacing: Tokens.space-2;
 
     HorizontalLayout {
-        spacing: 8px;
-        Text {
+        spacing: Tokens.space-2;
+        BodyStrongText {
             horizontal-stretch: 1;
             text: PluginsView.details.name + " " + PluginsView.details.version;
-            font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
             accessible-role: text;
@@ -134,7 +145,9 @@ component Details inherits VerticalLayout {
             accessible-value: self.text;
         }
 
-        ToolButton {
+        Button {
+
+            size: ControlSize.small;
             label: @tr("Close plugin details");
             text: @tr("Close");
             clicked => {
@@ -147,7 +160,7 @@ component Details inherits VerticalLayout {
         vertical-stretch: 1;
         VerticalLayout {
             alignment: start;
-            spacing: 6px;
+            spacing: Tokens.space-2;
             padding-right: 12px;
 
             if PluginsView.details.author != "": Figure {
@@ -159,12 +172,12 @@ component Details inherits VerticalLayout {
                 value: PluginsView.details.description;
             }
 
-            if !PluginsView.details.has-run: Text {
+            if !PluginsView.details.has-run: BodyText {
                 text: @tr("The plugin has not run since the player started.");
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
             }
             if PluginsView.details.has-run: VerticalLayout {
-                spacing: 6px;
+                spacing: Tokens.space-2;
                 Figure {
                     name: @tr("Calls");
                     value: PluginsView.details.calls;
@@ -201,35 +214,33 @@ component Details inherits VerticalLayout {
                 }
             }
 
-            Text {
+            BodyStrongText {
                 text: @tr("Log");
-                font-weight: 600;
             }
 
-            if PluginsView.log.length == 0: Text {
+            if PluginsView.log.length == 0: BodyText {
                 text: @tr("The plugin has logged nothing.");
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
             }
-            for line in PluginsView.log: Text {
+            for line in PluginsView.log: BodyText {
                 text: line.level + "  " + line.text;
                 wrap: word-wrap;
                 accessible-role: text;
                 accessible-label: @tr("Log line");
                 accessible-value: self.text;
             }
-            if PluginsView.details.dropped-lines != "": Text {
+            if PluginsView.details.dropped-lines != "": BodyText {
                 text: @tr("{} lines were not kept.", PluginsView.details.dropped-lines);
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
             }
 
             if PluginsView.details.licence != "": VerticalLayout {
-                spacing: 6px;
-                Text {
+                spacing: Tokens.space-2;
+                BodyStrongText {
                     text: @tr("Licence");
-                    font-weight: 600;
                 }
 
-                Text {
+                BodyText {
                     text: PluginsView.details.licence;
                     wrap: word-wrap;
                     accessible-role: text;
@@ -246,15 +257,14 @@ component PluginItem inherits VerticalLayout {
     in property <int> index;
     spacing: 2px;
 
-    if plugin.first-of-type: Text {
+    if plugin.first-of-type: BodyStrongText {
         height: 36px;
         text: PluginsView.heading(plugin.type);
-        font-weight: 600;
         vertical-alignment: bottom;
     }
 
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Tokens.space-2;
         padding-top: 4px;
         padding-bottom: 4px;
 
@@ -264,49 +274,59 @@ component PluginItem inherits VerticalLayout {
             accessible-label: plugin.name;
             accessible-value: PluginsView.status-text(plugin);
 
-            Text {
+            BodyText {
                 text: plugin.name + " " + plugin.version;
                 overflow: elide;
                 accessible-role: none;
+                accessible-label: "";
             }
 
-            Text {
+            BodyText {
                 text: (plugin.author == "" ? @tr("Author not given") : plugin.author) + " · " + (plugin.licence == "" ? @tr("No licence included") : plugin.licence);
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
                 overflow: elide;
                 accessible-role: none;
+                accessible-label: "";
             }
 
-            Text {
-                text: PluginsView.status-text(plugin);
-                color: plugin.status == PluginStatus.switched-off ? Palette.accent-background : Palette.foreground.transparentize(40%);
-                wrap: word-wrap;
-                accessible-role: none;
+            // The state: a shape and a word in the state's colour, and
+            // for one that was switched off, why.
+            StatusLine {
+                kind: plugin.status == PluginStatus.switched-off ? StatusKind.failure
+                    : plugin.status == PluginStatus.in-use || plugin.status == PluginStatus.enabled ? StatusKind.good
+                    : StatusKind.idle;
+                word: PluginsView.status-word(plugin);
+                text: plugin.status == PluginStatus.switched-off ? plugin.reason : "";
             }
         }
 
-        if plugin.type == PluginType.decoder && plugin.can-prefer: ToolButton {
+        if plugin.type == PluginType.decoder && plugin.can-prefer: Button {
+
+            size: ControlSize.small;
             label: @tr("Prefer {}", plugin.name);
             text: @tr("Prefer");
             clicked => {
                 PluginsView.prefer(root.index);
             }
         }
-        if plugin.type == PluginType.decoder: ToolButton {
+        if plugin.type == PluginType.decoder: Button {
+            size: ControlSize.small;
             label: plugin.enabled ? @tr("Disable {}", plugin.name) : @tr("Enable {}", plugin.name);
             text: plugin.enabled ? @tr("Disable") : @tr("Enable");
             clicked => {
                 PluginsView.set-enabled(root.index, !plugin.enabled);
             }
         }
-        if plugin.has-settings: ToolButton {
+        if plugin.has-settings: Button {
+            size: ControlSize.small;
             label: @tr("Settings of {}", plugin.name);
             text: @tr("Settings");
             clicked => {
                 PluginsView.open-settings(root.index);
             }
         }
-        ToolButton {
+        Button {
+            size: ControlSize.small;
             label: @tr("Details of {}", plugin.name);
             text: @tr("Details");
             clicked => {
@@ -314,7 +334,9 @@ component PluginItem inherits VerticalLayout {
             }
         }
 
-        if !plugin.bundled: ToolButton {
+        if !plugin.bundled: Button {
+
+            size: ControlSize.small;
             label: @tr("Remove {}", plugin.name);
             text: @tr("Remove");
             clicked => {
@@ -330,12 +352,13 @@ export component PluginsPane inherits Rectangle {
     if !PluginsView.details-open: HorizontalLayout {
         VerticalLayout {
             horizontal-stretch: 1;
-            padding: 12px;
-            spacing: 8px;
+            padding: Tokens.space-3;
+            spacing: Tokens.space-2;
 
         HorizontalLayout {
             alignment: start;
-            ToolButton {
+            Button {
+                size: ControlSize.small;
                 label: @tr("Install a plugin from a file");
                 text: @tr("Install from file…");
                 clicked => {
@@ -352,19 +375,18 @@ export component PluginsPane inherits Rectangle {
                 accessible-role: list;
                 accessible-label: @tr("Plugins");
 
-                if PluginsView.plugins.length == 0: Text {
+                if PluginsView.plugins.length == 0: BodyText {
                     text: @tr("No plugins are installed.");
-                    color: Palette.foreground.transparentize(40%);
+                    color: Tokens.ink-muted;
                 }
                 for plugin[index] in PluginsView.plugins: PluginItem {
                     plugin: plugin;
                     index: index;
                 }
 
-                if PluginsView.rejected.length > 0: Text {
+                if PluginsView.rejected.length > 0: BodyStrongText {
                     height: 36px;
                     text: @tr("Could not be loaded");
-                    font-weight: 600;
                     vertical-alignment: bottom;
                 }
                 for package in PluginsView.rejected: VerticalLayout {
@@ -374,17 +396,19 @@ export component PluginsPane inherits Rectangle {
                     accessible-label: package.file;
                     accessible-value: package.reason;
 
-                    Text {
+                    BodyText {
                         text: package.file;
                         overflow: elide;
                         accessible-role: none;
+                        accessible-label: "";
                     }
 
-                    Text {
+                    BodyText {
                         text: package.reason;
-                        color: Palette.accent-background;
+                        color: Tokens.tide;
                         wrap: word-wrap;
                         accessible-role: none;
+                        accessible-label: "";
                     }
                 }
             }

@@ -3,7 +3,7 @@
 // opened with the player's `--controls-page` option.
 
 import { Tokens, TitleText, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText, DataStrongText } from "tokens.slint";
-import { Button, ButtonKind, ControlSize, Well, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown } from "controls.slint";
+import { Button, ButtonKind, ControlSize, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown } from "controls.slint";
 
 // A colour of the tokens, with its name.
 component Swatch inherits VerticalLayout {
@@ -388,17 +388,20 @@ export component ControlsPage inherits Rectangle {
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                     accessible-role: none;
+                                    accessible-label: "";
                                 }
                                 if index != root.picked: BodyText {
                                     text: track.title;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                     accessible-role: none;
+                                    accessible-label: "";
                                 }
                                 DataText {
                                     text: track.length;
                                     vertical-alignment: center;
                                     accessible-role: none;
+                                    accessible-label: "";
                                 }
                             }
                         }

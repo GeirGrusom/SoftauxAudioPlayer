@@ -1,8 +1,9 @@
 // Notices: what the listener is told without being stopped from doing
 // anything. They stay until dismissed and never take the focus.
 
-import { Palette } from "std-widgets.slint";
-import { NoticeKind, NoticeLink, NoticeRow, ToolButton } from "common.slint";
+import { NoticeKind, NoticeLink, NoticeRow } from "common.slint";
+import { Tokens, BodyText } from "tokens.slint";
+import { Button, ControlSize } from "controls.slint";
 
 export global Notices {
     in property <[NoticeRow]> rows;
@@ -36,7 +37,7 @@ export component NoticeList inherits VerticalLayout {
             : row.link == NoticeLink.plugin ? @tr("Show plugin")
             : "";
         height: 36px;
-        background: Palette.accent-background.transparentize(80%);
+        background: Tokens.foam;
 
         accessible-role: text;
         accessible-label: @tr("Notice");
@@ -44,9 +45,9 @@ export component NoticeList inherits VerticalLayout {
 
         HorizontalLayout {
             padding-left: 12px;
-            padding-right: 6px;
-            spacing: 8px;
-            Text {
+            padding-right: Tokens.space-2;
+            spacing: Tokens.space-2;
+            BodyText {
                 text: notice.words;
                 vertical-alignment: center;
                 overflow: elide;
@@ -55,7 +56,8 @@ export component NoticeList inherits VerticalLayout {
 
             if notice.link != "": VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: notice.link;
                     text: notice.link;
                     clicked => {
@@ -66,7 +68,8 @@ export component NoticeList inherits VerticalLayout {
 
             VerticalLayout {
                 alignment: center;
-                ToolButton {
+                Button {
+                    size: ControlSize.small;
                     label: @tr("Dismiss");
                     icon: "close";
                     clicked => {

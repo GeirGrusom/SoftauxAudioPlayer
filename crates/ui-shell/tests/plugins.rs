@@ -821,3 +821,45 @@ fn settings_say_that_nothing_is_measured_while_normalization_is_off() {
         "Loudness is not measured while volume normalization is off."
     );
 }
+
+/// A shell showing the plugins pane in a window tall enough to hold every
+/// plugin: what is scrolled out of view is not there to be found.
+fn listing_all() -> Rig {
+    let rig = listing();
+    rig.shell
+        .window()
+        .window()
+        .set_size(slint::PhysicalSize::new(1400, 2400));
+    rig
+}
+
+/// The status lines of the plugins pane, as they are read out.
+fn status_lines(rig: &Rig) -> Vec<String> {
+    i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+        rig.shell.window(),
+        "StatusLine",
+    )
+    .filter_map(|line| line.accessible_label())
+    .map(|label| label.to_string())
+    .collect()
+}
+
+// nornheim: SOFT-144/AC2
+#[test]
+fn effect_that_was_switched_off_has_a_status_line_with_the_word_and_the_reason() {
+    let rig = listing_all();
+
+    assert!(
+        status_lines(&rig).contains(&"Switched off: it trapped".to_string()),
+        "the status lines are {:?}",
+        status_lines(&rig)
+    );
+}
+
+// nornheim: SOFT-144/AC2
+#[test]
+fn plugins_have_a_status_line_each() {
+    let rig = listing_all();
+
+    assert_eq!(status_lines(&rig).len(), rows(&rig).len());
+}
