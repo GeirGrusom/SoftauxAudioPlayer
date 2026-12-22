@@ -240,8 +240,13 @@ fn forward<T: Send + 'static>(arrivals: Receiver<T>, hand_over: fn(&Shell, T)) {
 }
 
 /// Opens the window and runs until it is closed. The window is there
-/// before the plugins have been looked for or any tag has been read.
-pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
+/// before the plugins have been looked for or any tag has been read. With
+/// `controls_page` it shows the page of every control in place of its panes.
+pub fn run(
+    options: Options,
+    snapshot: Option<Snapshot>,
+    controls_page: bool,
+) -> Result<(), String> {
     let text = |error: slint::PlatformError| error.to_string();
     // Without a GPU the window is drawn another way, and there are no
     // visualizations.
@@ -313,6 +318,9 @@ pub fn run(options: Options, snapshot: Option<Snapshot>) -> Result<(), String> {
         })
         .map_err(text)?,
     );
+    if controls_page {
+        shell.show_controls_page();
+    }
     SHELL.set(Some(Rc::clone(&shell)));
     forward(control.subscribe(), |shell, change| shell.apply(&change));
     forward(library_events, Shell::library_event);

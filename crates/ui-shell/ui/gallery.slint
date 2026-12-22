@@ -1,0 +1,320 @@
+// The controls page: every control the player draws, in every state, and
+// the tokens they are drawn from. It is for judging the look by eye, and is
+// opened with the player's `--controls-page` option.
+
+import { Tokens, TitleText, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText, DataStrongText } from "tokens.slint";
+import { Button, ButtonKind, ControlSize, Well, SurfacePanel } from "controls.slint";
+
+// A colour of the tokens, with its name.
+component Swatch inherits VerticalLayout {
+    in property <string> name;
+    in property <color> colour;
+    spacing: Tokens.space-1;
+    Rectangle {
+        width: 88px;
+        height: 32px;
+        border-radius: Tokens.radius-sm;
+        border-width: 1px;
+        border-color: Tokens.line-strong;
+        background: colour;
+    }
+
+    CaptionText {
+        text: name;
+    }
+}
+
+component SwatchRow inherits HorizontalLayout {
+    spacing: Tokens.space-3;
+    alignment: start;
+}
+
+// A type style, with its name beside it.
+component Specimen inherits HorizontalLayout {
+    in property <string> name;
+    spacing: Tokens.space-4;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        width: 96px;
+        CaptionText {
+            text: name;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+export component ControlsPage inherits Rectangle {
+    background: Tokens.abyss;
+
+    // How often the buttons of the page have been pressed.
+    property <int> presses;
+
+    VerticalLayout {
+        padding: Tokens.space-5;
+        spacing: Tokens.space-5;
+
+        HorizontalLayout {
+            spacing: Tokens.space-4;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                TitleText {
+                    text: @tr("Controls");
+                }
+            }
+
+            Button {
+                horizontal-stretch: 0;
+                text: Tokens.ice ? @tr("Use the deep theme") : @tr("Use the ice theme");
+                clicked => {
+                    Tokens.ice = !Tokens.ice;
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: panels.preferred-height + Tokens.space-5;
+            panels := HorizontalLayout {
+                spacing: Tokens.space-5;
+                height: self.preferred-height;
+
+                SurfacePanel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        spacing: Tokens.space-4;
+                        alignment: start;
+
+                        HeadingText {
+                            text: @tr("Buttons");
+                        }
+
+                        LabelText {
+                            label: @tr("Plain, primary, danger");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Add files");
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+
+                            Button {
+                                text: @tr("Play queue");
+                                kind: ButtonKind.primary;
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+
+                            Button {
+                                text: @tr("Remove plugin");
+                                kind: ButtonKind.danger;
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Switched off");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Add files");
+                                enabled: false;
+                            }
+
+                            Button {
+                                text: @tr("Play queue");
+                                kind: ButtonKind.primary;
+                                enabled: false;
+                            }
+
+                            Button {
+                                text: @tr("Remove plugin");
+                                kind: ButtonKind.danger;
+                                enabled: false;
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Small, medium, large");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Scan folder");
+                                size: ControlSize.small;
+                            }
+
+                            Button {
+                                text: @tr("Scan folder");
+                            }
+
+                            Button {
+                                text: @tr("Scan folder");
+                                size: ControlSize.large;
+                            }
+                        }
+
+                        DataText {
+                            text: @tr("Pressed {} times", root.presses);
+                        }
+
+                        HeadingText {
+                            text: @tr("Wells");
+                        }
+
+                        LabelText {
+                            label: @tr("Text well");
+                        }
+
+                        Well {
+                            width: 280px;
+                            height: Tokens.control;
+                            focused: typed.has-focus;
+                            typed := TextInput {
+                                x: Tokens.space-3;
+                                width: parent.width - 2 * Tokens.space-3;
+                                vertical-alignment: center;
+                                single-line: true;
+                                text: "Kind of Blue";
+                                font-family: Tokens.font-sans;
+                                font-size: 14px;
+                                color: Tokens.ink;
+                                selection-background-color: Tokens.tide;
+                                selection-foreground-color: Tokens.on-tide;
+                                accessible-label: @tr("Text well");
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Small well");
+                        }
+
+                        Well {
+                            width: 20px;
+                            height: 20px;
+                            rim: Tokens.bevel-small;
+                            radius: Tokens.radius-sm;
+                        }
+                    }
+                }
+
+                SurfacePanel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        spacing: Tokens.space-4;
+                        alignment: start;
+
+                        HeadingText {
+                            text: @tr("Type");
+                        }
+
+                        Specimen {
+                            name: "title";
+                            TitleText {
+                                text: "Kind of Blue";
+                            }
+                        }
+
+                        Specimen {
+                            name: "heading";
+                            HeadingText {
+                                text: "Play queue";
+                            }
+                        }
+
+                        Specimen {
+                            name: "body";
+                            BodyText {
+                                text: "Scanned 1,284 files in 3 folders.";
+                            }
+                        }
+
+                        Specimen {
+                            name: "body-strong";
+                            BodyStrongText {
+                                text: "So What";
+                            }
+                        }
+
+                        Specimen {
+                            name: "label";
+                            LabelText {
+                                label: "Album artist";
+                            }
+                        }
+
+                        Specimen {
+                            name: "caption";
+                            CaptionText {
+                                text: "Measured 14 s ago";
+                            }
+                        }
+
+                        Specimen {
+                            name: "data";
+                            DataText {
+                                text: "09:22  44.1 kHz  1 411 kbit/s";
+                            }
+                        }
+
+                        Specimen {
+                            name: "data-strong";
+                            DataStrongText {
+                                text: "-14.0 LUFS";
+                            }
+                        }
+
+                        HeadingText {
+                            text: @tr("Colours");
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "abyss"; colour: Tokens.abyss; }
+                            Swatch { name: "surface"; colour: Tokens.surface; }
+                            Swatch { name: "surface-sunken"; colour: Tokens.surface-sunken; }
+                            Swatch { name: "foam"; colour: Tokens.foam; }
+                            Swatch { name: "line"; colour: Tokens.line; }
+                            Swatch { name: "line-strong"; colour: Tokens.line-strong; }
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "ink"; colour: Tokens.ink; }
+                            Swatch { name: "ink-muted"; colour: Tokens.ink-muted; }
+                            Swatch { name: "tide"; colour: Tokens.tide; }
+                            Swatch { name: "glacier"; colour: Tokens.glacier; }
+                            Swatch { name: "focus"; colour: Tokens.focus; }
+                            Swatch { name: "skeleton"; colour: Tokens.skeleton; }
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "success"; colour: Tokens.success; }
+                            Swatch { name: "warning"; colour: Tokens.warning; }
+                            Swatch { name: "danger"; colour: Tokens.danger; }
+                            Swatch { name: "raised-top"; colour: Tokens.raised-top; }
+                            Swatch { name: "raised-bottom"; colour: Tokens.raised-bottom; }
+                            Swatch { name: "edge"; colour: Tokens.edge; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

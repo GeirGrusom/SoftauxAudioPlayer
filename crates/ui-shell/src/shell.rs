@@ -823,6 +823,12 @@ impl Shell {
         &self.window
     }
 
+    /// Shows the page of every control the player draws, in place of the
+    /// panes.
+    pub fn show_controls_page(&self) {
+        self.window.global::<ui::Shell>().set_controls_page(true);
+    }
+
     /// Takes in a change Playback Core published and shows it.
     pub fn apply(&self, change: &Change) {
         let inner = &self.inner;

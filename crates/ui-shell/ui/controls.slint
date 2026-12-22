@@ -1,0 +1,235 @@
+// The controls the player draws itself, from the design's tokens.
+//
+// Design: "UI Redesign and Credits Design" in Nornheim Architect.
+
+import { Tokens, BodyStrongText } from "tokens.slint";
+
+export enum ButtonKind { plain, primary, danger }
+
+export enum ControlSize { small, medium, large }
+
+// A button: a face that stands up from the ground on a solid lip. It lifts
+// a little under the pointer and drops when pressed, so that the lip seems
+// to give.
+//
+// The design draws the lip, the line of light along the top and the cast
+// shadow as three shadows of one box. Slint gives a rectangle one shadow,
+// outside it, so here the lip is a rectangle of its own under the face and
+// casts the shadow, and the line of light is a thin rectangle on the face.
+export component Button {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.plain;
+    in property <ControlSize> size: ControlSize.medium;
+    in property <bool> enabled: true;
+    // What a screen reader calls it, where that is not its text.
+    in property <string> label: text;
+    callback clicked();
+
+    out property <bool> pressed: touch.pressed || scope.held;
+    out property <bool> hovered: touch.has-hover && !pressed;
+    // How far the face is from where it rests: up is less than nothing.
+    property <length> shift: !enabled ? 0px : pressed ? Tokens.drop : hovered ? -Tokens.lift : 0px;
+
+    height: size == ControlSize.small ? Tokens.control-sm
+        : size == ControlSize.large ? Tokens.control-lg
+        : Tokens.control;
+    min-width: max(self.height, caption.preferred-width + 2 * Tokens.space-4);
+    opacity: enabled ? 1 : 0.45;
+
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if enabled {
+            root.clicked();
+        }
+    }
+
+    // The ring that shows where the keyboard is.
+    if scope.has-focus: Rectangle {
+        x: -(Tokens.focus-offset + Tokens.focus-ring);
+        y: root.shift - (Tokens.focus-offset + Tokens.focus-ring);
+        width: root.width + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+        height: root.height + Tokens.lip - root.shift + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+        border-radius: Tokens.radius-md + Tokens.focus-offset + Tokens.focus-ring;
+        border-width: Tokens.focus-ring;
+        border-color: Tokens.focus;
+    }
+
+    // The lip stays where it is; the face moves over it.
+    lip := Rectangle {
+        y: Tokens.lip;
+        width: 100%;
+        height: 100%;
+        border-radius: Tokens.radius-md;
+        background: kind == ButtonKind.primary ? Tokens.tide-edge
+            : kind == ButtonKind.danger ? Tokens.danger-edge
+            : Tokens.edge;
+        drop-shadow-offset-y: root.pressed ? 1px : root.hovered ? 6px : 3px;
+        drop-shadow-blur: root.pressed ? 4px : root.hovered ? 20px : 14px;
+        drop-shadow-color: !enabled ? transparent
+            : kind == ButtonKind.primary ? Tokens.cast-tide
+            : kind == ButtonKind.danger ? Tokens.cast-danger
+            : Tokens.cast;
+    }
+
+    face := Rectangle {
+        y: root.shift;
+        width: 100%;
+        height: 100%;
+        border-radius: Tokens.radius-md;
+        background: kind == ButtonKind.primary ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide)
+            : kind == ButtonKind.danger ? @linear-gradient(180deg, Tokens.danger.brighter(12%), Tokens.danger)
+            : @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
+        animate y {
+            duration: Tokens.dur-fast;
+            easing: ease-out;
+        }
+
+        // The line of light along the top, clear of the round corners.
+        Rectangle {
+            x: Tokens.radius-md;
+            y: 0;
+            width: parent.width - 2 * Tokens.radius-md;
+            height: 1px;
+            background: kind != ButtonKind.plain ? Tokens.highlight-strong
+                : root.pressed ? Tokens.highlight-pressed
+                : root.hovered ? Tokens.highlight-hover
+                : Tokens.highlight;
+        }
+
+        caption := BodyStrongText {
+            text: root.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: kind == ButtonKind.primary ? Tokens.on-tide
+                : kind == ButtonKind.danger ? Tokens.on-danger
+                : Tokens.ink;
+        }
+    }
+
+    scope := FocusScope {
+        // Whether Space or Enter is held down on the button.
+        property <bool> held;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                if !event.repeat {
+                    self.held = true;
+                }
+                return accept;
+            }
+            return reject;
+        }
+        key-released(event) => {
+            if (event.text == " " || event.text == "\n") && self.held {
+                self.held = false;
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        focus-changed-event => {
+            if !self.has-focus {
+                self.held = false;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        // The lip is part of what is pressed.
+        height: root.height + Tokens.lip;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A well: a hollow cut into the surface, for what is typed into or filled.
+// Its rim slopes down to the floor, shaded at the top and lit at the
+// bottom, which is one gradient around it.
+//
+// The design shades the floor with a shadow inside the box. Slint has no
+// shadow inside a rectangle, so a gradient at the top of the floor stands
+// in for it, and a line of light lies along the bottom.
+export component Well {
+    // The width of the rim.
+    in property <length> rim: Tokens.bevel;
+    in property <length> radius: Tokens.radius-md;
+    // Whether what is in the well has the keyboard.
+    in property <bool> focused;
+
+    preferred-height: Tokens.control;
+
+    if focused: Rectangle {
+        x: -(Tokens.focus-offset + Tokens.focus-ring);
+        y: -(Tokens.focus-offset + Tokens.focus-ring);
+        width: root.width + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+        height: root.height + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+        border-radius: root.radius + Tokens.focus-offset + Tokens.focus-ring;
+        border-width: Tokens.focus-ring;
+        border-color: Tokens.focus;
+    }
+
+    rim := Rectangle {
+        border-radius: root.radius;
+        background: @linear-gradient(180deg, Tokens.bevel-shade, Tokens.bevel-light);
+    }
+
+    floor := Rectangle {
+        x: root.rim;
+        y: root.rim;
+        width: root.width - 2 * root.rim;
+        height: root.height - 2 * root.rim;
+        border-radius: max(0px, root.radius - root.rim);
+        background: Tokens.surface-sunken;
+        clip: true;
+
+        Rectangle {
+            y: 0;
+            height: 6px;
+            background: @linear-gradient(180deg, Tokens.well-shade, Tokens.well-shade.transparentize(100%));
+        }
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Tokens.well-light;
+        }
+
+        @children
+    }
+}
+
+// A panel: the ground a pane's content sits on, a step above the window's.
+export component SurfacePanel {
+    in property <length> inset: Tokens.space-5;
+
+    Rectangle {
+        y: 2px;
+        border-radius: Tokens.radius-lg;
+        background: Tokens.edge;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: Tokens.cast-panel;
+    }
+
+    Rectangle {
+        border-radius: Tokens.radius-lg;
+        background: Tokens.surface;
+
+        Rectangle {
+            x: Tokens.radius-lg;
+            y: 0;
+            width: parent.width - 2 * Tokens.radius-lg;
+            height: 1px;
+            background: Tokens.highlight-panel;
+        }
+    }
+
+    VerticalLayout {
+        padding: root.inset;
+        @children
+    }
+}

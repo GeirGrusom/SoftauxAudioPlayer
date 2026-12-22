@@ -51,6 +51,15 @@ The bundled MP3 decoder does its decoding with
 [nanomp3](https://crates.io/crates/nanomp3), which is offered under MIT or
 Apache-2.0. It is compiled into the plugin's package, not into the player.
 
+## Fonts
+
+The player carries three font families, compiled into it: Sora, IBM Plex Sans
+and IBM Plex Mono. All are under the SIL Open Font License 1.1, which allows a
+font to be bundled with software under any licence, the fonts themselves
+staying under the Open Font License. The files are unchanged from their
+publishers, and are in `crates/ui-shell/ui/fonts` with the licence texts and
+copyright notices, and a note of where each came from.
+
 ## The GPU interface
 
 `wit/gpu.wit` is a reduced copy of the WebGPU interface proposed for WASI,
