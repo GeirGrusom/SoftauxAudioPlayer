@@ -206,10 +206,10 @@ fn with_the_bundled_plugins() -> Install {
     Install::of_packages(&packages)
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103, SOFT-116, SOFT-124
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103, SOFT-116, SOFT-124, SOFT-139
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
-fn fresh_install_with_the_bundled_plugins_has_the_seven_that_are_bundled() {
+fn fresh_install_with_the_bundled_plugins_has_the_eight_that_are_bundled() {
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("plugins:"));
@@ -220,29 +220,29 @@ fn fresh_install_with_the_bundled_plugins_has_the_seven_that_are_bundled() {
             "plugins: org.softaux.decoder.dsd org.softaux.dsp.equalizer \
              org.softaux.decoder.flac org.softaux.decoder.mp3 \
              org.softaux.decoder.opus org.softaux.visualizer.spectrum \
-             org.softaux.dsp.tempo"
+             org.softaux.dsp.tempo org.softaux.decoder.wav"
         )
     );
 }
 
-// nornheim: SOFT-48, SOFT-103, SOFT-116, SOFT-124
+// nornheim: SOFT-48, SOFT-103, SOFT-116, SOFT-124, SOFT-139
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn fresh_install_loads_the_bundled_decoders_from_their_precompiled_code() {
     // Run without a window the player has no GPU and loads no visualizer's
     // code, and an effect's is loaded when it is put in the chain, so the
-    // four decoders' is all there is to load.
+    // five decoders' is all there is to load.
     let install = with_the_bundled_plugins();
 
     let lines = install.run("", |line| line.starts_with("code:"));
 
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("code: 4 precompiled, 0 from the cache, 0 compiled")
+        Some("code: 5 precompiled, 0 from the cache, 0 compiled")
     );
 }
 
-// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103, SOFT-116, SOFT-124
+// nornheim: SOFT-48, SOFT-54, SOFT-60, SOFT-77, SOFT-103, SOFT-116, SOFT-124, SOFT-139
 #[test]
 #[ignore = "needs the bundled plugins, fetched by ci/fetch-plugins.sh"]
 fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
@@ -267,7 +267,8 @@ fn install_tree_holds_precompiled_code_beside_each_bundled_plugin() {
             "mp3-decoder-2.0.0.softaux-plugin.cwasm",
             "opus-decoder-2.0.0.softaux-plugin.cwasm",
             "spectrum-analyser-2.0.0.softaux-plugin.cwasm",
-            "tempo-and-pitch-2.0.0.softaux-plugin.cwasm"
+            "tempo-and-pitch-2.0.0.softaux-plugin.cwasm",
+            "wav-decoder-2.0.0.softaux-plugin.cwasm"
         ]
     );
 }
