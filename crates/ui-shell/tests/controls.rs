@@ -393,6 +393,15 @@ fn dropdown_with_the_keyboard(rig: &Rig) -> ElementHandle {
     dropdown
 }
 
+/// Waits for an open list to have dropped into its place: a frame in
+/// which it is drawn where it starts from, and then the drop.
+fn let_the_list_drop(rig: &Rig) {
+    choice_rows(rig);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
+    choice_rows(rig);
+    i_slint_backend_testing::mock_elapsed_time(SETTLED);
+}
+
 /// The rows of the open list.
 fn choice_rows(rig: &Rig) -> Vec<ElementHandle> {
     ElementHandle::find_by_element_id(rig.shell.window(), "Dropdown::choice-row").collect()
@@ -402,6 +411,7 @@ fn choice_rows(rig: &Rig) -> Vec<ElementHandle> {
 /// row says where it is within the list that floats: the list shows eight
 /// rows of 36 pixels, four pixels inside its edge.
 fn choices_in_view(rig: &Rig) -> Vec<String> {
+    let_the_list_drop(rig);
     choice_rows(rig)
         .into_iter()
         .filter(|row| (4.0..4.0 + 8.0 * 36.0).contains(&row.absolute_position().y))
@@ -415,6 +425,7 @@ fn choices_in_view(rig: &Rig) -> Vec<String> {
 /// of four. A row says where it is within the list, so the press is made
 /// that far from the list's corner.
 fn press_choice(rig: &Rig, dropdown: &ElementHandle, name: &str) {
+    let_the_list_drop(rig);
     let row = choice_rows(rig)
         .into_iter()
         .find(|row| row.accessible_label().as_deref() == Some(name))

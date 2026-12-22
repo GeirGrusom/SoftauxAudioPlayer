@@ -4,7 +4,7 @@
 import { ListView } from "std-widgets.slint";
 import { FileRow } from "common.slint";
 import { Tokens, BodyText } from "tokens.slint";
-import { Button, ControlSize, Glyph } from "controls.slint";
+import { Button, ControlSize, Glyph, Arriving } from "controls.slint";
 
 export global FilesView {
     // The folder shown.
@@ -28,6 +28,28 @@ export global FilesView {
 }
 
 export component FilesPane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: FilesView.rows.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     VerticalLayout {
         HorizontalLayout {
             padding: Tokens.space-2;
@@ -175,27 +197,31 @@ export component FilesPane inherits Rectangle {
                         }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 32px;
-                        spacing: 8px;
-                        // A folder has a symbol before its name; a file
-                        // has the room for one.
-                        VerticalLayout {
-                            width: Tokens.icon;
-                            alignment: center;
-                            if row.is-folder: Glyph {
-                                kind: "folder";
-                                colour: Tokens.ink-muted;
+                    Arriving {
+                        place: root.staggered ? index : 0;
+                        moving: root.fresh;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 32px;
+                            spacing: 8px;
+                            // A folder has a symbol before its name; a file
+                            // has the room for one.
+                            VerticalLayout {
+                                width: Tokens.icon;
+                                alignment: center;
+                                if row.is-folder: Glyph {
+                                    kind: "folder";
+                                    colour: Tokens.ink-muted;
+                                }
                             }
-                        }
 
-                        BodyText {
-                            text: row.name;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            font-weight: row.is-folder ? 600 : 400;
+                            BodyText {
+                                text: row.name;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                font-weight: row.is-folder ? 600 : 400;
+                            }
                         }
                     }
                 }

@@ -68,9 +68,15 @@ export component AppWindow inherits Window {
     // The design's theme follows the colours: ice when they are light,
     // deep when they are dark.
     property <bool> light: Palette.color-scheme == ColorScheme.light;
+    // Less motion, where the listener asked for it.
+    property <bool> less-motion: SettingsView.less-motion;
     init => {
         self.use-theme();
         Tokens.ice = self.light;
+        Tokens.still = self.less-motion;
+    }
+    changed less-motion => {
+        Tokens.still = self.less-motion;
     }
     changed theme => {
         self.use-theme();

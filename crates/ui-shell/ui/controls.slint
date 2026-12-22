@@ -2,7 +2,7 @@
 //
 // Design: "UI Redesign and Credits Design" in Nornheim Architect.
 
-import { Tokens, BodyText, BodyStrongText, CaptionText } from "tokens.slint";
+import { Tokens, Curves, BodyText, BodyStrongText, CaptionText } from "tokens.slint";
 
 // A symbol: one of Tabler's outline icons, in the colour of the text it
 // sits with. Tabler draws on a grid of 24 with a stroke of 2 and round ends
@@ -38,6 +38,25 @@ export component Glyph inherits Image {
 export enum ButtonKind { plain, primary, danger }
 
 export enum ControlSize { small, medium, large }
+
+// The light that crosses a raised face as the pointer comes onto it: a
+// slanted band that sweeps from left of the face to right of it, once.
+// When the pointer leaves it is back at the left at once, ready for the
+// next time.
+component Glint inherits Rectangle {
+    // Whether the pointer is on the face.
+    in property <bool> lit;
+    // The band is the middle third and a little more where it slants, so
+    // nine tenths of the width to either side has all of it off the face.
+    x: lit ? self.width * 0.9 : -self.width * 0.9;
+    width: 100%;
+    height: 100%;
+    background: @linear-gradient(105deg, transparent 35%, Tokens.glint 50%, transparent 65%);
+    animate x {
+        duration: root.lit ? Tokens.dur-slow : 0ms;
+        easing: Curves.ease-out;
+    }
+}
 
 // A button: a face that stands up from the ground on a solid lip. It lifts
 // a little under the pointer and drops when pressed, so that the lip seems
@@ -125,6 +144,8 @@ export component Button {
         width: 100%;
         height: 100%;
         border-radius: Tokens.radius-md;
+        // The light that crosses it is kept inside the face.
+        clip: true;
         // One that stays down is marked by more than its place: a line
         // of the action's colour runs around it.
         border-width: checked ? 1px : 0px;
@@ -133,9 +154,11 @@ export component Button {
             : kind == ButtonKind.primary ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide)
             : kind == ButtonKind.danger ? @linear-gradient(180deg, Tokens.danger.brighter(12%), Tokens.danger)
             : @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
+        // Down it settles; let go, it springs back a little past its
+        // place.
         animate y {
             duration: Tokens.dur-fast;
-            easing: ease-out;
+            easing: root.pressed ? Curves.ease-out : Curves.ease-spring;
         }
 
         // The line of light along the top, clear of the round corners.
@@ -150,6 +173,10 @@ export component Button {
                 : root.pressed ? Tokens.highlight-pressed
                 : root.hovered ? Tokens.highlight-hover
                 : Tokens.highlight;
+        }
+
+        Glint {
+            lit: touch.has-hover && root.enabled && !root.checked;
         }
 
         content := HorizontalLayout {
@@ -583,7 +610,7 @@ export component Switch {
         lit: touch.has-hover;
         animate x {
             duration: Tokens.dur-fast;
-            easing: ease-out;
+            easing: Curves.ease-out;
         }
     }
 
@@ -735,7 +762,10 @@ export component Progress {
     in property <string> label;
 
     // How far through the loop the bands are, from nothing to one.
-    property <float> turn: running ? mod(animation-tick(), Tokens.dur-tide) / Tokens.dur-tide : 0;
+    property <float> turn: moving ? mod(animation-tick(), Tokens.dur-tide) / Tokens.dur-tide : 0;
+    // Work in progress is the one thing that loops, and it does not when
+    // less motion is asked for.
+    property <bool> moving: running && !Tokens.still;
 
     height: 8px;
     min-width: 80px;
@@ -755,18 +785,19 @@ export component Progress {
             clip: true;
             animate width {
                 duration: Tokens.dur-slow;
-                easing: ease-out;
+                easing: Curves.ease-out;
             }
 
-            if root.running: Rectangle {
+            if root.moving: sheen := Rectangle {
                 x: -self.width + (parent.width + self.width) * root.turn;
                 width: 48px;
                 background: @linear-gradient(90deg, Tokens.tide, Tokens.tide-top, Tokens.tide);
             }
         }
 
+        // With less motion the band stands still in the middle.
         if root.unknown && root.running: Rectangle {
-            x: -self.width + (parent.width + self.width) * root.turn;
+            x: root.moving ? -self.width + (parent.width + self.width) * root.turn : (parent.width - self.width) / 2;
             width: parent.width / 3;
             border-radius: self.height / 2;
             background: Tokens.glacier;
@@ -897,6 +928,47 @@ export component PrimaryButton inherits Button {
     kind: ButtonKind.primary;
 }
 
+// Something arriving: it moves into its place and becomes clear. A row of
+// a list rises, a little after the row above it; a list that opens drops.
+// Only what is made while `moving` is set arrives so; a row that scrolls
+// into view is there at once, and so is everything when less motion is
+// asked for.
+//
+// It is drawn for one frame where it starts from, and then told to move:
+// a change made before the first frame would be where it ends without
+// having moved.
+export component Arriving {
+    // The place in its list, for a row: each arrives after the one above.
+    in property <int> place;
+    // Whether it arrives, or is there at once.
+    in property <bool> moving;
+    // How far below its place it starts; above, if less than nothing.
+    in property <length> from: Tokens.rise;
+    // Whether it has been told to move to its place.
+    property <bool> here: !moving || Tokens.still;
+    width: 100%;
+    height: 100%;
+
+    Timer {
+        interval: Tokens.frame;
+        running: !root.here;
+        triggered => {
+            root.here = true;
+        }
+    }
+
+    content := Rectangle {
+        y: root.here ? 0px : root.from;
+        opacity: root.here ? 1 : 0;
+        animate y, opacity {
+            delay: Tokens.stagger * min(root.place, Tokens.stagger-rows);
+            duration: Tokens.dur-base;
+            easing: Curves.ease-out;
+        }
+        @children
+    }
+}
+
 // A dropdown: a raised control that shows one choice of several, and
 // opens a floating list of them under itself. It shows the choice it is
 // given and reports the one that is picked; it does not change itself.
@@ -998,9 +1070,12 @@ export component Dropdown {
         height: 100%;
         border-radius: Tokens.radius-md;
         background: @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
+        clip: true;
+        // Down it settles; let go, it springs back a little past its
+        // place.
         animate y {
             duration: Tokens.dur-fast;
-            easing: ease-out;
+            easing: root.pressed ? Curves.ease-out : Curves.ease-spring;
         }
 
         Rectangle {
@@ -1011,6 +1086,10 @@ export component Dropdown {
             background: root.pressed || root.open ? Tokens.highlight-pressed
                 : root.hovered ? Tokens.highlight-hover
                 : Tokens.highlight;
+        }
+
+        Glint {
+            lit: touch.has-hover && root.enabled && !root.open;
         }
 
         HorizontalLayout {
@@ -1115,44 +1194,49 @@ export component Dropdown {
                 return reject;
             }
 
-            // What floats: a surface with a line around it and a deep
-            // cast shadow.
-            Rectangle {
-                border-radius: Tokens.radius-md;
-                border-width: 1px;
-                border-color: Tokens.line-strong;
-                background: Tokens.surface;
-                drop-shadow-offset-y: 8px;
-                drop-shadow-blur: 24px;
-                drop-shadow-color: Tokens.cast-floating;
-            }
+            // The list drops from the trigger as it opens.
+            Arriving {
+                moving: true;
+                from: -Tokens.rise;
+                // What floats: a surface with a line around it and a deep
+                // cast shadow.
+                Rectangle {
+                    border-radius: Tokens.radius-md;
+                    border-width: 1px;
+                    border-color: Tokens.line-strong;
+                    background: Tokens.surface;
+                    drop-shadow-offset-y: 8px;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: Tokens.cast-floating;
+                }
 
-            flick := Flickable {
-                x: root.list-inset;
-                y: root.list-inset;
-                width: parent.width - 2 * root.list-inset;
-                height: parent.height - 2 * root.list-inset;
-                content-height: root.choices.length * root.row-height;
-                content-y <=> root.scroll;
-                VerticalLayout {
-                    alignment: start;
-                    for choice[index] in root.choices: choice-row := Row {
-                        height: root.row-height;
-                        selected: index == root.current;
-                        lit: index == root.at;
-                        label: choice;
-                        clicked => {
-                            root.pick(index);
-                        }
-                        if index == root.current: BodyStrongText {
-                            text: choice;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if index != root.current: BodyText {
-                            text: choice;
-                            vertical-alignment: center;
-                            overflow: elide;
+                flick := Flickable {
+                    x: root.list-inset;
+                    y: root.list-inset;
+                    width: parent.width - 2 * root.list-inset;
+                    height: parent.height - 2 * root.list-inset;
+                    content-height: root.choices.length * root.row-height;
+                    content-y <=> root.scroll;
+                    VerticalLayout {
+                        alignment: start;
+                        for choice[index] in root.choices: choice-row := Row {
+                            height: root.row-height;
+                            selected: index == root.current;
+                            lit: index == root.at;
+                            label: choice;
+                            clicked => {
+                                root.pick(index);
+                            }
+                            if index == root.current: BodyStrongText {
+                                text: choice;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if index != root.current: BodyText {
+                                text: choice;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
                 }

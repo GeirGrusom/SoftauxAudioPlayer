@@ -4,7 +4,7 @@
 import { ListView } from "std-widgets.slint";
 import { ParamPanel } from "panel.slint";
 import { Tokens, BodyText, BodyStrongText } from "tokens.slint";
-import { Button, ControlSize, Dropdown } from "controls.slint";
+import { Button, ControlSize, Dropdown, Arriving } from "controls.slint";
 
 export enum SlotState { preparing, active, bypassed, switched-off, missing }
 
@@ -49,6 +49,28 @@ export global ChainView {
 }
 
 export component ChainPane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: ChainView.slots.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     HorizontalLayout {
         spacing: Tokens.space-2;
         VerticalLayout {
@@ -162,46 +184,50 @@ export component ChainPane inherits Rectangle {
                             }
                         }
 
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 8px;
-                            spacing: Tokens.space-2;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                BodyStrongText {
-                                    text: row.name;
-                                    overflow: elide;
-                                }
+                        Arriving {
+                            place: root.staggered ? index : 0;
+                            moving: root.fresh;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: Tokens.space-2;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    BodyStrongText {
+                                        text: row.name;
+                                        overflow: elide;
+                                    }
 
-                                BodyText {
-                                    text: row.load == "" ? ChainView.state-text(row) : @tr("{} · takes {}", ChainView.state-text(row), row.load);
-                                    overflow: elide;
-                                    color: Tokens.ink-muted;
-                                }
-                            }
-
-                            if row.state == SlotState.switched-off: VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    size: ControlSize.small;
-                                    label: @tr("Try {} again", row.name);
-                                    text: @tr("Try again");
-                                    clicked => {
-                                        ChainView.enable(index);
+                                    BodyText {
+                                        text: row.load == "" ? ChainView.state-text(row) : @tr("{} · takes {}", ChainView.state-text(row), row.load);
+                                        overflow: elide;
+                                        color: Tokens.ink-muted;
                                     }
                                 }
-                            }
 
-                            VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    size: ControlSize.small;
-                                    label: row.bypassed ? @tr("Stop bypassing {}", row.name) : @tr("Bypass {}", row.name);
-                                    text: @tr("Bypass");
-                                    checked: row.bypassed;
-                                    clicked => {
-                                        ChainView.set-bypassed(index, !row.bypassed);
+                                if row.state == SlotState.switched-off: VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        size: ControlSize.small;
+                                        label: @tr("Try {} again", row.name);
+                                        text: @tr("Try again");
+                                        clicked => {
+                                            ChainView.enable(index);
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        size: ControlSize.small;
+                                        label: row.bypassed ? @tr("Stop bypassing {}", row.name) : @tr("Bypass {}", row.name);
+                                        text: @tr("Bypass");
+                                        checked: row.bypassed;
+                                        clicked => {
+                                            ChainView.set-bypassed(index, !row.bypassed);
+                                        }
                                     }
                                 }
                             }

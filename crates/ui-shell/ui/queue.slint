@@ -3,7 +3,7 @@
 import { ListView } from "std-widgets.slint";
 import { QueueRow, DetailRow } from "common.slint";
 import { Tokens, BodyText, LabelText, DataText } from "tokens.slint";
-import { Button, ControlSize, Glyph } from "controls.slint";
+import { Button, ControlSize, Glyph, Arriving } from "controls.slint";
 
 export global QueueView {
     in property <[QueueRow]> rows;
@@ -55,6 +55,28 @@ export global QueueView {
 }
 
 export component QueuePane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: QueueView.rows.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     property <length> row-height: 34px;
     // The row being dragged to another place, or -1.
     property <int> dragged: -1;
@@ -274,32 +296,36 @@ export component QueuePane inherits Rectangle {
                             // Columns of fixed shares, so that they line up
                             // from row to row whatever the texts are.
                             property <length> shared: self.width - 44px - 60px - 24px;
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 32px;
-                                spacing: 12px;
-                                BodyText {
-                                    width: line.shared * 55%;
-                                    text: row.title;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    font-weight: row.current ? 600 : 400;
-                                    color: row.problem != "" ? Tokens.ink-muted : Tokens.ink;
-                                }
+                            Arriving {
+                                place: root.staggered ? index : 0;
+                                moving: root.fresh;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 32px;
+                                    spacing: 12px;
+                                    BodyText {
+                                        width: line.shared * 55%;
+                                        text: row.title;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        font-weight: row.current ? 600 : 400;
+                                        color: row.problem != "" ? Tokens.ink-muted : Tokens.ink;
+                                    }
 
-                                BodyText {
-                                    width: line.shared * 45%;
-                                    text: row.problem != "" ? row.problem : row.subtitle;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    color: Tokens.ink-muted;
-                                }
+                                    BodyText {
+                                        width: line.shared * 45%;
+                                        text: row.problem != "" ? row.problem : row.subtitle;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        color: Tokens.ink-muted;
+                                    }
 
-                                DataText {
-                                    width: 60px;
-                                    text: row.duration;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
+                                    DataText {
+                                        width: 60px;
+                                        text: row.duration;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                    }
                                 }
                             }
                         }

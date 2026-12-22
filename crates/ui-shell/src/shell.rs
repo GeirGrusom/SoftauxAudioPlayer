@@ -62,6 +62,8 @@ mod keys {
     pub const HEIGHT: &str = "window.height";
     /// The colours: "dark", "light", or not kept to follow the system.
     pub const THEME: &str = "theme";
+    /// Motion: "reduced", or not kept for all of it.
+    pub const MOTION: &str = "motion";
 }
 
 /// What the shell asks of the Library. Nothing here waits: the answers come

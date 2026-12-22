@@ -330,6 +330,7 @@ impl Inner {
             Some("light") => 2,
             _ => 0,
         });
+        view.set_less_motion(state.settings.ui(keys::MOTION) == Some("reduced"));
         self.folder_rows.set_vec(
             state
                 .music_folders
@@ -507,6 +508,15 @@ impl Inner {
         view.on_scan_music_folders({
             let inner = Rc::clone(self);
             move || inner.send(Command::ScanMusicFolders)
+        });
+        view.on_set_less_motion({
+            let inner = Rc::clone(self);
+            move |less| {
+                inner.send(Command::SetUiSetting {
+                    key: keys::MOTION.into(),
+                    value: if less { "reduced" } else { "" }.into(),
+                });
+            }
         });
         view.on_set_theme({
             let inner = Rc::clone(self);

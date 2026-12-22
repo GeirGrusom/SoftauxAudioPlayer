@@ -117,16 +117,45 @@ export global Tokens {
     out property <length> control-lg: 44px;
 
     // Durations.
-    out property <duration> dur-fast: 120ms;
-    out property <duration> dur-base: 220ms;
-    out property <duration> dur-slow: 480ms;
-    out property <duration> dur-draw: 900ms;
+    // Whether the listener has asked for less motion. Every duration is
+    // nothing then, so each change is at its end at once, and nothing
+    // loops.
+    in-out property <bool> still;
+    out property <duration> dur-fast: still ? 0ms : 120ms;
+    out property <duration> dur-base: still ? 0ms : 220ms;
+    out property <duration> dur-slow: still ? 0ms : 480ms;
+    out property <duration> dur-draw: still ? 0ms : 900ms;
+    // How long work in progress takes to loop. It does not loop when
+    // less motion is asked for, so it keeps its length.
     out property <duration> dur-tide: 2400ms;
+    // How long after the row before it a row arrives, and after how many
+    // rows the rest arrive together.
+    out property <duration> stagger: still ? 0ms : 30ms;
+    out property <int> stagger-rows: 12;
+    // How long a list that is new takes to have all its rows in place.
+    out property <duration> arrival: 600ms;
+    // One frame: how long a thing that was just made is drawn where it
+    // starts from, before it moves.
+    out property <duration> frame: 16ms;
+    // The light that crosses a button as the pointer comes onto it, in
+    // either theme.
+    out property <color> glint: #ffffff40;
+    // How far below its place a thing starts when it arrives.
+    out property <length> rise: 8px;
 
     // The families of the type styles.
     out property <string> font-display: "Sora";
     out property <string> font-sans: "IBM Plex Sans";
     out property <string> font-mono: "IBM Plex Mono";
+}
+
+// The design's curves: settling, with a little overshoot for what springs
+// back, and even at both ends. They are apart from the other tokens
+// because a curve cannot be read from Rust, as the tokens are in tests.
+export global Curves {
+    out property <easing> ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+    out property <easing> ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    out property <easing> ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 // The type styles. Each is a text of its own, so that a pane names the

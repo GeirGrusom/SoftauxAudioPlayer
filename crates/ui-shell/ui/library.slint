@@ -4,7 +4,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Tokens, BodyText, DataText, CaptionText } from "tokens.slint";
-import { Button, ControlSize, TextField, Glyph } from "controls.slint";
+import { Button, ControlSize, TextField, Glyph, Arriving } from "controls.slint";
 
 // What a row of the library is.
 export enum LibraryRowKind {
@@ -120,6 +120,28 @@ component TabButton inherits Button {
 }
 
 export component LibraryPane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: LibraryView.rows.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     property <length> row-height: 44px;
     // A track can be played and added. So can an artist and an album,
     // with all their tracks. A genre is only opened.
@@ -327,38 +349,42 @@ export component LibraryPane inherits Rectangle {
                         }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 32px;
-                        spacing: 8px;
-                        if row.kind == LibraryRowKind.track: DataText {
-                            width: 36px;
-                            text: row.number;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            color: Tokens.ink-muted;
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            BodyText {
-                                text: LibraryView.name(row.name, row.title);
-                                overflow: elide;
-                                font-weight: row.kind == LibraryRowKind.track ? 400 : 600;
-                            }
-
-                            CaptionText {
-                                text: LibraryView.detail(row);
-                                overflow: elide;
+                    Arriving {
+                        place: root.staggered ? index : 0;
+                        moving: root.fresh;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 32px;
+                            spacing: 8px;
+                            if row.kind == LibraryRowKind.track: DataText {
+                                width: 36px;
+                                text: row.number;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
                                 color: Tokens.ink-muted;
                             }
-                        }
 
-                        if row.kind == LibraryRowKind.track: DataText {
-                            text: row.duration;
-                            vertical-alignment: center;
-                            color: Tokens.ink-muted;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                BodyText {
+                                    text: LibraryView.name(row.name, row.title);
+                                    overflow: elide;
+                                    font-weight: row.kind == LibraryRowKind.track ? 400 : 600;
+                                }
+
+                                CaptionText {
+                                    text: LibraryView.detail(row);
+                                    overflow: elide;
+                                    color: Tokens.ink-muted;
+                                }
+                            }
+
+                            if row.kind == LibraryRowKind.track: DataText {
+                                text: row.duration;
+                                vertical-alignment: center;
+                                color: Tokens.ink-muted;
+                            }
                         }
                     }
                 }

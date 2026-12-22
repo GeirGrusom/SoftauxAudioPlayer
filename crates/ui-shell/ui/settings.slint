@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Tokens, HeadingText, BodyText, CaptionText, DataText } from "tokens.slint";
-import { Button, ControlSize, Slider, Dropdown } from "controls.slint";
+import { Button, ControlSize, Slider, Dropdown, Switch } from "controls.slint";
 
 // A folder the listener has named as holding their music.
 export struct MusicFolderRow {
@@ -73,6 +73,9 @@ export global SettingsView {
     callback set-replay-gain(int);
     callback set-level(float);
     callback set-theme(int);
+    // Whether the listener has asked for less motion.
+    in property <bool> less-motion;
+    callback set-less-motion(bool);
 }
 
 component Setting inherits HorizontalLayout {
@@ -337,6 +340,25 @@ export component SettingsPane inherits Rectangle {
                     current: SettingsView.theme;
                     picked(index) => {
                         SettingsView.set-theme(index);
+                    }
+                }
+            }
+
+            // With it on, nothing in the window moves: every change is
+            // there at once, and progress does not loop.
+            Setting {
+                name: @tr("Reduce motion");
+                HorizontalLayout {
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            label: @tr("Reduce motion");
+                            on: SettingsView.less-motion;
+                            flipped(on) => {
+                                SettingsView.set-less-motion(on);
+                            }
+                        }
                     }
                 }
             }
