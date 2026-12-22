@@ -2,7 +2,33 @@
 //
 // Design: "UI Redesign and Credits Design" in Nornheim Architect.
 
-import { Tokens, BodyStrongText } from "tokens.slint";
+import { Tokens, BodyText, BodyStrongText, CaptionText } from "tokens.slint";
+
+// A symbol drawn as a line, so that the controls do not depend on a font
+// having it: on a grid of 16, with a stroke of 1.6 and round ends and
+// corners. It takes the colour of the text it sits with.
+export component Glyph inherits Path {
+    in property <string> kind;
+    in property <brush> colour: Tokens.ink;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: transparent;
+    stroke: colour;
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: kind == "check" ? "M 3.5 8.5 L 6.5 11.5 L 12.5 4.5"
+        : kind == "play" ? "M 5 3 L 12.5 8 L 5 13 Z"
+        : kind == "pause" ? "M 5.5 3.5 L 5.5 12.5 M 10.5 3.5 L 10.5 12.5"
+        : kind == "stop" ? "M 4 4 L 12 4 L 12 12 L 4 12 Z"
+        : kind == "next" ? "M 4 3.5 L 10 8 L 4 12.5 Z M 12.5 3.5 L 12.5 12.5"
+        : kind == "previous" ? "M 12 3.5 L 6 8 L 12 12.5 Z M 3.5 3.5 L 3.5 12.5"
+        : kind == "close" ? "M 4 4 L 12 12 M 12 4 L 4 12"
+        : kind == "plus" ? "M 8 3.5 L 8 12.5 M 3.5 8 L 12.5 8"
+        : "";
+}
 
 export enum ButtonKind { plain, primary, danger }
 
@@ -18,6 +44,10 @@ export enum ControlSize { small, medium, large }
 // casts the shadow, and the line of light is a thin rectangle on the face.
 export component Button {
     in property <string> text;
+    // The symbol before the text, or alone.
+    in property <string> icon;
+    // Whether it is on, for a button that stays down: it is pressed in.
+    in property <bool> checked;
     in property <ButtonKind> kind: ButtonKind.plain;
     in property <ControlSize> size: ControlSize.medium;
     in property <bool> enabled: true;
@@ -28,17 +58,24 @@ export component Button {
     out property <bool> pressed: touch.pressed || scope.held;
     out property <bool> hovered: touch.has-hover && !pressed;
     // How far the face is from where it rests: up is less than nothing.
-    property <length> shift: !enabled ? 0px : pressed ? Tokens.drop : hovered ? -Tokens.lift : 0px;
+    property <length> shift: !enabled ? (checked ? Tokens.drop : 0px)
+        : pressed || checked ? Tokens.drop
+        : hovered ? -Tokens.lift
+        : 0px;
+    property <brush> on-face: kind == ButtonKind.primary ? Tokens.on-tide
+        : kind == ButtonKind.danger ? Tokens.on-danger
+        : Tokens.ink;
 
     height: size == ControlSize.small ? Tokens.control-sm
         : size == ControlSize.large ? Tokens.control-lg
         : Tokens.control;
-    min-width: max(self.height, caption.preferred-width + 2 * Tokens.space-4);
+    min-width: max(self.height, content.preferred-width + 2 * (text == "" ? Tokens.space-2 : Tokens.space-4));
     opacity: enabled ? 1 : 0.45;
 
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
+    accessible-checked: checked;
     accessible-action-default => {
         if enabled {
             root.clicked();
@@ -46,7 +83,7 @@ export component Button {
     }
 
     // The ring that shows where the keyboard is.
-    if scope.has-focus: Rectangle {
+    if scope.has-focus: ring := Rectangle {
         x: -(Tokens.focus-offset + Tokens.focus-ring);
         y: root.shift - (Tokens.focus-offset + Tokens.focus-ring);
         width: root.width + 2 * (Tokens.focus-offset + Tokens.focus-ring);
@@ -78,7 +115,8 @@ export component Button {
         width: 100%;
         height: 100%;
         border-radius: Tokens.radius-md;
-        background: kind == ButtonKind.primary ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide)
+        background: checked ? Tokens.foam
+            : kind == ButtonKind.primary ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide)
             : kind == ButtonKind.danger ? @linear-gradient(180deg, Tokens.danger.brighter(12%), Tokens.danger)
             : @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
         animate y {
@@ -98,13 +136,21 @@ export component Button {
                 : Tokens.highlight;
         }
 
-        caption := BodyStrongText {
-            text: root.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            color: kind == ButtonKind.primary ? Tokens.on-tide
-                : kind == ButtonKind.danger ? Tokens.on-danger
-                : Tokens.ink;
+        content := HorizontalLayout {
+            alignment: center;
+            spacing: Tokens.space-1;
+            if root.icon != "": VerticalLayout {
+                alignment: center;
+                Glyph {
+                    kind: root.icon;
+                    colour: checked ? Tokens.ink : root.on-face;
+                }
+            }
+            if root.text != "": BodyStrongText {
+                text: root.text;
+                vertical-alignment: center;
+                color: checked ? Tokens.ink : root.on-face;
+            }
         }
     }
 
@@ -231,5 +277,561 @@ export component SurfacePanel {
     VerticalLayout {
         padding: root.inset;
         @children
+    }
+}
+
+// The ring that shows where the keyboard is, around a control of this
+// size and radius.
+component FocusRing inherits Rectangle {
+    in property <length> around-width;
+    in property <length> around-height;
+    in property <length> around-radius;
+    x: -(Tokens.focus-offset + Tokens.focus-ring);
+    y: -(Tokens.focus-offset + Tokens.focus-ring);
+    width: around-width + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+    height: around-height + 2 * (Tokens.focus-offset + Tokens.focus-ring);
+    border-radius: around-radius + Tokens.focus-offset + Tokens.focus-ring;
+    border-width: Tokens.focus-ring;
+    border-color: Tokens.focus;
+}
+
+// A track: a round-ended well that something runs along or fills.
+component Track inherits Rectangle {
+    border-radius: self.height / 2;
+    background: Tokens.surface-sunken;
+    border-width: 1px;
+    border-color: Tokens.line;
+    clip: true;
+
+    Rectangle {
+        y: 0;
+        height: min(4px, parent.height / 2);
+        background: @linear-gradient(180deg, Tokens.well-shade, Tokens.well-shade.transparentize(100%));
+    }
+}
+
+// A knob that stands up from a track: a round face on a lip.
+component Thumb {
+    in property <bool> lit;
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+
+    Rectangle {
+        y: 2px;
+        border-radius: root.size / 2;
+        background: Tokens.edge;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: Tokens.cast;
+    }
+
+    Rectangle {
+        border-radius: root.size / 2;
+        background: @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
+        border-width: 1px;
+        border-color: lit ? Tokens.tide : Tokens.line-strong;
+    }
+}
+
+// A slider: it shows a value between zero and a maximum and lets the
+// listener set it by pressing, dragging or the arrow keys. While it is
+// held, it shows where the pointer is, not the value it is given: the new
+// value is reported when it is let go, or all the while if it is live.
+export component Slider {
+    in property <float> value;
+    in property <float> maximum: 1;
+    // How far an arrow key moves the value.
+    in property <float> step: 0.05;
+    in property <string> label;
+    in property <string> value-text;
+    in property <bool> live;
+    in property <bool> enabled: true;
+    out property <bool> held: touch.pressed;
+    callback moved(float);
+
+    property <float> shown: held ? pointed : min(max(value, 0), maximum);
+    property <float> pointed: 0;
+    property <float> part: maximum > 0 ? shown / maximum : 0;
+
+    height: Tokens.control-sm;
+    min-width: 80px;
+    opacity: enabled ? 1 : 0.45;
+
+    accessible-role: slider;
+    accessible-enabled: enabled;
+    accessible-label: label;
+    accessible-value: value-text;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: maximum;
+    accessible-value-step: step;
+    accessible-action-increment => {
+        root.moved(min(value + step, maximum));
+    }
+    accessible-action-decrement => {
+        root.moved(max(value - step, 0));
+    }
+
+    if scope.has-focus: ring := FocusRing {
+        around-width: root.width;
+        around-height: root.height;
+        around-radius: Tokens.radius-sm;
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.moved(min(value + step, maximum));
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.moved(max(value - step, 0));
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        function at(x: length) -> float {
+            return min(max((x - knob.width / 2) / (self.width - knob.width), 0), 1) * maximum;
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.pointed = at(self.mouse-x);
+                scope.focus();
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.moved(root.pointed);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pointed = at(self.mouse-x);
+                if root.live {
+                    root.moved(root.pointed);
+                }
+            }
+        }
+    }
+
+    Track {
+        y: (parent.height - self.height) / 2;
+        height: 8px;
+        filled := Rectangle {
+            x: 0;
+            width: knob.x + knob.width / 2;
+            background: @linear-gradient(180deg, Tokens.tide-top, Tokens.tide);
+        }
+    }
+
+    knob := Thumb {
+        x: (parent.width - self.width) * root.part;
+        y: (parent.height - self.height) / 2 - 1px;
+        lit: touch.has-hover || root.held;
+    }
+}
+
+// A checkbox: a small well that holds a check when it is on. It shows the
+// value it is given and reports when it is flipped.
+export component Checkbox {
+    in property <bool> checked;
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    height: max(20px, words.preferred-height);
+    min-width: 20px + (text == "" ? 0px : Tokens.space-2 + words.preferred-width);
+    opacity: enabled ? 1 : 0.45;
+
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if enabled {
+            root.toggled(!checked);
+        }
+    }
+
+    box := Well {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        rim: Tokens.bevel-small;
+        radius: Tokens.radius-sm;
+        focused: scope.has-focus;
+
+        Rectangle {
+            background: root.checked ? Tokens.tide : transparent;
+            if root.checked: mark := Glyph {
+                kind: "check";
+                colour: Tokens.on-tide;
+            }
+        }
+    }
+
+    words := BodyText {
+        x: 20px + Tokens.space-2;
+        text: root.text;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " {
+                root.toggled(!checked);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.toggled(!checked);
+        }
+    }
+}
+
+// A switch: a knob in a short track, at its far end when it is on. It
+// shows the value it is given and reports when it is flipped.
+export component Switch {
+    in property <bool> on;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback flipped(bool);
+
+    width: 40px;
+    height: 22px;
+    opacity: enabled ? 1 : 0.45;
+
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if enabled {
+            root.flipped(!on);
+        }
+    }
+
+    if scope.has-focus: ring := FocusRing {
+        around-width: root.width;
+        around-height: root.height;
+        around-radius: root.height / 2;
+    }
+
+    Track {
+        Rectangle {
+            background: root.on ? @linear-gradient(180deg, Tokens.tide-top, Tokens.tide) : transparent;
+        }
+    }
+
+    knob := Thumb {
+        size: 16px;
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 2px;
+        lit: touch.has-hover;
+        animate x {
+            duration: Tokens.dur-fast;
+            easing: ease-out;
+        }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.flipped(!on);
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.flipped(!on);
+        }
+    }
+}
+
+// A row of a list: flat on its panel, tinted under the pointer and when it
+// is picked. A picked row also carries a check at its end, so that the tint
+// is not the only thing that says so.
+export component Row {
+    in property <bool> selected;
+    in property <string> label;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    callback double-clicked();
+
+    min-height: Tokens.control;
+
+    accessible-role: list-item;
+    accessible-label: label;
+    accessible-item-selectable: true;
+    accessible-item-selected: selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    tint := Rectangle {
+        border-radius: Tokens.radius-sm;
+        background: root.selected || root.hovered ? Tokens.foam : transparent;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Tokens.space-3;
+        padding-right: Tokens.space-3;
+        spacing: Tokens.space-3;
+        @children
+
+        if root.selected: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            check := Glyph {
+                kind: "check";
+                colour: Tokens.tide;
+            }
+        }
+    }
+}
+
+export enum StatusKind { good, attention, failure }
+
+// The mark of a state: a colour, and a shape that changes with it, so that
+// the state is not told by colour alone. A disc is good, a square needs
+// attention, a diamond is a failure.
+export component StatusMark inherits Path {
+    in property <StatusKind> kind;
+    width: 10px;
+    height: 10px;
+    viewbox-width: 10;
+    viewbox-height: 10;
+    stroke-width: 0px;
+    fill: kind == StatusKind.good ? Tokens.success
+        : kind == StatusKind.attention ? Tokens.warning
+        : Tokens.danger;
+    commands: kind == StatusKind.good ? "M 5 0 A 5 5 0 1 1 5 10 A 5 5 0 1 1 5 0 Z"
+        : kind == StatusKind.attention ? "M 1 1 L 9 1 L 9 9 L 1 9 Z"
+        : "M 5 0 L 10 5 L 5 10 L 0 5 Z";
+}
+
+// A notice: a state said with its mark, a word for it, and what happened.
+export component StatusLine inherits HorizontalLayout {
+    in property <StatusKind> kind;
+    // The state in a word, such as "Stopped".
+    in property <string> word;
+    in property <string> text;
+    spacing: Tokens.space-2;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+        StatusMark {
+            kind: root.kind;
+        }
+    }
+
+    BodyStrongText {
+        text: root.word;
+        vertical-alignment: center;
+        color: root.kind == StatusKind.good ? Tokens.success
+            : root.kind == StatusKind.attention ? Tokens.warning
+            : Tokens.danger;
+    }
+
+    BodyText {
+        text: root.text;
+        vertical-alignment: center;
+    }
+}
+
+// Progress: a track that fills. While the work goes on a band of light
+// crosses the filled part again and again. Work whose end is not known
+// shows a band that runs along the track instead.
+export component Progress {
+    // How much is done, from nothing to one.
+    in property <float> done;
+    in property <bool> running: true;
+    // Whether how much is done is not known.
+    in property <bool> unknown;
+    in property <string> label;
+
+    // How far through the loop the bands are, from nothing to one.
+    property <float> turn: running ? mod(animation-tick(), Tokens.dur-tide) / Tokens.dur-tide : 0;
+
+    height: 8px;
+    min-width: 80px;
+
+    accessible-role: progress-indicator;
+    accessible-label: label;
+    accessible-value: unknown ? "" : round(min(max(done, 0), 1) * 100) + " %";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+
+    Track {
+        if !root.unknown: filled := Rectangle {
+            x: 0;
+            width: parent.width * min(max(root.done, 0), 1);
+            border-radius: self.height / 2;
+            background: Tokens.tide;
+            clip: true;
+            animate width {
+                duration: Tokens.dur-slow;
+                easing: ease-out;
+            }
+
+            if root.running: Rectangle {
+                x: -self.width + (parent.width + self.width) * root.turn;
+                width: 48px;
+                background: @linear-gradient(90deg, Tokens.tide, Tokens.tide-top, Tokens.tide);
+            }
+        }
+
+        if root.unknown && root.running: Rectangle {
+            x: -self.width + (parent.width + self.width) * root.turn;
+            width: parent.width / 3;
+            border-radius: self.height / 2;
+            background: Tokens.glacier;
+        }
+    }
+}
+
+// A text field: a bevelled well that is typed into. The typing, the
+// selection, the clipboard and the input methods are the toolkit's bare
+// text input's; the well, the placeholder and keeping the cursor in view
+// are the player's.
+export component TextField {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    height: Tokens.control;
+    min-width: 80px;
+    opacity: enabled ? 1 : 0.45;
+    forward-focus: input;
+
+    accessible-role: text-input;
+    accessible-label: label;
+    accessible-value: text;
+    accessible-placeholder-text: placeholder;
+    accessible-enabled: enabled;
+
+    public function select-all() {
+        input.select-all();
+    }
+
+    Well {
+        width: 100%;
+        height: 100%;
+        focused: input.has-focus;
+
+        Rectangle {
+            x: Tokens.space-3;
+            width: parent.width - 2 * Tokens.space-3;
+            clip: true;
+
+            CaptionText {
+                width: 100%;
+                height: 100%;
+                font-size: 14px;
+                vertical-alignment: center;
+                text: input.text == "" && input.preedit-text == "" ? root.placeholder : "";
+                accessible-role: none;
+            }
+
+            ContextMenuArea {
+                enabled: root.enabled;
+                Menu {
+                    MenuItem {
+                        title: @tr("Cut");
+                        enabled: input.has-selection;
+                        activated => {
+                            input.cut();
+                        }
+                    }
+
+                    MenuItem {
+                        title: @tr("Copy");
+                        enabled: input.has-selection;
+                        activated => {
+                            input.copy();
+                        }
+                    }
+
+                    MenuItem {
+                        title: @tr("Paste");
+                        activated => {
+                            input.paste();
+                        }
+                    }
+
+                    MenuItem {
+                        title: @tr("Select all");
+                        enabled: input.text != "";
+                        activated => {
+                            input.select-all();
+                        }
+                    }
+                }
+
+                input := TextInput {
+                    // Where the text is moved to, to keep the cursor in
+                    // view.
+                    property <length> moved-to;
+                    x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.moved-to));
+                    width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                    height: 100%;
+                    enabled: root.enabled;
+                    single-line: true;
+                    vertical-alignment: center;
+                    font-family: Tokens.font-sans;
+                    font-size: 14px;
+                    color: Tokens.ink;
+                    selection-background-color: Tokens.tide;
+                    selection-foreground-color: Tokens.on-tide;
+                    accessible-role: none;
+                    cursor-position-changed(position) => {
+                        if position.x + self.moved-to < 0 {
+                            self.moved-to = -position.x;
+                        } else if position.x + self.moved-to > parent.width - self.text-cursor-width {
+                            self.moved-to = parent.width - position.x - self.text-cursor-width;
+                        }
+                    }
+                    edited => {
+                        root.edited(self.text);
+                    }
+                    accepted => {
+                        root.accepted(self.text);
+                    }
+                }
+            }
+        }
     }
 }

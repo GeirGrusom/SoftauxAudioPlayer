@@ -4,19 +4,25 @@ mod common;
 
 use std::time::Duration;
 
+use i_slint_backend_testing::AccessibleRole;
 use i_slint_backend_testing::ElementHandle;
-use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, SharedString};
 
 use common::{Rig, empty};
 
 /// Longer than a press or a hover takes to be shown.
 const SETTLED: Duration = Duration::from_millis(500);
 
-/// A shell that shows the controls page.
+/// A shell that shows the controls page, in a window large enough to hold
+/// all of it: what is scrolled out of view is not there to be found.
 fn controls_page() -> Rig {
     let rig = empty();
     rig.shell.show_controls_page();
+    rig.shell
+        .window()
+        .window()
+        .set_size(slint::PhysicalSize::new(2400, 2000));
     rig.shell.window().show().unwrap();
     rig
 }
@@ -137,4 +143,239 @@ fn button_pressed_and_let_go_reports_one_press() {
         .filter_map(|count| count.accessible_label().map(Into::into))
         .collect();
     assert_eq!(counts, ["Pressed 1 times"]);
+}
+
+/// Presses a key and lets it go.
+fn key(rig: &Rig, key: impl Into<SharedString>) {
+    let text: SharedString = key.into();
+    let window = rig.shell.window().window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// Presses the pointer on the middle of a control and lets it go.
+fn click(rig: &Rig, control: &ElementHandle) {
+    let window = rig.shell.window().window();
+    for event in [
+        WindowEvent::PointerMoved {
+            position: middle(control),
+        },
+        WindowEvent::PointerPressed {
+            position: middle(control),
+            button: PointerEventButton::Left,
+        },
+        WindowEvent::PointerReleased {
+            position: middle(control),
+            button: PointerEventButton::Left,
+        },
+    ] {
+        window.dispatch_event(event);
+    }
+}
+
+/// The one control of the page with this name and role.
+fn one(rig: &Rig, label: &str, role: AccessibleRole) -> ElementHandle {
+    let mut found: Vec<ElementHandle> = rig
+        .controls(label)
+        .into_iter()
+        .filter(|control| control.accessible_role() == Some(role))
+        .collect();
+    assert_eq!(found.len(), 1, "controls named {label} with role {role:?}");
+    found.remove(0)
+}
+
+/// What the page says its buttons have been pressed.
+fn presses(rig: &Rig) -> Vec<String> {
+    ["Pressed 0 times", "Pressed 1 times", "Pressed 2 times"]
+        .into_iter()
+        .filter(|count| !rig.controls(count).is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+// nornheim: SOFT-142/AC2
+#[test]
+fn button_with_the_keyboard_has_a_ring_two_pixels_wide_two_pixels_off_it() {
+    let rig = controls_page();
+    // The first control the keyboard comes to is the button for the theme.
+    key(&rig, Key::Tab);
+    let button = one(&rig, "Use the ice theme", AccessibleRole::Button);
+
+    let ring = ElementHandle::find_by_element_id(rig.shell.window(), "Button::ring")
+        .next()
+        .expect("the button with the keyboard has a ring");
+
+    // The ring is around the face and the lip under it, which is 3 px.
+    let (around, inside) = (ring.size(), button.size());
+    assert_eq!(
+        (around.width, around.height),
+        (inside.width + 8.0, inside.height + 3.0 + 8.0)
+    );
+}
+
+// nornheim: SOFT-142/AC3
+#[test]
+fn button_with_the_keyboard_reports_one_press_for_space() {
+    let rig = controls_page();
+    // The second control the keyboard comes to is "Add files".
+    key(&rig, Key::Tab);
+    key(&rig, Key::Tab);
+
+    key(&rig, " ");
+
+    assert_eq!(presses(&rig), ["Pressed 1 times"]);
+}
+
+// nornheim: SOFT-142/AC3
+#[test]
+fn button_with_the_keyboard_reports_one_press_for_enter() {
+    let rig = controls_page();
+    key(&rig, Key::Tab);
+    key(&rig, Key::Tab);
+
+    key(&rig, Key::Return);
+
+    assert_eq!(presses(&rig), ["Pressed 1 times"]);
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn button_that_stays_down_is_reported_as_checked() {
+    let rig = controls_page();
+
+    let shuffle = one(&rig, "Shuffle queue", AccessibleRole::Button);
+
+    assert_eq!(shuffle.accessible_checked(), Some(true));
+}
+
+// nornheim: SOFT-142/AC4
+#[test]
+fn slider_pressed_in_its_middle_reports_half_its_range() {
+    let rig = controls_page();
+    let slider = one(&rig, "Level", AccessibleRole::Slider);
+
+    click(&rig, &slider);
+
+    assert_eq!(slider.accessible_value().as_deref(), Some("50 %"));
+}
+
+// nornheim: SOFT-142/AC4
+#[test]
+fn slider_with_the_keyboard_goes_one_step_up_for_the_right_arrow() {
+    let rig = controls_page();
+    let slider = one(&rig, "Level", AccessibleRole::Slider);
+    // Pressing it gives it the keyboard, and sets it to 50 %.
+    click(&rig, &slider);
+
+    key(&rig, Key::RightArrow);
+
+    assert_eq!(slider.accessible_value().as_deref(), Some("55 %"));
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn slider_reports_its_range_and_its_step() {
+    let rig = controls_page();
+
+    let slider = one(&rig, "Level", AccessibleRole::Slider);
+
+    assert_eq!(
+        (
+            slider.accessible_value_minimum(),
+            slider.accessible_value_maximum(),
+            slider.accessible_value_step()
+        ),
+        (Some(0.0), Some(1.0), Some(0.05))
+    );
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn checkbox_pressed_is_reported_as_no_longer_checked() {
+    let rig = controls_page();
+    let checkbox = one(&rig, "Play without gaps", AccessibleRole::Checkbox);
+
+    click(&rig, &checkbox);
+
+    assert_eq!(checkbox.accessible_checked(), Some(false));
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn switch_pressed_is_reported_as_on() {
+    let rig = controls_page();
+    let switch = one(&rig, "Normalize volume", AccessibleRole::Switch);
+
+    click(&rig, &switch);
+
+    assert_eq!(switch.accessible_checked(), Some(true));
+}
+
+// nornheim: SOFT-142/AC5
+#[test]
+fn row_pressed_is_reported_as_the_one_selected() {
+    let rig = controls_page();
+    let row = one(&rig, "So What", AccessibleRole::ListItem);
+
+    click(&rig, &row);
+
+    assert_eq!(row.accessible_item_selected(), Some(true));
+}
+
+// nornheim: SOFT-142/AC5
+#[test]
+fn selected_row_carries_a_check_inside_it() {
+    let rig = controls_page();
+    let row = one(&rig, "So What", AccessibleRole::ListItem);
+    click(&rig, &row);
+
+    let checks: Vec<f32> = ElementHandle::find_by_element_id(rig.shell.window(), "Row::check")
+        .map(|check| check.absolute_position().y)
+        .collect();
+
+    // One row is selected, so there is one check, and it is in that row:
+    // a symbol of 16 px in the middle of the row's height.
+    let (top, height) = (row.absolute_position().y, row.size().height);
+    assert_eq!(checks, [top + (height - 16.0) / 2.0]);
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn progress_reports_how_much_is_done_in_per_cent() {
+    let rig = controls_page();
+
+    let progress = one(
+        &rig,
+        "Scanning music folders",
+        AccessibleRole::ProgressIndicator,
+    );
+
+    assert_eq!(progress.accessible_value().as_deref(), Some("60 %"));
+}
+
+// nornheim: SOFT-142
+#[test]
+fn text_field_typed_into_holds_what_was_typed() {
+    let rig = controls_page();
+    let field = one(&rig, "Search library", AccessibleRole::TextInput);
+    click(&rig, &field);
+
+    for letter in ["m", "i", "l", "e", "s"] {
+        key(&rig, letter);
+    }
+
+    assert_eq!(field.accessible_value().as_deref(), Some("miles"));
+}
+
+// nornheim: SOFT-142/AC6
+#[test]
+fn empty_text_field_reports_its_placeholder() {
+    let rig = controls_page();
+
+    let field = one(&rig, "Search library", AccessibleRole::TextInput);
+
+    assert_eq!(
+        field.accessible_placeholder_text().as_deref(),
+        Some("Search the library")
+    );
 }
