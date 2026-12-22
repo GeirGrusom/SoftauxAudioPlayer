@@ -175,7 +175,7 @@ export component TransportBar inherits SurfacePanel {
                 Button {
                     size: ControlSize.small;
                     label: @tr("Shuffle");
-                    text: @tr("Shuffle");
+                    icon: "shuffle";
                     checked: Transport.shuffle;
                     clicked => {
                         Transport.set-shuffle(!Transport.shuffle);
@@ -190,7 +190,7 @@ export component TransportBar inherits SurfacePanel {
                     label: Transport.repeat == RepeatMode.off ? @tr("Repeat: off")
                         : Transport.repeat == RepeatMode.all ? @tr("Repeat: all")
                         : @tr("Repeat: one");
-                    text: Transport.repeat == RepeatMode.one ? @tr("Repeat 1") : @tr("Repeat");
+                    icon: Transport.repeat == RepeatMode.off ? "repeat-off" : Transport.repeat == RepeatMode.one ? "repeat-once" : "repeat";
                     checked: Transport.repeat != RepeatMode.off;
                     clicked => {
                         Transport.cycle-repeat();
@@ -203,7 +203,7 @@ export component TransportBar inherits SurfacePanel {
                 Button {
                     size: ControlSize.small;
                     label: Transport.muted ? @tr("Unmute") : @tr("Mute");
-                    text: Transport.muted ? @tr("Muted") : @tr("Vol");
+                    icon: Transport.muted ? "volume-off" : "volume";
                     checked: Transport.muted;
                     clicked => {
                         Transport.toggle-mute();

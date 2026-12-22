@@ -143,7 +143,7 @@ export component FilesPane inherits Rectangle {
 
                     // What is picked is tinted, and carries a check as well.
                     if index == FilesView.selected: Glyph {
-                        x: parent.width - 24px;
+                        x: parent.width - Tokens.icon - Tokens.space-2;
                         y: (parent.height - self.height) / 2;
                         kind: "check";
                         colour: Tokens.tide;
@@ -179,11 +179,15 @@ export component FilesPane inherits Rectangle {
                         padding-left: 12px;
                         padding-right: 32px;
                         spacing: 8px;
-                        BodyText {
-                            width: 16px;
-                            text: row.is-folder ? "▸" : "";
-                            vertical-alignment: center;
-                            color: Tokens.ink-muted;
+                        // A folder has a symbol before its name; a file
+                        // has the room for one.
+                        VerticalLayout {
+                            width: Tokens.icon;
+                            alignment: center;
+                            if row.is-folder: Glyph {
+                                kind: "folder";
+                                colour: Tokens.ink-muted;
+                            }
                         }
 
                         BodyText {

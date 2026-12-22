@@ -216,7 +216,7 @@ export component QueuePane inherits Rectangle {
 
                             // What is picked is tinted, and carries a check as well.
                             if index == QueueView.selected: Glyph {
-                                x: parent.width - 24px;
+                                x: parent.width - Tokens.icon - Tokens.space-2;
                                 y: (parent.height - self.height) / 2;
                                 kind: "check";
                                 colour: Tokens.tide;

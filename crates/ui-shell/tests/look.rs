@@ -150,3 +150,58 @@ fn settings_in_a_window_too_low_for_them_scroll_to_the_last_setting() {
         "the last setting ends at {bottom} and its pane at {pane_bottom}"
     );
 }
+
+/// The size of the control of this name.
+fn size_of(rig: &Rig, label: &str) -> (f32, f32) {
+    let size = rig.control(label).size();
+    (size.width, size.height)
+}
+
+// nornheim: SOFT-151/AC2
+#[test]
+fn shuffle_button_is_a_square_for_its_symbol() {
+    let rig = shown(playing());
+
+    assert_eq!(size_of(&rig, "Shuffle"), (28.0, 28.0));
+}
+
+// nornheim: SOFT-151/AC3
+#[test]
+fn repeat_button_is_a_square_for_its_symbol() {
+    let rig = shown(playing());
+
+    assert_eq!(size_of(&rig, "Repeat: off"), (28.0, 28.0));
+}
+
+// nornheim: SOFT-151/AC4
+#[test]
+fn mute_button_is_a_square_for_its_symbol() {
+    let rig = shown(playing());
+
+    assert_eq!(size_of(&rig, "Mute"), (28.0, 28.0));
+}
+
+// nornheim: SOFT-151/AC5
+#[test]
+fn symbol_button_under_the_pointer_shows_its_name_as_a_hint() {
+    let rig = shown(playing());
+    let button = rig.control("Shuffle");
+    let (at, size) = (button.absolute_position(), button.size());
+
+    rig.shell
+        .window()
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + size.width / 2.0,
+                at.y + size.height / 2.0,
+            ),
+        });
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(2));
+
+    let hints: Vec<String> = ElementHandle::find_by_element_id(rig.shell.window(), "Button::hint")
+        .filter_map(|hint| hint.accessible_label())
+        .map(|label| label.to_string())
+        .collect();
+    assert_eq!(hints, ["Shuffle"]);
+}

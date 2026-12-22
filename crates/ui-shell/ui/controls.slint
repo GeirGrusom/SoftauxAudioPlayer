@@ -4,31 +4,35 @@
 
 import { Tokens, BodyText, BodyStrongText, CaptionText } from "tokens.slint";
 
-// A symbol drawn as a line, so that the controls do not depend on a font
-// having it: on a grid of 16, with a stroke of 1.6 and round ends and
-// corners. It takes the colour of the text it sits with.
-export component Glyph inherits Path {
+// A symbol: one of Tabler's outline icons, in the colour of the text it
+// sits with. Tabler draws on a grid of 24 with a stroke of 2 and round ends
+// and corners; at the size shown here that is a stroke of about 1.6 pixels,
+// which is what the design asks of a symbol.
+//
+// The files are in `icons`, with where they come from and their licence.
+export component Glyph inherits Image {
     in property <string> kind;
     in property <brush> colour: Tokens.ink;
-    width: 16px;
-    height: 16px;
-    viewbox-width: 16;
-    viewbox-height: 16;
-    fill: transparent;
-    stroke: colour;
-    stroke-width: 1.6px;
-    stroke-line-cap: round;
-    stroke-line-join: round;
-    commands: kind == "check" ? "M 3.5 8.5 L 6.5 11.5 L 12.5 4.5"
-        : kind == "play" ? "M 5 3 L 12.5 8 L 5 13 Z"
-        : kind == "pause" ? "M 5.5 3.5 L 5.5 12.5 M 10.5 3.5 L 10.5 12.5"
-        : kind == "stop" ? "M 4 4 L 12 4 L 12 12 L 4 12 Z"
-        : kind == "next" ? "M 4 3.5 L 10 8 L 4 12.5 Z M 12.5 3.5 L 12.5 12.5"
-        : kind == "previous" ? "M 12 3.5 L 6 8 L 12 12.5 Z M 3.5 3.5 L 3.5 12.5"
-        : kind == "close" ? "M 4 4 L 12 12 M 12 4 L 4 12"
-        : kind == "plus" ? "M 8 3.5 L 8 12.5 M 3.5 8 L 12.5 8"
-        : kind == "down" ? "M 4 6 L 8 10 L 12 6"
-        : "";
+    width: Tokens.icon;
+    height: Tokens.icon;
+    colorize: colour;
+    accessible-role: none;
+    source: kind == "check" ? @image-url("icons/check.svg")
+        : kind == "play" ? @image-url("icons/player-play.svg")
+        : kind == "pause" ? @image-url("icons/player-pause.svg")
+        : kind == "stop" ? @image-url("icons/player-stop.svg")
+        : kind == "next" ? @image-url("icons/player-skip-forward.svg")
+        : kind == "previous" ? @image-url("icons/player-skip-back.svg")
+        : kind == "close" ? @image-url("icons/x.svg")
+        : kind == "plus" ? @image-url("icons/plus.svg")
+        : kind == "down" ? @image-url("icons/chevron-down.svg")
+        : kind == "folder" ? @image-url("icons/folder.svg")
+        : kind == "shuffle" ? @image-url("icons/arrows-shuffle.svg")
+        : kind == "repeat" ? @image-url("icons/repeat.svg")
+        : kind == "repeat-once" ? @image-url("icons/repeat-once.svg")
+        : kind == "repeat-off" ? @image-url("icons/repeat-off.svg")
+        : kind == "volume" ? @image-url("icons/volume.svg")
+        : @image-url("icons/volume-off.svg");
 }
 
 export enum ButtonKind { plain, primary, danger }
@@ -70,9 +74,11 @@ export component Button {
     height: size == ControlSize.small ? Tokens.control-sm
         : size == ControlSize.large ? Tokens.control-lg
         : Tokens.control;
-    min-width: max(self.height, content.preferred-width + 2 * (text == "" ? Tokens.space-2 : size == ControlSize.small ? Tokens.space-3 : Tokens.space-4));
+    min-width: max(self.height, content.preferred-width + 2 * (text == "" ? (size == ControlSize.small ? Tokens.space-1 : Tokens.space-2) : size == ControlSize.small ? Tokens.space-3 : Tokens.space-4));
     opacity: enabled ? 1 : 0.45;
-    // A button is as wide as what is on it, unless it is given a width.
+    // A button is as wide as what is on it, unless it is given a width;
+    // one with a symbol alone is square.
+    max-width: text == "" ? self.height : 10000px;
     horizontal-stretch: 0;
     vertical-stretch: 0;
 
@@ -198,6 +204,27 @@ export component Button {
         height: root.height + Tokens.lip;
         clicked => {
             root.clicked();
+        }
+    }
+
+    // A button with a symbol and no words says what it does under the
+    // pointer.
+    if root.text == "" && root.label != "": Tooltip {
+        Rectangle {
+            border-radius: Tokens.radius-sm;
+            border-width: 1px;
+            border-color: Tokens.line-strong;
+            background: Tokens.surface;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Tokens.cast-floating;
+            HorizontalLayout {
+                padding: Tokens.space-2;
+                hint := CaptionText {
+                    text: root.label;
+                    color: Tokens.ink;
+                }
+            }
         }
     }
 }

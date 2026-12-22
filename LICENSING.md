@@ -60,6 +60,13 @@ staying under the Open Font License. The files are unchanged from their
 publishers, and are in `crates/ui-shell/ui/fonts` with the licence texts and
 copyright notices, and a note of where each came from.
 
+## Icons
+
+The symbols the player shows are from Tabler Icons, the outline set, under
+the MIT licence. Only the icons the player uses are carried, compiled into
+it. The files are unchanged, and are in `crates/ui-shell/ui/icons` with the
+licence text and a note of where they came from.
+
 ## The GPU interface
 
 `wit/gpu.wit` is a reduced copy of the WebGPU interface proposed for WASI,

@@ -334,9 +334,9 @@ fn selected_row_carries_a_check_inside_it() {
         .collect();
 
     // One row is selected, so there is one check, and it is in that row:
-    // a symbol of 16 px in the middle of the row's height.
+    // a symbol of 20 px in the middle of the row's height.
     let (top, height) = (row.absolute_position().y, row.size().height);
-    assert_eq!(checks, [top + (height - 16.0) / 2.0]);
+    assert_eq!(checks, [top + (height - 20.0) / 2.0]);
 }
 
 // nornheim: SOFT-142/AC6
@@ -657,4 +657,35 @@ fn dropdown_that_is_switched_off_is_reported_as_not_enabled() {
     );
 
     assert_eq!(off.accessible_enabled(), Some(false));
+}
+
+// nornheim: SOFT-151/AC7
+#[test]
+fn controls_page_shows_each_of_the_sixteen_symbols_with_its_name() {
+    let rig = controls_page();
+
+    let names: Vec<String> = [
+        "check",
+        "close",
+        "plus",
+        "down",
+        "folder",
+        "play",
+        "pause",
+        "stop",
+        "next",
+        "previous",
+        "shuffle",
+        "repeat",
+        "repeat-once",
+        "repeat-off",
+        "volume",
+        "volume-off",
+    ]
+    .into_iter()
+    .filter(|name| rig.controls(&format!("Symbol {name}")).len() == 1)
+    .map(str::to_owned)
+    .collect();
+
+    assert_eq!(names.len(), 16, "the symbols shown are {names:?}");
 }

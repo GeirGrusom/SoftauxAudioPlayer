@@ -3,7 +3,7 @@
 // opened with the player's `--controls-page` option.
 
 import { Tokens, TitleText, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText, DataStrongText } from "tokens.slint";
-import { Button, ButtonKind, ControlSize, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown } from "controls.slint";
+import { Button, ButtonKind, ControlSize, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown, Glyph } from "controls.slint";
 
 // A colour of the tokens, with its name.
 component Swatch inherits VerticalLayout {
@@ -59,6 +59,7 @@ export component ControlsPage inherits Rectangle {
     property <bool> gapless: true;
     property <bool> normalize;
     property <int> picked: 1;
+    property <[string]> symbols: ["check", "close", "plus", "down", "folder", "play", "pause", "stop", "next", "previous", "shuffle", "repeat", "repeat-once", "repeat-off", "volume", "volume-off"];
     property <int> mode: 1;
     property <[string]> modes: [@tr("Off"), @tr("Per track"), @tr("Per album"), @tr("Quiet hours"), @tr("Speech"), @tr("Loud"), @tr("Reference"), @tr("Night"), @tr("Car"), @tr("Headphones")];
     property <string> typed: "Kind of Blue";
@@ -493,6 +494,34 @@ export component ControlsPage inherits Rectangle {
                             name: "data-strong";
                             DataStrongText {
                                 text: "-14.0 LUFS";
+                            }
+                        }
+
+                        HeadingText {
+                            text: @tr("Symbols");
+                        }
+
+                        // Every symbol the player uses, under the name
+                        // it has in the controls.
+                        for row in [0, 1, 2, 3]: HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            for name in [root.symbols[row * 4], root.symbols[row * 4 + 1], root.symbols[row * 4 + 2], root.symbols[row * 4 + 3]]: VerticalLayout {
+                                width: 88px;
+                                spacing: Tokens.space-1;
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Glyph {
+                                        kind: name;
+                                    }
+                                }
+
+                                CaptionText {
+                                    text: name;
+                                    color: Tokens.ink-muted;
+                                    accessible-role: text;
+                                    accessible-label: @tr("Symbol {}", name);
+                                }
                             }
                         }
 
