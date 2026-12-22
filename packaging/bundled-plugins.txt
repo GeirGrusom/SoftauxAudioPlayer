@@ -16,3 +16,4 @@ tempo-and-pitch-v2.0.0  tempo-and-pitch-2.0.0.softaux-plugin  508365c5e042a70435
 mp3-decoder-v2.0.0  mp3-decoder-2.0.0.softaux-plugin  36cbcb511561336fb53d198c4cc411c1b55829f8e39ad08385f09ff6ba1c42c7
 dsd-decoder-v2.0.0  dsd-decoder-2.0.0.softaux-plugin  9d3f7a126fdb606b2072c64daf2364ed4d682896e24fb49d3d5e63126e63dc40
 opus-decoder-v2.0.0  opus-decoder-2.0.0.softaux-plugin  5066a073fe50998dee97d5cef8ad1f52a4aa9a4d065da499c95168f8b7bbd1d2
+wav-decoder-v2.0.0  wav-decoder-2.0.0.softaux-plugin  909dfbde327f99ebfbc844ecf10cfb63c2d871fe84234aa5ef4bc2c4155ff1db
