@@ -52,7 +52,7 @@ work over.
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Tests | `cargo test --workspace --locked` |
 | Fixture plugins | The same three commands with `--manifest-path fixtures/Cargo.toml`; see `.github/workflows/ci.yml` for the exact packages and target |
-| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_dsd --test bundled_flac --test bundled_mp3 --test bundled_spectrum --test bundled_equalizer --test bundled_tempo --test installed -- --ignored` |
+| Bundled plugins | `ci/fetch-plugins.sh`, then `cargo test -p softaux-player --test bundled_dsd --test bundled_flac --test bundled_mp3 --test bundled_opus --test bundled_spectrum --test bundled_equalizer --test bundled_tempo --test installed -- --ignored` |
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
@@ -71,6 +71,7 @@ and are not built here.
 | FLAC decoder | Plays FLAC files |
 | MP3 decoder | Plays MP3 files (MPEG-1, MPEG-2 and MPEG-2.5 Layer III). Built on [nanomp3](https://crates.io/crates/nanomp3), a port of minimp3 to safe Rust, under MIT or Apache-2.0 |
 | DSD decoder | Plays DSD in DSF files, from DSD64 to DSD512, by making PCM of it |
+| Opus decoder | Plays Opus files. Built on [opuscule](https://crates.io/crates/opuscule), a translation of the Opus reference decoder to Rust, under MPL-2.0 |
 | Equalizer | An effect |
 | Tempo and pitch | An effect |
 | Spectrum analyser | A visualizer |
