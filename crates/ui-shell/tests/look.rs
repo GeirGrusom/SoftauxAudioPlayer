@@ -118,3 +118,35 @@ fn queue_with_entries_names_its_columns_in_the_label_style() {
         ["Title", "Artist and album", "Length"]
     );
 }
+
+// nornheim: SOFT-144/AC3
+#[test]
+fn settings_in_a_window_too_low_for_them_scroll_to_the_last_setting() {
+    let rig = showing(playing());
+    let window = rig.shell.window().window();
+    window.set_size(slint::PhysicalSize::new(1400, 420));
+    rig.shell.window().show().unwrap();
+    rig.activate("Settings");
+
+    // The wheel is turned over the first setting, far enough to reach the
+    // end of the pane.
+    let first = rig.control("Output device");
+    let (at, size) = (first.absolute_position(), first.size());
+    window.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0),
+        delta_x: 0.0,
+        delta_y: -2000.0,
+    });
+
+    // The pane that is open is the second of the window's three panels.
+    let pane = ElementHandle::find_by_element_type_name(rig.shell.window(), "SurfacePanel")
+        .nth(1)
+        .expect("the window has a panel for the pane");
+    let pane_bottom = pane.absolute_position().y + pane.size().height;
+    let last = rig.control("Colours");
+    let bottom = last.absolute_position().y + last.size().height;
+    assert!(
+        bottom <= pane_bottom,
+        "the last setting ends at {bottom} and its pane at {pane_bottom}"
+    );
+}

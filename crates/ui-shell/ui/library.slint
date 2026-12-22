@@ -112,7 +112,6 @@ export global LibraryView {
 }
 
 component TabButton inherits Button {
-    size: ControlSize.small;
     in property <string> tab;
     checked: LibraryView.tab == tab && !LibraryView.opened && !LibraryView.searching;
     clicked => {

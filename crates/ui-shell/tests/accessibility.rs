@@ -163,6 +163,7 @@ fn generated_control_for_a_choice_is_a_combo_box_named_for_its_parameter() {
 fn settings_controls_carry_the_names_shown_beside_them() {
     let rig = showing(playing());
     rig.activate("Settings");
+    rig.make_tall();
 
     assert_eq!(
         roles(
