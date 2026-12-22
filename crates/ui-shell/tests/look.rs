@@ -205,3 +205,16 @@ fn symbol_button_under_the_pointer_shows_its_name_as_a_hint() {
         .collect();
     assert_eq!(hints, ["Shuffle"]);
 }
+
+// nornheim: SOFT-143/AC2
+#[test]
+fn buttons_that_play_are_in_the_middle_of_the_window() {
+    let rig = shown(playing());
+
+    let (first, last) = (rig.control("Previous"), rig.control("Next"));
+    let left = first.absolute_position().x;
+    let right = last.absolute_position().x + last.size().width;
+
+    // The window is 1400 pixels wide.
+    assert_eq!((left + right) / 2.0, 700.0);
+}

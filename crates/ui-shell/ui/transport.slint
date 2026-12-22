@@ -38,49 +38,127 @@ export global Transport {
 }
 
 export component TransportBar inherits SurfacePanel {
-    height: 92px;
+    height: 104px;
     inset: Tokens.space-3;
 
-    HorizontalLayout {
-        spacing: Tokens.space-4;
+    // Three parts placed by hand, so that the buttons that play are in
+    // the middle of the window whatever is on either side of them: what
+    // is playing on the left, the buttons with the position under them in
+    // the middle, and shuffle, repeat and the volume on the right.
+    bar := Rectangle {
+        property <length> middle: min(560px, self.width * 44%);
+        property <length> side: (self.width - self.middle) / 2 - Tokens.space-4;
 
-        // Cover art, or a plain square when the track has none.
-        Rectangle {
-            width: 64px;
-            height: 64px;
-            border-radius: Tokens.radius-sm;
-            background: Tokens.surface-sunken;
-            clip: true;
-            if Transport.has-cover: Image {
-                source: Transport.cover;
-                width: 100%;
-                height: 100%;
-                image-fit: cover;
-                accessible-role: none;
+        HorizontalLayout {
+            x: 0;
+            width: bar.side;
+            height: 100%;
+            spacing: Tokens.space-4;
+
+            VerticalLayout {
+                alignment: center;
+                // Cover art, or a plain square when the track has none.
+                Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    border-radius: Tokens.radius-sm;
+                    background: Tokens.surface-sunken;
+                    clip: true;
+                    if Transport.has-cover: Image {
+                        source: Transport.cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: cover;
+                        accessible-role: none;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Tokens.space-1;
+                alignment: center;
+
+                BodyStrongText {
+                    text: Transport.title;
+                    overflow: elide;
+                    accessible-role: text;
+                    accessible-label: @tr("Track");
+                    accessible-value: self.text;
+                }
+
+                BodyText {
+                    text: Transport.subtitle;
+                    color: Tokens.ink-muted;
+                    overflow: elide;
+                }
             }
         }
 
         VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: Tokens.space-2;
+            x: (parent.width - self.width) / 2;
+            width: bar.middle;
+            height: 100%;
+            spacing: Tokens.space-1;
             alignment: center;
 
-            BodyStrongText {
-                text: Transport.title;
-                overflow: elide;
-                accessible-role: text;
-                accessible-label: @tr("Track");
-                accessible-value: self.text;
-            }
+            HorizontalLayout {
+                spacing: Tokens.space-2;
+                alignment: center;
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        size: ControlSize.small;
+                        label: @tr("Previous");
+                        icon: "previous";
+                        enabled: Transport.has-entries;
+                        clicked => {
+                            Transport.previous();
+                        }
+                    }
+                }
 
-            BodyText {
-                text: Transport.subtitle;
-                color: Tokens.ink-muted;
-                overflow: elide;
+                VerticalLayout {
+                    alignment: center;
+                    PrimaryButton {
+                        label: Transport.state == PlayState.playing ? @tr("Pause") : @tr("Play");
+                        icon: Transport.state == PlayState.playing ? "pause" : "play";
+                        enabled: Transport.has-entries;
+                        clicked => {
+                            Transport.toggle-play();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        size: ControlSize.small;
+                        label: @tr("Stop");
+                        icon: "stop";
+                        enabled: Transport.state != PlayState.stopped;
+                        clicked => {
+                            Transport.stop();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        size: ControlSize.small;
+                        label: @tr("Next");
+                        icon: "next";
+                        enabled: Transport.has-entries;
+                        clicked => {
+                            Transport.next();
+                        }
+                    }
+                }
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Tokens.space-2;
                 DataText {
                     text: Transport.position-text;
                     vertical-alignment: center;
@@ -114,62 +192,11 @@ export component TransportBar inherits SurfacePanel {
         }
 
         HorizontalLayout {
+            x: parent.width - self.width;
+            width: bar.side;
+            height: 100%;
             spacing: Tokens.space-2;
-            alignment: center;
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    size: ControlSize.small;
-                    label: @tr("Previous");
-                    icon: "previous";
-                    enabled: Transport.has-entries;
-                    clicked => {
-                        Transport.previous();
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                PrimaryButton {
-                    label: Transport.state == PlayState.playing ? @tr("Pause") : @tr("Play");
-                    icon: Transport.state == PlayState.playing ? "pause" : "play";
-                    enabled: Transport.has-entries;
-                    clicked => {
-                        Transport.toggle-play();
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    size: ControlSize.small;
-                    label: @tr("Stop");
-                    icon: "stop";
-                    enabled: Transport.state != PlayState.stopped;
-                    clicked => {
-                        Transport.stop();
-                    }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Button {
-                    size: ControlSize.small;
-                    label: @tr("Next");
-                    icon: "next";
-                    enabled: Transport.has-entries;
-                    clicked => {
-                        Transport.next();
-                    }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: Tokens.space-2;
+            alignment: end;
             VerticalLayout {
                 alignment: center;
                 Button {
