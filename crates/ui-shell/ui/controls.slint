@@ -27,6 +27,7 @@ export component Glyph inherits Path {
         : kind == "previous" ? "M 12 3.5 L 6 8 L 12 12.5 Z M 3.5 3.5 L 3.5 12.5"
         : kind == "close" ? "M 4 4 L 12 12 M 12 4 L 4 12"
         : kind == "plus" ? "M 8 3.5 L 8 12.5 M 3.5 8 L 12.5 8"
+        : kind == "down" ? "M 4 6 L 8 10 L 12 6"
         : "";
 }
 
@@ -581,6 +582,9 @@ export component Switch {
 // is not the only thing that says so.
 export component Row {
     in property <bool> selected;
+    // Whether the keyboard is on this row, in a list that is moved
+    // through with the arrow keys.
+    in property <bool> lit;
     in property <string> label;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
@@ -598,7 +602,7 @@ export component Row {
 
     tint := Rectangle {
         border-radius: Tokens.radius-sm;
-        background: root.selected || root.hovered ? Tokens.foam : transparent;
+        background: root.selected || root.hovered || root.lit ? Tokens.foam : transparent;
     }
 
     touch := TouchArea {
@@ -848,4 +852,268 @@ export component TextField {
 // The one button of a view that carries its main action.
 export component PrimaryButton inherits Button {
     kind: ButtonKind.primary;
+}
+
+// A dropdown: a raised control that shows one choice of several, and
+// opens a floating list of them under itself. It shows the choice it is
+// given and reports the one that is picked; it does not change itself.
+//
+// The list is a popup, which the toolkit closes when something outside it
+// is pressed. While it is open the keyboard is in the list.
+export component Dropdown {
+    in property <[string]> choices;
+    // The choice shown, by its place in `choices`.
+    in property <int> current;
+    // What a screen reader calls it.
+    in property <string> label;
+    in property <bool> enabled: true;
+    // The most rows the open list shows at once; a longer one scrolls.
+    in property <int> rows-shown: 8;
+    callback picked(int);
+
+    // Whether the list is open: it is while the keyboard is in it.
+    out property <bool> open;
+    out property <bool> pressed: touch.pressed || scope.held;
+    out property <bool> hovered: touch.has-hover && !pressed;
+    // The choice the keyboard is on in the open list.
+    property <int> at;
+    // How far the open list is scrolled: nothing or less.
+    property <length> scroll;
+    property <length> list-height: rows-in-view * row-height;
+    property <length> shift: !enabled ? 0px
+        : pressed || open ? Tokens.drop
+        : hovered ? -Tokens.lift
+        : 0px;
+    property <length> row-height: Tokens.control;
+    property <length> list-inset: Tokens.space-1;
+    property <int> rows-in-view: min(rows-shown, choices.length);
+
+    height: Tokens.control;
+    min-width: 160px;
+    opacity: enabled ? 1 : 0.45;
+    vertical-stretch: 0;
+
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: current >= 0 && current < choices.length ? choices[current] : "";
+    accessible-enabled: enabled;
+    accessible-expandable: true;
+    accessible-expanded: open;
+    accessible-action-expand => {
+        root.show();
+    }
+    accessible-action-default => {
+        root.show();
+    }
+
+    // Opens the list, with the keyboard on the choice shown.
+    public function show() {
+        if enabled && !open && choices.length > 0 {
+            at = max(0, min(choices.length - 1, current));
+            scroll = -max(0, min(choices.length - rows-in-view, at - rows-in-view + 1)) * row-height;
+            popup.show();
+        }
+    }
+
+    // Moves the keyboard to another choice of the open list, and scrolls
+    // the list so that it is in view.
+    function move(to: int) {
+        at = max(0, min(choices.length - 1, to));
+        if at * row-height < -scroll {
+            scroll = -at * row-height;
+        } else if (at + 1) * row-height > -scroll + list-height {
+            scroll = list-height - (at + 1) * row-height;
+        }
+    }
+
+    function pick(index: int) {
+        popup.close();
+        scope.focus();
+        root.picked(index);
+    }
+
+    if scope.has-focus && !open: ring := FocusRing {
+        around-width: root.width;
+        around-height: root.height + Tokens.lip;
+        around-radius: Tokens.radius-md;
+    }
+
+    Rectangle {
+        y: Tokens.lip;
+        width: 100%;
+        height: 100%;
+        border-radius: Tokens.radius-md;
+        background: Tokens.edge;
+        drop-shadow-offset-y: root.pressed || root.open ? 1px : root.hovered ? 6px : 4px;
+        drop-shadow-blur: root.pressed || root.open ? 2px : root.hovered ? 14px : 10px;
+        drop-shadow-color: Tokens.cast;
+    }
+
+    face := Rectangle {
+        y: root.shift;
+        width: 100%;
+        height: 100%;
+        border-radius: Tokens.radius-md;
+        background: @linear-gradient(180deg, Tokens.raised-top, Tokens.raised-bottom);
+        animate y {
+            duration: Tokens.dur-fast;
+            easing: ease-out;
+        }
+
+        Rectangle {
+            x: Tokens.radius-md;
+            y: 0;
+            width: parent.width - 2 * Tokens.radius-md;
+            height: 1px;
+            background: root.pressed || root.open ? Tokens.highlight-pressed
+                : root.hovered ? Tokens.highlight-hover
+                : Tokens.highlight;
+        }
+
+        HorizontalLayout {
+            padding-left: Tokens.space-4;
+            padding-right: Tokens.space-3;
+            spacing: Tokens.space-2;
+            shown := BodyStrongText {
+                horizontal-stretch: 1;
+                text: root.current >= 0 && root.current < root.choices.length ? root.choices[root.current] : "";
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Glyph {
+                    kind: "down";
+                    colour: Tokens.ink-muted;
+                }
+            }
+        }
+    }
+
+    scope := FocusScope {
+        property <bool> held;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                if !event.repeat {
+                    self.held = true;
+                }
+                return accept;
+            }
+            if event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.show();
+                return accept;
+            }
+            return reject;
+        }
+        key-released(event) => {
+            if (event.text == " " || event.text == "\n") && self.held {
+                self.held = false;
+                root.show();
+                return accept;
+            }
+            return reject;
+        }
+        focus-changed-event => {
+            if !self.has-focus {
+                self.held = false;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        height: root.height + Tokens.lip;
+        clicked => {
+            scope.focus();
+            root.show();
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + Tokens.lip + Tokens.space-1;
+        width: root.width;
+        height: root.list-height + 2 * root.list-inset;
+        close-policy: close-on-click-outside;
+        forward-focus: list-scope;
+
+        list-scope := FocusScope {
+            focus-changed-event => {
+                root.open = self.has-focus;
+            }
+            key-pressed(event) => {
+                if event.text == Key.DownArrow {
+                    root.move(root.at + 1);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    root.move(root.at - 1);
+                    return accept;
+                }
+                if event.text == Key.Home {
+                    root.move(0);
+                    return accept;
+                }
+                if event.text == Key.End {
+                    root.move(root.choices.length - 1);
+                    return accept;
+                }
+                if event.text == "\n" || event.text == " " {
+                    root.pick(root.at);
+                    return accept;
+                }
+                if event.text == Key.Escape {
+                    popup.close();
+                    scope.focus();
+                    return accept;
+                }
+                return reject;
+            }
+
+            // What floats: a surface with a line around it and a deep
+            // cast shadow.
+            Rectangle {
+                border-radius: Tokens.radius-md;
+                border-width: 1px;
+                border-color: Tokens.line-strong;
+                background: Tokens.surface;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: Tokens.cast-floating;
+            }
+
+            flick := Flickable {
+                x: root.list-inset;
+                y: root.list-inset;
+                width: parent.width - 2 * root.list-inset;
+                height: parent.height - 2 * root.list-inset;
+                content-height: root.choices.length * root.row-height;
+                content-y <=> root.scroll;
+                VerticalLayout {
+                    alignment: start;
+                    for choice[index] in root.choices: choice-row := Row {
+                        height: root.row-height;
+                        selected: index == root.current;
+                        lit: index == root.at;
+                        label: choice;
+                        clicked => {
+                            root.pick(index);
+                        }
+                        if index == root.current: BodyStrongText {
+                            text: choice;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if index != root.current: BodyText {
+                            text: choice;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

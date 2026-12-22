@@ -379,3 +379,282 @@ fn empty_text_field_reports_its_placeholder() {
         Some("Search the library")
     );
 }
+
+/// The dropdown of the page that can be used.
+fn dropdown(rig: &Rig) -> ElementHandle {
+    one(rig, "Normalization", AccessibleRole::Combobox)
+}
+
+/// The dropdown, with the keyboard on it.
+fn dropdown_with_the_keyboard(rig: &Rig) -> ElementHandle {
+    let dropdown = dropdown(rig);
+    click(rig, &dropdown);
+    key(rig, Key::Escape);
+    dropdown
+}
+
+/// The rows of the open list.
+fn choice_rows(rig: &Rig) -> Vec<ElementHandle> {
+    ElementHandle::find_by_element_id(rig.shell.window(), "Dropdown::choice-row").collect()
+}
+
+/// The choices of the open list that are in view, as they are called. A
+/// row says where it is within the list that floats: the list shows eight
+/// rows of 36 pixels, four pixels inside its edge.
+fn choices_in_view(rig: &Rig) -> Vec<String> {
+    choice_rows(rig)
+        .into_iter()
+        .filter(|row| (4.0..4.0 + 8.0 * 36.0).contains(&row.absolute_position().y))
+        .filter_map(|row| row.accessible_label())
+        .map(|label| label.to_string())
+        .collect()
+}
+
+/// Presses the choice of this name in the open list of `dropdown`. The
+/// list floats under the dropdown: under its lip of three pixels and a gap
+/// of four. A row says where it is within the list, so the press is made
+/// that far from the list's corner.
+fn press_choice(rig: &Rig, dropdown: &ElementHandle, name: &str) {
+    let row = choice_rows(rig)
+        .into_iter()
+        .find(|row| row.accessible_label().as_deref() == Some(name))
+        .expect("the list has the choice");
+    let (corner, size) = (dropdown.absolute_position(), dropdown.size());
+    let (at, row_size) = (row.absolute_position(), row.size());
+    let position = LogicalPosition::new(
+        corner.x + at.x + row_size.width / 2.0,
+        corner.y + size.height + 7.0 + at.y + row_size.height / 2.0,
+    );
+    let window = rig.shell.window().window();
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        },
+        WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        },
+    ] {
+        window.dispatch_event(event);
+    }
+}
+
+/// The choice of the open list that is marked as the current one.
+fn choice_marked(rig: &Rig) -> Vec<String> {
+    choice_rows(rig)
+        .into_iter()
+        .filter(|row| row.accessible_item_selected() == Some(true))
+        .filter_map(|row| row.accessible_label())
+        .map(|label| label.to_string())
+        .collect()
+}
+
+// nornheim: SOFT-150/AC7
+#[test]
+fn dropdown_reports_the_choice_it_is_given_as_its_value() {
+    let rig = controls_page();
+
+    assert_eq!(
+        dropdown(&rig).accessible_value().as_deref(),
+        Some("Per track")
+    );
+}
+
+// nornheim: SOFT-150/AC7
+#[test]
+fn dropdown_at_rest_is_reported_as_closed() {
+    let rig = controls_page();
+
+    assert_eq!(dropdown(&rig).accessible_expanded(), Some(false));
+}
+
+// nornheim: SOFT-150/AC2
+#[test]
+fn dropdown_pressed_is_reported_as_open() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+
+    click(&rig, &dropdown);
+
+    assert_eq!(dropdown.accessible_expanded(), Some(true));
+}
+
+// nornheim: SOFT-150/AC2
+#[test]
+fn dropdown_with_the_keyboard_opens_for_space() {
+    let rig = controls_page();
+    let dropdown = dropdown_with_the_keyboard(&rig);
+
+    key(&rig, " ");
+
+    assert_eq!(dropdown.accessible_expanded(), Some(true));
+}
+
+// nornheim: SOFT-150/AC2
+#[test]
+fn dropdown_with_the_keyboard_opens_for_enter() {
+    let rig = controls_page();
+    let dropdown = dropdown_with_the_keyboard(&rig);
+
+    key(&rig, Key::Return);
+
+    assert_eq!(dropdown.accessible_expanded(), Some(true));
+}
+
+// nornheim: SOFT-150/AC2
+#[test]
+fn open_dropdown_marks_the_current_choice_in_its_list() {
+    let rig = controls_page();
+
+    click(&rig, &dropdown(&rig));
+
+    assert_eq!(choice_marked(&rig), ["Per track"]);
+}
+
+// nornheim: SOFT-150/AC3
+#[test]
+fn open_dropdown_picks_the_next_choice_for_down_arrow_and_enter() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    key(&rig, Key::DownArrow);
+    key(&rig, Key::Return);
+
+    assert_eq!(dropdown.accessible_value().as_deref(), Some("Per album"));
+}
+
+// nornheim: SOFT-150/AC3
+#[test]
+fn open_dropdown_picks_the_choice_before_for_up_arrow_and_enter() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    key(&rig, Key::UpArrow);
+    key(&rig, Key::Return);
+
+    assert_eq!(dropdown.accessible_value().as_deref(), Some("Off"));
+}
+
+// nornheim: SOFT-150/AC3
+#[test]
+fn open_dropdown_closed_with_escape_keeps_the_choice_it_had() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    key(&rig, Key::DownArrow);
+    key(&rig, Key::Escape);
+
+    assert_eq!(
+        (
+            dropdown.accessible_expanded(),
+            dropdown.accessible_value().as_deref()
+        ),
+        (Some(false), Some("Per track"))
+    );
+}
+
+// nornheim: SOFT-150/AC4
+#[test]
+fn choice_pressed_in_the_list_under_a_dropdown_becomes_its_value() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    press_choice(&rig, &dropdown, "Speech");
+
+    assert_eq!(dropdown.accessible_value().as_deref(), Some("Speech"));
+}
+
+// nornheim: SOFT-150/AC4
+#[test]
+fn dropdown_is_reported_as_closed_once_a_choice_is_pressed() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    press_choice(&rig, &dropdown, "Speech");
+
+    assert_eq!(dropdown.accessible_expanded(), Some(false));
+}
+
+// nornheim: SOFT-150/AC5
+#[test]
+fn open_dropdown_closed_by_a_press_outside_keeps_the_choice_it_had() {
+    let rig = controls_page();
+    let dropdown = dropdown(&rig);
+    click(&rig, &dropdown);
+
+    click(&rig, &rig.control("Controls"));
+
+    assert_eq!(
+        (
+            dropdown.accessible_expanded(),
+            dropdown.accessible_value().as_deref()
+        ),
+        (Some(false), Some("Per track"))
+    );
+}
+
+// nornheim: SOFT-150/AC6
+#[test]
+fn open_dropdown_of_ten_choices_has_eight_in_view() {
+    let rig = controls_page();
+
+    click(&rig, &dropdown(&rig));
+
+    assert_eq!(
+        choices_in_view(&rig),
+        [
+            "Off",
+            "Per track",
+            "Per album",
+            "Quiet hours",
+            "Speech",
+            "Loud",
+            "Reference",
+            "Night"
+        ]
+    );
+}
+
+// nornheim: SOFT-150/AC6
+#[test]
+fn open_dropdown_scrolls_to_the_last_choice_for_the_end_key() {
+    let rig = controls_page();
+    click(&rig, &dropdown(&rig));
+
+    key(&rig, Key::End);
+
+    assert_eq!(
+        choices_in_view(&rig),
+        [
+            "Per album",
+            "Quiet hours",
+            "Speech",
+            "Loud",
+            "Reference",
+            "Night",
+            "Car",
+            "Headphones"
+        ]
+    );
+}
+
+// nornheim: SOFT-150/AC1
+#[test]
+fn dropdown_that_is_switched_off_is_reported_as_not_enabled() {
+    let rig = controls_page();
+
+    let off = one(
+        &rig,
+        "Normalization, switched off",
+        AccessibleRole::Combobox,
+    );
+
+    assert_eq!(off.accessible_enabled(), Some(false));
+}

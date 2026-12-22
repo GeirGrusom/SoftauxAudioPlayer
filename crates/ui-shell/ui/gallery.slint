@@ -3,7 +3,7 @@
 // opened with the player's `--controls-page` option.
 
 import { Tokens, TitleText, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText, DataStrongText } from "tokens.slint";
-import { Button, ButtonKind, ControlSize, Well, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField } from "controls.slint";
+import { Button, ButtonKind, ControlSize, Well, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown } from "controls.slint";
 
 // A colour of the tokens, with its name.
 component Swatch inherits VerticalLayout {
@@ -59,6 +59,8 @@ export component ControlsPage inherits Rectangle {
     property <bool> gapless: true;
     property <bool> normalize;
     property <int> picked: 1;
+    property <int> mode: 1;
+    property <[string]> modes: [@tr("Off"), @tr("Per track"), @tr("Per album"), @tr("Quiet hours"), @tr("Speech"), @tr("Loud"), @tr("Reference"), @tr("Night"), @tr("Car"), @tr("Headphones")];
     property <string> typed: "Kind of Blue";
 
     VerticalLayout {
@@ -304,6 +306,28 @@ export component ControlsPage inherits Rectangle {
                             text: @tr("Watch music folders");
                             checked: true;
                             enabled: false;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Dropdown {
+                                width: 200px;
+                                label: @tr("Normalization");
+                                choices: root.modes;
+                                current: root.mode;
+                                picked(index) => {
+                                    root.mode = index;
+                                }
+                            }
+
+                            Dropdown {
+                                width: 200px;
+                                label: @tr("Normalization, switched off");
+                                choices: root.modes;
+                                current: root.mode;
+                                enabled: false;
+                            }
                         }
 
                         HorizontalLayout {
