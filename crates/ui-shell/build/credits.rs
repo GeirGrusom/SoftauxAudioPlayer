@@ -326,3 +326,37 @@ pub fn source(works: &[Work], groups: &[Group], text_of: &dyn Fn(&str) -> String
     out.push_str("];\n");
     out
 }
+
+/// The list as a text file, for a copy of the player to carry: each licence
+/// with the works under it and then its text. `text_of` gives a licence's
+/// text.
+pub fn as_text(works: &[Work], groups: &[Group], text_of: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::from(
+        "Softaux Audio Player contains the works below, each under the licence it is\n\
+         listed under. A work offered under a choice of licences is listed under each\n\
+         the player takes it under.\n",
+    );
+    for group in groups {
+        let _ = write!(
+            out,
+            "\n\n{}\n{}\n\n",
+            group.licence,
+            "=".repeat(group.licence.len())
+        );
+        for work in group.works.iter().filter_map(|place| works.get(*place)) {
+            let by = if work.notice.is_empty() {
+                work.authors.join(", ")
+            } else {
+                work.notice.clone()
+            };
+            let name = format!("{} {}", work.name, work.version);
+            if by.is_empty() {
+                let _ = writeln!(out, "{}", name.trim());
+            } else {
+                let _ = writeln!(out, "{}: {by}", name.trim());
+            }
+        }
+        let _ = write!(out, "\n{}\n", text_of(&group.licence).trim_end());
+    }
+    out
+}

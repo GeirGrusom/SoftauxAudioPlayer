@@ -241,11 +241,13 @@ fn forward<T: Send + 'static>(arrivals: Receiver<T>, hand_over: fn(&Shell, T)) {
 
 /// Opens the window and runs until it is closed. The window is there
 /// before the plugins have been looked for or any tag has been read. With
-/// `controls_page` it shows the page of every control in place of its panes.
+/// `controls_page` it shows the page of every control in place of its panes,
+/// and with `credits` the credits window is open from the start.
 pub fn run(
     options: Options,
     snapshot: Option<Snapshot>,
     controls_page: bool,
+    credits: bool,
 ) -> Result<(), String> {
     let text = |error: slint::PlatformError| error.to_string();
     // Without a GPU the window is drawn another way, and there are no
@@ -328,12 +330,19 @@ pub fn run(
         forward(frames, Shell::frame);
     }
 
+    if credits {
+        shell.show_credits();
+    }
+
     if let Some(snapshot) = snapshot {
-        let window = shell.window().as_weak();
+        let shell = Rc::downgrade(&shell);
         slint::Timer::single_shot(snapshot.after, move || {
-            if let Some(window) = window.upgrade()
-                && let Ok(pixels) = window.window().take_snapshot()
-            {
+            // The credits window when it is open, or else the main one.
+            let pixels = shell.upgrade().map(|shell| match shell.credits_window() {
+                Some(credits) => credits.window().take_snapshot(),
+                None => shell.window().window().take_snapshot(),
+            });
+            if let Some(Ok(pixels)) = pixels {
                 let saved = image::save_buffer(
                     &snapshot.file,
                     pixels.as_bytes(),

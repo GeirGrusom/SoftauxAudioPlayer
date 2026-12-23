@@ -1,0 +1,212 @@
+// The credits: the player's own licence, then every work it contains by
+// licence, then the plugins. A window of its own, opened from the Help
+// menu.
+
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Tokens } from "tokens.slint";
+import { Button, ControlSize } from "controls.slint";
+import { TitleText, HeadingText, BodyText, BodyStrongText, CaptionText, DataText } from "tokens.slint";
+
+export enum CreditKind {
+    // The player itself, first.
+    player,
+    // A licence: a heading, with a button that opens its text.
+    licence,
+    // A work under the heading above it.
+    work,
+    // The heading over the plugins.
+    plugins,
+    // A plugin.
+    plugin,
+}
+
+export struct CreditRow {
+    kind: CreditKind,
+    title: string,
+    // Beside or under the title: authors, a notice, a licence.
+    detail: string,
+    // For a licence, its place among the licences.
+    licence: int,
+}
+
+export global CreditsView {
+    in property <[CreditRow]> rows;
+    // The licence whose text is open, and the text. Nothing while the
+    // list is shown.
+    in property <string> text-title;
+    in property <string> text;
+    // How far the list and the open text are scrolled.
+    in-out property <length> scroll;
+    in-out property <length> text-scroll;
+    callback open-text(int);
+    callback close-text();
+    callback close();
+}
+
+export component CreditsWindow inherits Window {
+    title: @tr("Credits");
+    preferred-width: 720px;
+    preferred-height: 640px;
+    background: Tokens.abyss;
+    forward-focus: keys;
+
+    property <bool> reading: CreditsView.text-title != "";
+    property <length> line-height: 36px;
+
+    // The arrows, Page Up and Down, Home and End scroll what is shown.
+    // Escape closes the text, and then the window.
+    keys := FocusScope {
+        function limit(at: length, visible: length, whole: length) -> length {
+            return max(min(0px, at), min(0px, visible - whole));
+        }
+        function scroll(by: length, to-end: int) {
+            if root.reading {
+                CreditsView.text-scroll = limit(to-end == -1 ? 0px : to-end == 1 ? -pages.content-height : CreditsView.text-scroll + by, pages.visible-height, pages.content-height);
+            } else {
+                CreditsView.scroll = limit(to-end == -1 ? 0px : to-end == 1 ? -list.content-height : CreditsView.scroll + by, list.visible-height, list.content-height);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.reading {
+                    CreditsView.close-text();
+                } else {
+                    CreditsView.close();
+                }
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                self.scroll(-root.line-height, 0);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                self.scroll(root.line-height, 0);
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                self.scroll(-(root.reading ? pages.visible-height : list.visible-height) + root.line-height, 0);
+                return accept;
+            }
+            if event.text == Key.PageUp {
+                self.scroll((root.reading ? pages.visible-height : list.visible-height) - root.line-height, 0);
+                return accept;
+            }
+            if event.text == Key.Home {
+                self.scroll(0, -1);
+                return accept;
+            }
+            if event.text == Key.End {
+                self.scroll(0, 1);
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: Tokens.space-5;
+            spacing: Tokens.space-4;
+
+            HorizontalLayout {
+                spacing: Tokens.space-3;
+                TitleText {
+                    text: root.reading ? CreditsView.text-title : @tr("Credits");
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.reading: VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Button {
+                        label: @tr("Back to the credits");
+                        text: @tr("Back");
+                        size: ControlSize.small;
+                        clicked => {
+                            CreditsView.close-text();
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                background: Tokens.surface;
+                border-radius: Tokens.radius-lg;
+                clip: true;
+
+                list := ListView {
+                    visible: !root.reading;
+                    content-y <=> CreditsView.scroll;
+                    accessible-role: AccessibleRole.list;
+                    accessible-label: @tr("Credits");
+                    for entry in CreditsView.rows: line := Rectangle {
+                        // Every row has one height: the list makes only the rows in view
+                        // and reckons the rest from it.
+                        height: root.line-height;
+                        accessible-role: list-item;
+                        accessible-label: entry.detail == "" ? entry.title : entry.title + ", " + entry.detail;
+
+                        HorizontalLayout {
+                            padding-left: Tokens.space-4;
+                            padding-right: Tokens.space-4;
+                            spacing: Tokens.space-3;
+
+                            if entry.kind == CreditKind.work: BodyText {
+                                text: entry.title;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: none;
+                                accessible-label: "";
+                            }
+                            if entry.kind != CreditKind.work: HeadingText {
+                                text: entry.title;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 0;
+                                accessible-role: none;
+                                accessible-label: "";
+                            }
+
+                            CaptionText {
+                                text: entry.detail;
+                                vertical-alignment: center;
+                                horizontal-alignment: entry.kind == CreditKind.work ? right : left;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                accessible-role: none;
+                                accessible-label: "";
+                            }
+
+                            if entry.kind == CreditKind.licence: VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+                                Button {
+                                    label: @tr("Show the text of {}", entry.title);
+                                    text: @tr("Show text");
+                                    size: ControlSize.small;
+                                    clicked => {
+                                        CreditsView.open-text(entry.licence);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                pages := ScrollView {
+                    visible: root.reading;
+                    content-y <=> CreditsView.text-scroll;
+                    content-height: words.preferred-height + 2 * Tokens.space-4;
+                    content-width: self.visible-width;
+                    words := DataText {
+                        x: Tokens.space-4;
+                        y: Tokens.space-4;
+                        width: pages.visible-width - 2 * Tokens.space-4;
+                        text: CreditsView.text;
+                        wrap: word-wrap;
+                        accessible-label: CreditsView.text-title;
+                    }
+                }
+            }
+        }
+    }
+}

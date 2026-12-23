@@ -449,3 +449,31 @@ fn licence_with_an_exception_has_the_exceptions_text_after_its_own() {
             < exception
     );
 }
+
+// nornheim: SOFT-149/AC8
+#[test]
+fn text_of_the_list_has_each_licence_with_its_works_and_then_its_text() {
+    let works = [
+        work("one", "MIT"),
+        Work {
+            notice: "Copyright 2019 Its makers".into(),
+            ..work("A font", "MIT")
+        },
+    ];
+    let groups = making::by_licence(&works, &has_text).unwrap();
+
+    let text = making::as_text(&works, &groups, &|licence| {
+        format!("The text of {licence}.\n")
+    });
+
+    assert_eq!(
+        text,
+        "Softaux Audio Player contains the works below, each under the licence it is\n\
+         listed under. A work offered under a choice of licences is listed under each\n\
+         the player takes it under.\n\
+         \n\nMIT\n===\n\n\
+         one 1.0.0\n\
+         A font 1.0.0: Copyright 2019 Its makers\n\
+         \nThe text of MIT.\n"
+    );
+}

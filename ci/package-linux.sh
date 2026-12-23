@@ -28,7 +28,11 @@ name="softaux-audio-player-$version-linux-$arch"
 out="$root/target/package"
 tree="$out/$name"
 
-cargo build --release --locked --target "$target" -p softaux-player
+# The build writes the credits of what it builds: the crates of this
+# target, the fonts and the icons, with the licence texts.
+mkdir -p "$out"
+SOFTAUX_CREDITS_FILE="$out/CREDITS-$arch.txt" \
+    cargo build --release --locked --target "$target" -p softaux-player
 # The tool runs on this machine, whatever the tree is for.
 cargo build --release --locked -p softaux-package-tool
 
@@ -45,6 +49,7 @@ mkdir -p "$out"
     --arch "$arch" \
     --plugins "$plugins"
 cp "$root/LICENSE" "$tree/"
+cp "$out/CREDITS-$arch.txt" "$tree/CREDITS.txt"
 
 # The same archive from the same tree: fixed order, owner and times.
 tar --create --zstd --file "$out/$name.tar.zst" \

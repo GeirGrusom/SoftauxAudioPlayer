@@ -10,6 +10,9 @@ mod credits;
 /// The package the credits are for: the program that is distributed.
 const PLAYER: &str = "softaux-player";
 
+/// The environment variable that names a file to write the credits to.
+const CREDITS_FILE: &str = "SOFTAUX_CREDITS_FILE";
+
 fn main() {
     // Tests find controls by their accessible names, which needs the
     // generated code to say where each element came from. A release build
@@ -98,6 +101,22 @@ fn write_credits() -> Result<(), String> {
             .collect();
         format!("concat!({})", files.join(", \"\\n\\n\", "))
     });
+    // A copy of the player carries the list as a file too. Packaging
+    // names where it wants it.
+    println!("cargo::rerun-if-env-changed={CREDITS_FILE}");
+    if let Some(file) = std::env::var_os(CREDITS_FILE) {
+        let text = credits::as_text(&works, &groups, &|licence| {
+            text_files(&here, licence)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|file| std::fs::read_to_string(file).ok())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        });
+        std::fs::write(&file, text)
+            .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+    }
+
     let out = PathBuf::from(variable("OUT_DIR")?).join("credits.rs");
     std::fs::write(&out, source)
         .map_err(|error| format!("{} could not be written: {error}", out.display()))

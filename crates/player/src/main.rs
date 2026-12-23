@@ -4,7 +4,7 @@
 //! softaux-player [--headless] [--no-sound] [--no-desktop]
 //!                [--bundled-plugins DIR] [--plugins DIR] [--cache DIR]
 //!                [--config DIR] [--playlists DIR] [--library FILE]
-//!                [--instance-socket PATH] [--controls-page]
+//!                [--instance-socket PATH] [--controls-page] [--credits]
 //!                FILE...
 //! ```
 //!
@@ -12,7 +12,8 @@
 //! standard input; see the `headless` module. `--snapshot FILE` saves a
 //! picture of the window after a moment and closes it. `--controls-page`
 //! shows every control the player draws, in every state, in place of the
-//! panes: a page for judging the look.
+//! panes: a page for judging the look. `--credits` opens the credits window
+//! at the start, and a picture is then of that window.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
     let mut instance_socket = None;
     let mut snapshot = None;
     let mut controls_page = false;
+    let mut credits = false;
     let mut files = Vec::new();
     while let Some(argument) = arguments.next() {
         let mut directory = |name: &str| -> Option<PathBuf> {
@@ -61,6 +63,7 @@ fn main() -> ExitCode {
             "--library" => library = directory("--library"),
             "--no-desktop" => desktop = false,
             "--controls-page" => controls_page = true,
+            "--credits" => credits = true,
             "--snapshot" => snapshot = directory("--snapshot"),
             "--instance-socket" => instance_socket = directory("--instance-socket"),
             "--version" => {
@@ -169,6 +172,7 @@ fn main() -> ExitCode {
                 after: Duration::from_millis(1500),
             }),
             controls_page,
+            credits,
         )
     };
     match result {

@@ -15,9 +15,10 @@ import { PluginsView, PluginsPane, PluginRow, PluginType, PluginStatus, Rejected
 import { SettingsView, SettingsPane, MusicFolderRow } from "settings.slint";
 import { Tokens } from "tokens.slint";
 import { ControlsPage } from "gallery.slint";
+import { CreditsView, CreditsWindow, CreditRow, CreditKind } from "credits.slint";
 import { Button, ControlSize, SurfacePanel } from "controls.slint";
 
-export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, LibraryView, LibraryRow, LibraryRowKind, LibraryName, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, SettingsView, MusicFolderRow, Tokens }
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, LibraryView, LibraryRow, LibraryRowKind, LibraryName, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, SettingsView, MusicFolderRow, Tokens, CreditsView, CreditsWindow, CreditRow, CreditKind }
 
 export global Shell {
     // The pane that is open, by name.
@@ -26,6 +27,8 @@ export global Shell {
     callback pane-opened(string);
     // The listener asks for the player to be closed.
     callback quit();
+    // The listener asks for the credits.
+    callback show-credits();
     // Whether the page that shows every control is shown in place of the
     // panes.
     in property <bool> controls-page;
@@ -395,6 +398,16 @@ export component AppWindow inherits Window {
                 checked: VisualizationView.detached;
                 activated => {
                     VisualizationView.detach();
+                }
+            }
+        }
+
+        Menu {
+            title: @tr("Help");
+            MenuItem {
+                title: @tr("Show credits");
+                activated => {
+                    Shell.show-credits();
                 }
             }
         }
