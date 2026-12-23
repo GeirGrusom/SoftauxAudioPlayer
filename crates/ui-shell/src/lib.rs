@@ -3,6 +3,7 @@
 //!
 //! Design: "UI Shell Design" in Nornheim Architect.
 
+pub mod credits;
 pub mod panel;
 pub mod shell;
 pub mod view;

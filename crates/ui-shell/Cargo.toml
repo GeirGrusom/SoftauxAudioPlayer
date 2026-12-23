@@ -16,11 +16,15 @@ softaux-visualization-host.workspace = true
 wgpu.workspace = true
 
 [build-dependencies]
+serde_json.workspace = true
 slint-build.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 i-slint-backend-testing.workspace = true
 pollster.workspace = true
+serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

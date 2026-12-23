@@ -1,0 +1,30 @@
+# What the player carries that is not a crate. Each is listed in the credits
+# under its licence, with its notice.
+
+[[work]]
+name = "Sora"
+version = "2.1"
+authors = ["The Sora Project Authors"]
+licence = "OFL-1.1"
+notice = "Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font)"
+
+[[work]]
+name = "IBM Plex Sans"
+version = ""
+authors = ["IBM Corp."]
+licence = "OFL-1.1"
+notice = "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\""
+
+[[work]]
+name = "IBM Plex Mono"
+version = ""
+authors = ["IBM Corp."]
+licence = "OFL-1.1"
+notice = "Copyright © 2017 IBM Corp. with Reserved Font Name \"Plex\""
+
+[[work]]
+name = "Tabler Icons"
+version = ""
+authors = ["Paweł Kuna"]
+licence = "MIT"
+notice = "Copyright (c) 2020-2026 Paweł Kuna"

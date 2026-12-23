@@ -5334,11 +5334,13 @@ version = "2.0.0"
 dependencies = [
  "i-slint-backend-testing",
  "pollster 0.4.0",
+ "serde_json",
  "slint",
  "slint-build",
  "softaux-library",
  "softaux-playback-core",
  "softaux-visualization-host",
+ "toml",
  "wgpu",
 ]
 
