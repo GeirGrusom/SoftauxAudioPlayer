@@ -1,7 +1,9 @@
 // The queue.
 
-import { ListView, Palette } from "std-widgets.slint";
-import { QueueRow, DetailRow, ToolButton } from "common.slint";
+import { ListView } from "std-widgets.slint";
+import { QueueRow, DetailRow } from "common.slint";
+import { Tokens, BodyText, LabelText, DataText } from "tokens.slint";
+import { Button, ControlSize, Glyph, Arriving } from "controls.slint";
 
 export global QueueView {
     in property <[QueueRow]> rows;
@@ -53,6 +55,28 @@ export global QueueView {
 }
 
 export component QueuePane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: QueueView.rows.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     property <length> row-height: 34px;
     // The row being dragged to another place, or -1.
     property <int> dragged: -1;
@@ -64,10 +88,11 @@ export component QueuePane inherits Rectangle {
 
     VerticalLayout {
         HorizontalLayout {
-            padding: 6px;
-            spacing: 4px;
+            padding: Tokens.space-2;
+            spacing: Tokens.space-2;
             alignment: start;
-            ToolButton {
+            Button {
+                size: ControlSize.small;
                 label: @tr("Remove from queue");
                 text: @tr("Remove");
                 enabled: QueueView.selected >= 0;
@@ -76,7 +101,9 @@ export component QueuePane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Move up");
                 text: @tr("Up");
                 enabled: QueueView.selected > 0;
@@ -86,7 +113,9 @@ export component QueuePane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Move down");
                 text: @tr("Down");
                 enabled: QueueView.selected >= 0 && QueueView.selected < QueueView.rows.length - 1;
@@ -96,7 +125,9 @@ export component QueuePane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Track details");
                 text: @tr("Details");
                 checked: QueueView.details-open;
@@ -106,7 +137,9 @@ export component QueuePane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Save queue as playlist");
                 text: @tr("Save as playlist");
                 enabled: QueueView.rows.length > 0;
@@ -115,7 +148,9 @@ export component QueuePane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Clear queue");
                 text: @tr("Clear");
                 enabled: QueueView.rows.length > 0;
@@ -131,14 +166,49 @@ export component QueuePane inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
 
-                if QueueView.rows.length == 0: Text {
+                if QueueView.rows.length == 0: BodyText {
                     text: @tr("The queue is empty. Open files or folders to play them.");
-                    color: Palette.foreground.transparentize(40%);
+                    color: Tokens.ink-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
 
-                DropArea {
+                VerticalLayout {
+                    // What the columns hold. The widths are the rows'.
+                    if QueueView.rows.length > 0: heads := Rectangle {
+                        height: 24px;
+                        property <length> shared: self.width - 44px - 60px - 24px;
+                        HorizontalLayout {
+                            // Placed by hand, so that the widths of the
+                            // columns do not come round to size the pane.
+                            x: 0;
+                            width: parent.width;
+                            padding-left: 12px;
+                            padding-right: 32px;
+                            spacing: 12px;
+                            LabelText {
+                                width: heads.shared * 55%;
+                                label: @tr("Title");
+                                vertical-alignment: center;
+                            }
+
+                            LabelText {
+                                width: heads.shared * 45%;
+                                label: @tr("Artist and album");
+                                vertical-alignment: center;
+                            }
+
+                            LabelText {
+                                width: 60px;
+                                label: @tr("Length");
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+
+                    DropArea {
+                    vertical-stretch: 1;
                     can-drop(event) => {
                         return DragAction.copy;
                     }
@@ -148,6 +218,8 @@ export component QueuePane inherits Rectangle {
                     }
 
                     list := ListView {
+
+                        horizontal-scrollbar-policy: always-off;
                         accessible-role: AccessibleRole.list;
                         accessible-label: @tr("Queue");
                         changed content-y => {
@@ -158,13 +230,22 @@ export component QueuePane inherits Rectangle {
                         }
                         for row[index] in QueueView.rows: line := Rectangle {
                             height: root.row-height;
-                            background: index == QueueView.selected ? Palette.accent-background.transparentize(55%)
-                                : row.current ? Palette.accent-background.transparentize(80%)
-                                : touch.has-hover ? Palette.control-background
+                            background: index == QueueView.selected ? Tokens.foam
+                                : row.current ? transparent
+                                : touch.has-hover ? Tokens.foam.transparentize(45%)
                                 : transparent;
+                            border-radius: Tokens.radius-sm;
+
+                            // What is picked is tinted, and carries a check as well.
+                            if index == QueueView.selected: Glyph {
+                                x: parent.width - Tokens.icon - Tokens.space-2;
+                                y: (parent.height - self.height) / 2;
+                                kind: "check";
+                                colour: Tokens.tide;
+                            }
                             // Where a dragged row would land.
                             border-width: root.dragged >= 0 && root.drag-target == index ? 1px : 0px;
-                            border-color: Palette.accent-background;
+                            border-color: Tokens.tide;
 
                             accessible-role: list-item;
                             accessible-label: row.title;
@@ -202,46 +283,61 @@ export component QueuePane inherits Rectangle {
                                 }
                             }
 
+                            // The entry that is playing has a dot before it.
+                            if row.current: Rectangle {
+                                x: 2px;
+                                y: (parent.height - self.height) / 2;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Tokens.glacier;
+                            }
+
                             // Columns of fixed shares, so that they line up
                             // from row to row whatever the texts are.
-                            property <length> shared: self.width - 24px - 60px - 24px;
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 12px;
-                                Text {
-                                    width: line.shared * 55%;
-                                    text: row.title;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    font-weight: row.current ? 600 : 400;
-                                    color: row.problem != "" ? Palette.foreground.transparentize(50%) : Palette.foreground;
-                                }
+                            property <length> shared: self.width - 44px - 60px - 24px;
+                            Arriving {
+                                place: root.staggered ? index : 0;
+                                moving: root.fresh;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 32px;
+                                    spacing: 12px;
+                                    BodyText {
+                                        width: line.shared * 55%;
+                                        text: row.title;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        font-weight: row.current ? 600 : 400;
+                                        color: row.problem != "" ? Tokens.ink-muted : Tokens.ink;
+                                    }
 
-                                Text {
-                                    width: line.shared * 45%;
-                                    text: row.problem != "" ? row.problem : row.subtitle;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    color: Palette.foreground.transparentize(40%);
-                                }
+                                    BodyText {
+                                        width: line.shared * 45%;
+                                        text: row.problem != "" ? row.problem : row.subtitle;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        color: Tokens.ink-muted;
+                                    }
 
-                                Text {
-                                    width: 60px;
-                                    text: row.duration;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: right;
+                                    DataText {
+                                        width: 60px;
+                                        text: row.duration;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                }
             }
 
-            // Everything known about the picked track.
+                        // Everything known about the picked track.
             if QueueView.details-open: Rectangle {
                 width: 300px;
-                background: Palette.alternate-background;
+                background: Tokens.surface-sunken;
                 accessible-role: AccessibleRole.list;
                 accessible-label: @tr("Track details");
                 VerticalLayout {
@@ -250,14 +346,14 @@ export component QueuePane inherits Rectangle {
                     alignment: start;
                     for detail in QueueView.details: HorizontalLayout {
                         spacing: 8px;
-                        Text {
+                        BodyText {
                             width: 100px;
                             text: QueueView.detail-name(detail.name);
-                            color: Palette.foreground.transparentize(40%);
+                            color: Tokens.ink-muted;
                             overflow: elide;
                         }
 
-                        Text {
+                        BodyText {
                             text: detail.value;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -266,7 +362,8 @@ export component QueuePane inherits Rectangle {
                             accessible-value: detail.value;
                         }
                     }
-                    if QueueView.subsongs > 1: ToolButton {
+                    if QueueView.subsongs > 1: Button {
+                        size: ControlSize.small;
                         label: @tr("Show every piece of this file in the queue");
                         text: @tr("Expand {} pieces", QueueView.subsongs);
                         clicked => {

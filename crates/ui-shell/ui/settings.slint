@@ -1,8 +1,9 @@
 // The settings the listener can change: where the sound goes, how it is
 // buffered, volume normalization, and how the player looks.
 
-import { ComboBox, Palette, Slider } from "std-widgets.slint";
-import { ToolButton } from "common.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, HeadingText, BodyText, CaptionText, DataText } from "tokens.slint";
+import { Button, ControlSize, Slider, Dropdown, Switch } from "controls.slint";
 
 // A folder the listener has named as holding their music.
 export struct MusicFolderRow {
@@ -72,285 +73,293 @@ export global SettingsView {
     callback set-replay-gain(int);
     callback set-level(float);
     callback set-theme(int);
+    // Whether the listener has asked for less motion.
+    in property <bool> less-motion;
+    callback set-less-motion(bool);
 }
 
 component Setting inherits HorizontalLayout {
     in property <string> name;
-    spacing: 12px;
+    spacing: Tokens.space-3;
     height: 40px;
 
-    Text {
+    BodyText {
         width: 200px;
         text: root.name;
         vertical-alignment: center;
         accessible-role: none;
+        accessible-label: "";
     }
 
     @children
 }
 
 export component SettingsPane inherits Rectangle {
-    VerticalLayout {
-        alignment: start;
-        padding: 12px;
-        spacing: 4px;
-        max-width: 720px;
+    // The settings scroll when the window is too low to hold them.
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding: Tokens.space-3;
+            spacing: Tokens.space-2;
+            max-width: 720px;
 
-        Text {
-            height: 32px;
-            text: @tr("Sound");
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-
-        Setting {
-            name: @tr("Output device");
-            ComboBox {
-                property <int> reported: SettingsView.device;
-                horizontal-stretch: 1;
-                accessible-label: @tr("Output device");
-                model: SettingsView.devices;
-                init => {
-                    self.current-index = SettingsView.device;
-                }
-                changed reported => {
-                    self.current-index = self.reported;
-                }
-                selected => {
-                    SettingsView.choose-device(self.current-index);
-                }
-            }
-
-            ToolButton {
-                label: @tr("Look for output devices again");
-                text: @tr("Refresh");
-                clicked => {
-                    SettingsView.refresh-devices();
-                }
-            }
-        }
-
-        // The buffer is set when the slider is let go: the device is opened
-        // again with it.
-        Setting {
-            name: @tr("Buffer length");
-            buffer := Slider {
-                property <int> reported: SettingsView.buffer-ms;
-                horizontal-stretch: 1;
-                accessible-label: @tr("Buffer length");
-                minimum: 50;
-                maximum: 500;
-                step: 10;
-                init => {
-                    self.value = SettingsView.buffer-ms;
-                }
-                changed reported => {
-                    self.value = self.reported;
-                }
-                released(value) => {
-                    SettingsView.set-buffer(Math.round(value / 10) * 10);
-                }
-            }
-
-            Text {
-                width: 80px;
-                text: @tr("{} ms", Math.round(buffer.value / 10) * 10);
+            HeadingText {
+                height: 32px;
+                text: @tr("Sound");
                 vertical-alignment: center;
-                accessible-role: none;
-            }
-        }
-
-        Setting {
-            name: @tr("Volume normalization");
-            ComboBox {
-                property <int> reported: SettingsView.replay-gain;
-                horizontal-stretch: 1;
-                accessible-label: @tr("Volume normalization");
-                model: [@tr("Off"), @tr("Each track equally loud"), @tr("Each album equally loud")];
-                init => {
-                    self.current-index = SettingsView.replay-gain;
-                }
-                changed reported => {
-                    self.current-index = self.reported;
-                }
-                selected => {
-                    SettingsView.set-replay-gain(self.current-index);
-                }
-            }
-        }
-
-        Text {
-            text: SettingsView.measuring-text();
-            wrap: word-wrap;
-            color: Palette.foreground.transparentize(40%);
-        }
-
-        Setting {
-            name: @tr("Level");
-            level := Slider {
-                property <float> reported: SettingsView.level;
-                horizontal-stretch: 1;
-                accessible-label: @tr("Level");
-                enabled: SettingsView.replay-gain != 0;
-                minimum: -24;
-                maximum: -8;
-                step: 0.5;
-                init => {
-                    self.value = SettingsView.level;
-                }
-                changed reported => {
-                    self.value = self.reported;
-                }
-                changed(value) => {
-                    SettingsView.set-level(Math.round(value * 2) / 2);
-                }
             }
 
-            Text {
-                width: 80px;
-                text: @tr("{} LUFS", Math.round(level.value * 2) / 2);
-                vertical-alignment: center;
-                accessible-role: none;
-            }
-        }
-
-        Text {
-            height: 40px;
-            text: @tr("Music folders");
-            font-weight: 600;
-            vertical-alignment: bottom;
-        }
-
-        Text {
-            text: @tr("The folders your music is in. What is in them is shown in the library. No file in them is ever changed.");
-            wrap: word-wrap;
-            color: Palette.foreground.transparentize(40%);
-            accessible-role: none;
-        }
-
-        for folder[index] in SettingsView.music-folders: VerticalLayout {
-            spacing: 2px;
-            HorizontalLayout {
-                spacing: 12px;
-                height: 40px;
-                VerticalLayout {
-                    alignment: center;
+            Setting {
+                name: @tr("Output device");
+                Dropdown {
                     horizontal-stretch: 1;
-                    Text {
-                        text: folder.path;
-                        overflow: elide;
-                        accessible-role: text;
-                        accessible-label: @tr("Music folder");
-                        accessible-value: self.text;
-                    }
-
-                    Text {
-                        text: SettingsView.folder-status(folder);
-                        overflow: elide;
-                        font-size: 11px;
-                        color: Palette.foreground.transparentize(40%);
-                        accessible-role: text;
-                        accessible-label: @tr("Music folder status");
-                        accessible-value: self.text;
+                    label: @tr("Output device");
+                    choices: SettingsView.devices;
+                    current: SettingsView.device;
+                    picked(index) => {
+                        SettingsView.choose-device(index);
                     }
                 }
 
-                ToolButton {
-                    label: @tr("Remove music folder");
-                    text: @tr("Remove");
-                    enabled: SettingsView.removing != index;
+                Button {
+
+                    label: @tr("Look for output devices again");
+                    text: @tr("Refresh");
                     clicked => {
-                        SettingsView.removing = index;
+                        SettingsView.refresh-devices();
                     }
                 }
             }
 
-            if SettingsView.removing == index: HorizontalLayout {
-                spacing: 12px;
-                height: 40px;
-                Text {
-                    text: @tr("Its tracks leave the library. No file is touched.");
-                    vertical-alignment: center;
-                    wrap: word-wrap;
+            // The buffer is set when the slider is let go: the device is opened
+            // again with it.
+            Setting {
+                name: @tr("Buffer length");
+                buffer := Slider {
                     horizontal-stretch: 1;
+                    label: @tr("Buffer length");
+                    value-text: @tr("{} ms", Math.round(self.shown / 10) * 10);
+                    value: SettingsView.buffer-ms;
+                    minimum: 50;
+                    maximum: 500;
+                    step: 10;
+                    moved(value) => {
+                        SettingsView.set-buffer(Math.round(value / 10) * 10);
+                    }
+                }
+
+                DataText {
+                    width: 80px;
+                    text: buffer.value-text;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                    accessible-label: "";
+                }
+            }
+
+            Setting {
+                name: @tr("Volume normalization");
+                Dropdown {
+                    horizontal-stretch: 1;
+                    label: @tr("Volume normalization");
+                    choices: [@tr("Off"), @tr("Each track equally loud"), @tr("Each album equally loud")];
+                    current: SettingsView.replay-gain;
+                    picked(index) => {
+                        SettingsView.set-replay-gain(index);
+                    }
+                }
+            }
+
+            BodyText {
+                text: SettingsView.measuring-text();
+                wrap: word-wrap;
+                color: Tokens.ink-muted;
+            }
+
+            Setting {
+                name: @tr("Level");
+                level := Slider {
+                    horizontal-stretch: 1;
+                    label: @tr("Level");
+                    value-text: @tr("{} LUFS", Math.round(self.shown * 2) / 2);
+                    enabled: SettingsView.replay-gain != 0;
+                    value: SettingsView.level;
+                    minimum: -24;
+                    maximum: -8;
+                    step: 0.5;
+                    live: true;
+                    moved(value) => {
+                        SettingsView.set-level(Math.round(value * 2) / 2);
+                    }
+                }
+
+                DataText {
+                    width: 80px;
+                    text: level.value-text;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                    accessible-label: "";
+                }
+            }
+
+            HeadingText {
+                height: 40px;
+                text: @tr("Music folders");
+                vertical-alignment: bottom;
+            }
+
+            BodyText {
+                text: @tr("The folders your music is in. What is in them is shown in the library. No file in them is ever changed.");
+                wrap: word-wrap;
+                color: Tokens.ink-muted;
+                accessible-role: none;
+                accessible-label: "";
+            }
+
+            for folder[index] in SettingsView.music-folders: VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: Tokens.space-3;
+                    height: 40px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        BodyText {
+                            text: folder.path;
+                            overflow: elide;
+                            accessible-role: text;
+                            accessible-label: @tr("Music folder");
+                            accessible-value: self.text;
+                        }
+
+                        CaptionText {
+                            text: SettingsView.folder-status(folder);
+                            overflow: elide;
+                            color: Tokens.ink-muted;
+                            accessible-role: text;
+                            accessible-label: @tr("Music folder status");
+                            accessible-value: self.text;
+                        }
+                    }
+
+                    Button {
+
+                        size: ControlSize.small;
+                        label: @tr("Remove music folder");
+                        text: @tr("Remove");
+                        enabled: SettingsView.removing != index;
+                        clicked => {
+                            SettingsView.removing = index;
+                        }
+                    }
+                }
+
+                if SettingsView.removing == index: HorizontalLayout {
+                    spacing: Tokens.space-3;
+                    height: 40px;
+                    BodyText {
+                        text: @tr("Its tracks leave the library. No file is touched.");
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                        accessible-label: @tr("Removing a music folder");
+                        accessible-value: self.text;
+                    }
+
+                    Button {
+
+                        size: ControlSize.small;
+                        label: @tr("Remove from the library");
+                        text: @tr("Remove from the library");
+                        clicked => {
+                            SettingsView.removing = -1;
+                            SettingsView.remove-music-folder(index);
+                        }
+                    }
+
+                    Button {
+
+                        size: ControlSize.small;
+                        label: @tr("Keep music folder");
+                        text: @tr("Keep");
+                        clicked => {
+                            SettingsView.removing = -1;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Tokens.space-3;
+                height: 40px;
+                Button {
+                    size: ControlSize.small;
+                    label: @tr("Add music folder");
+                    text: @tr("Add a folder…");
+                    clicked => {
+                        SettingsView.add-music-folder();
+                    }
+                }
+
+                Button {
+
+                    size: ControlSize.small;
+                    label: @tr("Scan music folders");
+                    text: @tr("Scan again");
+                    enabled: SettingsView.music-folders.length > 0;
+                    clicked => {
+                        SettingsView.scan-music-folders();
+                    }
+                }
+
+                BodyText {
+                    text: SettingsView.scan-text();
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    color: Tokens.ink-muted;
                     accessible-role: text;
-                    accessible-label: @tr("Removing a music folder");
+                    accessible-label: @tr("Scan of the music folders");
                     accessible-value: self.text;
                 }
+            }
 
-                ToolButton {
-                    label: @tr("Remove from the library");
-                    text: @tr("Remove from the library");
-                    clicked => {
-                        SettingsView.removing = -1;
-                        SettingsView.remove-music-folder(index);
+            HeadingText {
+                height: 40px;
+                text: @tr("Appearance");
+                vertical-alignment: bottom;
+            }
+
+            Setting {
+                name: @tr("Colours");
+                Dropdown {
+                    horizontal-stretch: 1;
+                    label: @tr("Colours");
+                    choices: [@tr("As the system has them"), @tr("Dark"), @tr("Light")];
+                    current: SettingsView.theme;
+                    picked(index) => {
+                        SettingsView.set-theme(index);
                     }
                 }
+            }
 
-                ToolButton {
-                    label: @tr("Keep music folder");
-                    text: @tr("Keep");
-                    clicked => {
-                        SettingsView.removing = -1;
+            // With it on, nothing in the window moves: every change is
+            // there at once, and progress does not loop.
+            Setting {
+                name: @tr("Reduce motion");
+                HorizontalLayout {
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            label: @tr("Reduce motion");
+                            on: SettingsView.less-motion;
+                            flipped(on) => {
+                                SettingsView.set-less-motion(on);
+                            }
+                        }
                     }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 12px;
-            height: 40px;
-            ToolButton {
-                label: @tr("Add music folder");
-                text: @tr("Add a folder…");
-                clicked => {
-                    SettingsView.add-music-folder();
-                }
-            }
-
-            ToolButton {
-                label: @tr("Scan music folders");
-                text: @tr("Scan again");
-                enabled: SettingsView.music-folders.length > 0;
-                clicked => {
-                    SettingsView.scan-music-folders();
-                }
-            }
-
-            Text {
-                text: SettingsView.scan-text();
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-                color: Palette.foreground.transparentize(40%);
-                accessible-role: text;
-                accessible-label: @tr("Scan of the music folders");
-                accessible-value: self.text;
-            }
-        }
-
-        Text {
-            height: 40px;
-            text: @tr("Appearance");
-            font-weight: 600;
-            vertical-alignment: bottom;
-        }
-
-        Setting {
-            name: @tr("Colours");
-            ComboBox {
-                property <int> reported: SettingsView.theme;
-                horizontal-stretch: 1;
-                accessible-label: @tr("Colours");
-                model: [@tr("As the system has them"), @tr("Dark"), @tr("Light")];
-                init => {
-                    self.current-index = SettingsView.theme;
-                }
-                changed reported => {
-                    self.current-index = self.reported;
-                }
-                selected => {
-                    SettingsView.set-theme(self.current-index);
                 }
             }
         }

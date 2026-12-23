@@ -1,8 +1,10 @@
 // Files: a folder at a time, its folders and the files in it that can be
 // played.
 
-import { ListView, Palette } from "std-widgets.slint";
-import { FileRow, ToolButton } from "common.slint";
+import { ListView } from "std-widgets.slint";
+import { FileRow } from "common.slint";
+import { Tokens, BodyText } from "tokens.slint";
+import { Button, ControlSize, Glyph, Arriving } from "controls.slint";
 
 export global FilesView {
     // The folder shown.
@@ -26,11 +28,34 @@ export global FilesView {
 }
 
 export component FilesPane inherits Rectangle {
+    // The rows of a list that is new arrive one after another: for a
+    // moment after the pane is shown or the list is filled. A row added
+    // to a list that has rows arrives alone, at once.
+    property <bool> fresh: true;
+    property <bool> staggered: true;
+    property <int> seen;
+    property <int> count: FilesView.rows.length;
+    changed count => {
+        self.staggered = self.seen == 0;
+        self.seen = self.count;
+        self.fresh = true;
+        settle.restart();
+    }
+    settle := Timer {
+        interval: Tokens.arrival;
+        running: true;
+        triggered => {
+            root.fresh = false;
+            self.running = false;
+        }
+    }
+
     VerticalLayout {
         HorizontalLayout {
-            padding: 6px;
-            spacing: 4px;
-            ToolButton {
+            padding: Tokens.space-2;
+            spacing: Tokens.space-2;
+            Button {
+                size: ControlSize.small;
                 label: @tr("Parent folder");
                 text: @tr("Up");
                 clicked => {
@@ -38,7 +63,7 @@ export component FilesPane inherits Rectangle {
                 }
             }
 
-            Text {
+            BodyText {
                 text: FilesView.folder;
                 vertical-alignment: center;
                 overflow: elide;
@@ -48,7 +73,9 @@ export component FilesPane inherits Rectangle {
                 accessible-value: self.text;
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Choose folder");
                 text: @tr("Choose folder…");
                 clicked => {
@@ -56,7 +83,9 @@ export component FilesPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Open files");
                 text: @tr("Open files…");
                 clicked => {
@@ -64,7 +93,9 @@ export component FilesPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Refresh");
                 text: @tr("Refresh");
                 clicked => {
@@ -74,11 +105,12 @@ export component FilesPane inherits Rectangle {
         }
 
         HorizontalLayout {
-            padding-left: 6px;
-            padding-bottom: 6px;
-            spacing: 4px;
+            padding-left: Tokens.space-2;
+            padding-bottom: Tokens.space-2;
+            spacing: Tokens.space-2;
             alignment: start;
-            ToolButton {
+            Button {
+                size: ControlSize.small;
                 label: @tr("Add to queue");
                 text: @tr("Add to queue");
                 enabled: FilesView.selected >= 0;
@@ -87,7 +119,9 @@ export component FilesPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Play now");
                 text: @tr("Play now");
                 enabled: FilesView.selected >= 0;
@@ -96,7 +130,9 @@ export component FilesPane inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Play next");
                 text: @tr("Play next");
                 enabled: FilesView.selected >= 0;
@@ -108,21 +144,32 @@ export component FilesPane inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            if FilesView.problem != "": Text {
+            if FilesView.problem != "": BodyText {
                 text: FilesView.problem;
-                color: Palette.foreground.transparentize(40%);
+                color: Tokens.ink-muted;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
 
             ListView {
+
+                horizontal-scrollbar-policy: always-off;
                 accessible-role: list;
                 accessible-label: @tr("Files");
                 for row[index] in FilesView.rows: Rectangle {
                     height: 30px;
-                    background: index == FilesView.selected ? Palette.accent-background.transparentize(55%)
-                        : touch.has-hover ? Palette.control-background
+                    background: index == FilesView.selected ? Tokens.foam
+                        : touch.has-hover ? Tokens.foam.transparentize(45%)
                         : transparent;
+                    border-radius: Tokens.radius-sm;
+
+                    // What is picked is tinted, and carries a check as well.
+                    if index == FilesView.selected: Glyph {
+                        x: parent.width - Tokens.icon - Tokens.space-2;
+                        y: (parent.height - self.height) / 2;
+                        kind: "check";
+                        colour: Tokens.tide;
+                    }
 
                     accessible-role: list-item;
                     accessible-label: row.name;
@@ -150,23 +197,31 @@ export component FilesPane inherits Rectangle {
                         }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 8px;
-                        Text {
-                            width: 16px;
-                            text: row.is-folder ? "▸" : "";
-                            vertical-alignment: center;
-                            color: Palette.foreground.transparentize(40%);
-                        }
+                    Arriving {
+                        place: root.staggered ? index : 0;
+                        moving: root.fresh;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 32px;
+                            spacing: 8px;
+                            // A folder has a symbol before its name; a file
+                            // has the room for one.
+                            VerticalLayout {
+                                width: Tokens.icon;
+                                alignment: center;
+                                if row.is-folder: Glyph {
+                                    kind: "folder";
+                                    colour: Tokens.ink-muted;
+                                }
+                            }
 
-                        Text {
-                            text: row.name;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            font-weight: row.is-folder ? 600 : 400;
+                            BodyText {
+                                text: row.name;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                font-weight: row.is-folder ? 600 : 400;
+                            }
                         }
                     }
                 }

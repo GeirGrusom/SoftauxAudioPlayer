@@ -827,6 +827,7 @@ fn with_settings(folders: Vec<MusicFolder>) -> Rig {
         ..State::default()
     });
     open(&rig, "settings");
+    rig.make_tall();
     rig.commands.borrow_mut().clear();
     rig
 }

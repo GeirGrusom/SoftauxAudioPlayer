@@ -1,8 +1,9 @@
 // A parameter panel, built from what a plugin's manifest declares. The same
 // panel serves an effect in the chain, the visualizer and a decoder.
 
-import { ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
-import { ToolButton, ValueBar } from "common.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Tokens, BodyText, BodyStrongText } from "tokens.slint";
+import { Button, ControlSize, Slider, Switch, TextField, Dropdown } from "controls.slint";
 
 export enum ControlType { heading, number, toggle, choice }
 
@@ -50,72 +51,25 @@ export global Panel {
     callback delete-preset(int);
 }
 
-// A switch that shows the value it is given and reports when it is flipped.
-component Toggle inherits Rectangle {
-    in property <bool> on;
-    in property <string> label;
-    callback flipped(bool);
-
-    width: 40px;
-    height: 20px;
-    border-radius: 10px;
-    background: on ? Palette.accent-background : Palette.border;
-    border-width: scope.has-focus ? 1px : 0px;
-    border-color: Palette.foreground;
-
-    accessible-role: switch;
-    accessible-label: label;
-    accessible-checkable: true;
-    accessible-checked: on;
-    accessible-action-default => {
-        root.flipped(!on);
-    }
-
-    scope := FocusScope {
-        key-pressed(event) => {
-            if event.text == " " || event.text == "\n" {
-                root.flipped(!on);
-                return accept;
-            }
-            return reject;
-        }
-    }
-
-    TouchArea {
-        clicked => {
-            root.flipped(!on);
-        }
-    }
-
-    Rectangle {
-        x: on ? parent.width - self.width - 3px : 3px;
-        y: 3px;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: Palette.background;
-    }
-}
-
 export component ParamPanel inherits Rectangle {
-    background: Palette.alternate-background;
+    background: Tokens.surface-sunken;
+    border-radius: Tokens.radius-md;
 
-    if Panel.title == "": Text {
+    if Panel.title == "": BodyText {
         text: @tr("Pick a plugin to see its settings.");
-        color: Palette.foreground.transparentize(40%);
+        color: Tokens.ink-muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 
     if Panel.title != "": VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+        padding: Tokens.space-3;
+        spacing: Tokens.space-2;
 
         HorizontalLayout {
-            spacing: 6px;
-            Text {
+            spacing: Tokens.space-2;
+            BodyStrongText {
                 text: Panel.title;
-                font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
@@ -124,7 +78,9 @@ export component ParamPanel inherits Rectangle {
                 accessible-value: self.text;
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Reset all settings");
                 text: @tr("Reset all");
                 clicked => {
@@ -133,9 +89,9 @@ export component ParamPanel inherits Rectangle {
             }
         }
 
-        if Panel.applies-later: Text {
+        if Panel.applies-later: BodyText {
             text: @tr("Changes are heard from the next file that is opened.");
-            color: Palette.foreground.transparentize(40%);
+            color: Tokens.ink-muted;
             wrap: word-wrap;
             accessible-role: text;
             accessible-label: @tr("When changes apply");
@@ -145,34 +101,34 @@ export component ParamPanel inherits Rectangle {
         ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
-                spacing: 8px;
+                spacing: Tokens.space-2;
                 alignment: start;
                 for control in Panel.controls: VerticalLayout {
-                    if control.type == ControlType.heading: Text {
+                    if control.type == ControlType.heading: BodyStrongText {
                         text: control.name;
-                        font-weight: 600;
-                        color: Palette.foreground.transparentize(30%);
+                        color: Tokens.ink-muted;
                         accessible-role: text;
                         accessible-label: control.name;
                     }
                     if control.type != ControlType.heading: HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Tokens.space-2;
                         // The name is read out with the control itself.
-                        Text {
+                        BodyText {
                             width: 120px;
                             text: control.name;
                             vertical-alignment: center;
                             overflow: elide;
                             accessible-role: none;
+                            accessible-label: "";
                         }
 
                         if control.type == ControlType.number: HorizontalLayout {
                             horizontal-stretch: 1;
-                            spacing: 8px;
+                            spacing: Tokens.space-2;
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
-                                ValueBar {
+                                Slider {
                                     label: control.name;
                                     value-text: control.unit == "" ? control.text : control.text + " " + control.unit;
                                     value: control.position;
@@ -188,10 +144,10 @@ export component ParamPanel inherits Rectangle {
                             // The value, to read and to type. It shows what
                             // came back, which may have been brought into
                             // the range.
-                            field := LineEdit {
+                            field := TextField {
                                 width: 80px;
                                 property <string> reported: control.text;
-                                accessible-label: @tr("{} value", control.name);
+                                label: @tr("{} value", control.name);
                                 init => {
                                     self.text = control.text;
                                 }
@@ -203,12 +159,12 @@ export component ParamPanel inherits Rectangle {
                                 }
                             }
 
-                            Text {
+                            BodyText {
                                 width: 40px;
                                 text: control.unit;
                                 vertical-alignment: center;
                                 overflow: elide;
-                                color: Palette.foreground.transparentize(40%);
+                                color: Tokens.ink-muted;
                             }
                         }
                         if control.type == ControlType.toggle: HorizontalLayout {
@@ -216,7 +172,7 @@ export component ParamPanel inherits Rectangle {
                             alignment: start;
                             VerticalLayout {
                                 alignment: center;
-                                Toggle {
+                                Switch {
                                     label: control.name;
                                     on: control.index == 1;
                                     flipped(on) => {
@@ -228,25 +184,21 @@ export component ParamPanel inherits Rectangle {
                         if control.type == ControlType.choice: HorizontalLayout {
                             horizontal-stretch: 1;
                             alignment: start;
-                            ComboBox {
-                                property <int> reported: control.index;
-                                accessible-label: control.name;
-                                model: control.choices;
-                                init => {
-                                    self.current-index = control.index;
-                                }
-                                changed reported => {
-                                    self.current-index = self.reported;
-                                }
-                                selected => {
-                                    Panel.chosen(control.param, self.current-index);
+                            Dropdown {
+                                min-width: 200px;
+                                label: control.name;
+                                choices: control.choices;
+                                current: control.index;
+                                picked(index) => {
+                                    Panel.chosen(control.param, index);
                                 }
                             }
                         }
 
                         VerticalLayout {
                             alignment: center;
-                            ToolButton {
+                            Button {
+                                size: ControlSize.small;
                                 label: @tr("Reset {}", control.name);
                                 text: @tr("Reset");
                                 enabled: !control.is-default;
@@ -262,14 +214,15 @@ export component ParamPanel inherits Rectangle {
 
         // Presets: the listener's own and the ones that came with the plugin.
         HorizontalLayout {
-            spacing: 6px;
-            preset-name := LineEdit {
-                placeholder-text: @tr("Preset name");
+            spacing: Tokens.space-2;
+            preset-name := TextField {
+                placeholder: @tr("Preset name");
                 horizontal-stretch: 1;
-                accessible-label: @tr("Preset name");
+                label: @tr("Preset name");
             }
 
-            ToolButton {
+            Button {
+
                 label: @tr("Save preset");
                 text: @tr("Save preset");
                 enabled: preset-name.text != "";
@@ -280,15 +233,17 @@ export component ParamPanel inherits Rectangle {
         }
 
         for preset[index] in Panel.presets: HorizontalLayout {
-            spacing: 6px;
-            Text {
+            spacing: Tokens.space-2;
+            BodyText {
                 text: preset.name;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Apply preset {}", preset.name);
                 text: @tr("Apply");
                 clicked => {
@@ -296,7 +251,9 @@ export component ParamPanel inherits Rectangle {
                 }
             }
 
-            ToolButton {
+            Button {
+
+                size: ControlSize.small;
                 label: @tr("Delete preset {}", preset.name);
                 text: @tr("Delete");
                 enabled: !preset.shipped;

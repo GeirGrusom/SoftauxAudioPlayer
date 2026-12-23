@@ -6,7 +6,8 @@
 //! | `plugin.wasm` | Yes | The WebAssembly component |
 //! | `presets/` | No | Named parameter sets |
 //! | `assets/` | No | Read-only data the plugin can request by name |
-//! | `LICENSE` | No | Shown in the plugin details view |
+//! | `LICENSE` | No | The plugin's own licence, shown in the plugin details view |
+//! | `CREDITS.toml` | No | The works of others the plugin contains |
 //!
 //! A package is untrusted input. Sizes are checked against limits before an
 //! entry is decompressed and again while it is, so an archive that understates
@@ -17,6 +18,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use zip::ZipArchive;
 
+use crate::credits::{self, CREDITS, CreditsError, Work};
 use crate::manifest::{Manifest, ManifestError};
 
 /// The file name extension of a plugin package.
@@ -42,6 +44,7 @@ pub struct PackageLimits {
     /// One entry under `presets/`.
     pub preset: u64,
     pub license: u64,
+    pub credits: u64,
     /// Number of entries in the archive.
     pub entries: usize,
 }
@@ -57,6 +60,7 @@ impl Default for PackageLimits {
             assets_total: 512 * MIB,
             preset: 64 * 1024,
             license: MIB,
+            credits: MIB,
             entries: 4096,
         }
     }
@@ -78,7 +82,10 @@ pub struct Package {
     pub assets: Vec<Asset>,
     /// Names of the entries under `presets/`.
     pub presets: Vec<String>,
+    /// The plugin's own licence: the text of `LICENSE`.
     pub license: Option<String>,
+    /// The works of others it contains: what `CREDITS.toml` lists.
+    pub works: Vec<Work>,
 }
 
 /// Why a package could not be read.
@@ -102,6 +109,8 @@ pub enum PackageError {
     Read(String),
     #[error(transparent)]
     Manifest(#[from] ManifestError),
+    #[error(transparent)]
+    Credits(#[from] CreditsError),
 }
 
 fn too_large(what: &str, size: u64, limit: u64) -> PackageError {
@@ -165,6 +174,7 @@ pub fn read_package(
     let mut manifest = None;
     let mut component = None;
     let mut license = None;
+    let mut works = Vec::new();
     let mut assets = Vec::new();
     let mut presets = Vec::new();
     let mut assets_total = 0u64;
@@ -205,6 +215,11 @@ pub fn read_package(
                 read_entry(entry, declared, LICENSE, limits.license)?,
                 LICENSE,
             )?);
+        } else if name == CREDITS {
+            works = credits::parse(&text(
+                read_entry(entry, declared, CREDITS, limits.credits)?,
+                CREDITS,
+            )?)?;
         } else if let Some(preset) = name.strip_prefix(PRESETS) {
             if declared > limits.preset {
                 return Err(too_large(&name, declared, limits.preset));
@@ -239,6 +254,7 @@ pub fn read_package(
         assets,
         presets,
         license,
+        works,
     })
 }
 
@@ -363,6 +379,83 @@ mod tests {
         assert_eq!(
             read(&bytes).unwrap().license.as_deref(),
             Some("Do as you like.")
+        );
+    }
+
+    const ONE_WORK: &[u8] = b"[[work]]\nname = \"opuscule\"\nlicence = \"MPL-2.0\"";
+
+    // nornheim: SOFT-148/AC5
+    #[test]
+    fn works_of_the_credits_file_are_returned() {
+        let bytes = gain_with(&[("CREDITS.toml", ONE_WORK)]);
+
+        assert_eq!(
+            read(&bytes).unwrap().works,
+            [Work {
+                name: "opuscule".into(),
+                licence: "MPL-2.0".into(),
+                ..Work::default()
+            }]
+        );
+    }
+
+    // nornheim: SOFT-148/AC6
+    #[test]
+    fn package_without_a_credits_file_has_no_works() {
+        assert_eq!(read(Fixture::Gain.package()).unwrap().works, []);
+    }
+
+    // nornheim: SOFT-148/AC7
+    #[test]
+    fn package_with_a_licence_and_credits_gives_the_licence_and_the_works() {
+        let bytes = gain_with(&[("LICENSE", b"Do as you like."), ("CREDITS.toml", ONE_WORK)]);
+
+        let package = read(&bytes).unwrap();
+
+        assert_eq!(
+            (
+                package.license.as_deref(),
+                package
+                    .works
+                    .iter()
+                    .map(|work| work.name.as_str())
+                    .collect::<Vec<_>>()
+            ),
+            (Some("Do as you like."), vec!["opuscule"])
+        );
+    }
+
+    // nornheim: SOFT-148/AC8
+    #[test]
+    fn credits_file_over_its_limit_is_rejected_naming_the_file_size_and_limit() {
+        let limits = PackageLimits {
+            credits: 16,
+            ..PackageLimits::default()
+        };
+        let bytes = gain_with(&[("CREDITS.toml", ONE_WORK)]);
+
+        assert_eq!(
+            read_package(Cursor::new(bytes), &limits),
+            Err(PackageError::TooLarge {
+                what: "CREDITS.toml".into(),
+                size: ONE_WORK.len() as u64,
+                limit: 16,
+            })
+        );
+    }
+
+    // nornheim: SOFT-148/AC8
+    #[test]
+    fn credits_file_that_is_not_valid_is_rejected_with_the_credits_error() {
+        let bytes = gain_with(&[("CREDITS.toml", b"[[work]]\nname = \"opuscule\"")]);
+
+        assert!(
+            matches!(
+                read(&bytes),
+                Err(PackageError::Credits(CreditsError::Syntax(ref message))) if message.contains("licence")
+            ),
+            "{:?}",
+            read(&bytes)
         );
     }
 

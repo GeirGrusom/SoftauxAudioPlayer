@@ -1,0 +1,563 @@
+// The controls page: every control the player draws, in every state, and
+// the tokens they are drawn from. It is for judging the look by eye, and is
+// opened with the player's `--controls-page` option.
+
+import { Tokens, TitleText, HeadingText, BodyText, BodyStrongText, LabelText, CaptionText, DataText, DataStrongText } from "tokens.slint";
+import { Button, ButtonKind, ControlSize, SurfacePanel, Slider, Checkbox, Switch, Row, StatusKind, StatusLine, Progress, TextField, Dropdown, Glyph } from "controls.slint";
+
+// A colour of the tokens, with its name.
+component Swatch inherits VerticalLayout {
+    in property <string> name;
+    in property <color> colour;
+    spacing: Tokens.space-1;
+    Rectangle {
+        width: 88px;
+        height: 32px;
+        border-radius: Tokens.radius-sm;
+        border-width: 1px;
+        border-color: Tokens.line-strong;
+        background: colour;
+    }
+
+    CaptionText {
+        text: name;
+    }
+}
+
+component SwatchRow inherits HorizontalLayout {
+    spacing: Tokens.space-3;
+    alignment: start;
+}
+
+// A type style, with its name beside it.
+component Specimen inherits HorizontalLayout {
+    in property <string> name;
+    spacing: Tokens.space-4;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        width: 96px;
+        CaptionText {
+            text: name;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+export component ControlsPage inherits Rectangle {
+    background: Tokens.abyss;
+
+    // How often the buttons of the page have been pressed.
+    property <int> presses;
+    // What the page's controls are set to.
+    property <bool> shuffle: true;
+    property <float> level: 0.6;
+    property <bool> gapless: true;
+    property <bool> normalize;
+    property <int> picked: 1;
+    property <[string]> symbols: ["check", "close", "plus", "down", "folder", "play", "pause", "stop", "next", "previous", "shuffle", "repeat", "repeat-once", "repeat-off", "volume", "volume-off"];
+    property <int> mode: 1;
+    property <[string]> modes: [@tr("Off"), @tr("Per track"), @tr("Per album"), @tr("Quiet hours"), @tr("Speech"), @tr("Loud"), @tr("Reference"), @tr("Night"), @tr("Car"), @tr("Headphones")];
+    property <string> typed: "Kind of Blue";
+
+    VerticalLayout {
+        padding: Tokens.space-5;
+        spacing: Tokens.space-5;
+
+        HorizontalLayout {
+            spacing: Tokens.space-4;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                TitleText {
+                    text: @tr("Controls");
+                }
+            }
+
+            Button {
+                horizontal-stretch: 0;
+                text: Tokens.ice ? @tr("Use the deep theme") : @tr("Use the ice theme");
+                clicked => {
+                    Tokens.ice = !Tokens.ice;
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-height: panels.preferred-height + Tokens.space-5;
+            content-width: max(self.width, panels.preferred-width);
+            panels := HorizontalLayout {
+                spacing: Tokens.space-5;
+                width: max(parent.width, self.preferred-width);
+                height: self.preferred-height;
+
+                SurfacePanel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        spacing: Tokens.space-4;
+                        alignment: start;
+
+                        HeadingText {
+                            text: @tr("Buttons");
+                        }
+
+                        LabelText {
+                            label: @tr("Plain, primary, danger");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Add files");
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+
+                            Button {
+                                text: @tr("Play queue");
+                                kind: ButtonKind.primary;
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+
+                            Button {
+                                text: @tr("Remove plugin");
+                                kind: ButtonKind.danger;
+                                clicked => {
+                                    root.presses += 1;
+                                }
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Switched off");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Add files");
+                                enabled: false;
+                            }
+
+                            Button {
+                                text: @tr("Play queue");
+                                kind: ButtonKind.primary;
+                                enabled: false;
+                            }
+
+                            Button {
+                                text: @tr("Remove plugin");
+                                kind: ButtonKind.danger;
+                                enabled: false;
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Small, medium, large");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                text: @tr("Scan folder");
+                                size: ControlSize.small;
+                            }
+
+                            Button {
+                                text: @tr("Scan folder");
+                            }
+
+                            Button {
+                                text: @tr("Scan folder");
+                                size: ControlSize.large;
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("With a symbol, and one that stays down");
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Button {
+                                icon: "previous";
+                                label: @tr("Play previous track");
+                                size: ControlSize.small;
+                            }
+
+                            Button {
+                                icon: "play";
+                                label: @tr("Play track");
+                                kind: ButtonKind.primary;
+                            }
+
+                            Button {
+                                icon: "next";
+                                label: @tr("Play next track");
+                                size: ControlSize.small;
+                            }
+
+                            Button {
+                                icon: "plus";
+                                text: @tr("Add folder");
+                            }
+
+                            Button {
+                                text: @tr("Shuffle");
+                                label: @tr("Shuffle queue");
+                                checked: root.shuffle;
+                                clicked => {
+                                    root.shuffle = !root.shuffle;
+                                }
+                            }
+                        }
+
+                        DataText {
+                            text: @tr("Pressed {} times", root.presses);
+                        }
+
+                        HeadingText {
+                            text: @tr("Text fields");
+                        }
+
+                        TextField {
+                            width: 280px;
+                            label: @tr("Album title");
+                            text <=> root.typed;
+                        }
+
+                        TextField {
+                            width: 280px;
+                            label: @tr("Search library");
+                            placeholder: @tr("Search the library");
+                        }
+
+                        TextField {
+                            width: 280px;
+                            label: @tr("Playlist name");
+                            text: "Late night";
+                            enabled: false;
+                        }
+
+                        DataText {
+                            text: @tr("Typed: {}", root.typed);
+                        }
+                    }
+                }
+
+                SurfacePanel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        spacing: Tokens.space-4;
+                        alignment: start;
+
+                        HeadingText {
+                            text: @tr("Values");
+                        }
+
+                        LabelText {
+                            label: @tr("Slider");
+                        }
+
+                        Slider {
+                            label: @tr("Level");
+                            value: root.level;
+                            value-text: @tr("{} %", round(root.level * 100));
+                            moved(value) => {
+                                root.level = value;
+                            }
+                        }
+
+                        Slider {
+                            label: @tr("Tempo");
+                            value: 0.3;
+                            value-text: @tr("30 %");
+                            enabled: false;
+                        }
+
+                        DataText {
+                            text: @tr("Level {} %", round(root.level * 100));
+                        }
+
+                        LabelText {
+                            label: @tr("Checkbox and switch");
+                        }
+
+                        Checkbox {
+                            text: @tr("Play without gaps");
+                            checked: root.gapless;
+                            toggled(on) => {
+                                root.gapless = on;
+                            }
+                        }
+
+                        Checkbox {
+                            text: @tr("Watch music folders");
+                            checked: true;
+                            enabled: false;
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Dropdown {
+                                width: 200px;
+                                label: @tr("Normalization");
+                                choices: root.modes;
+                                current: root.mode;
+                                picked(index) => {
+                                    root.mode = index;
+                                }
+                            }
+
+                            Dropdown {
+                                width: 200px;
+                                label: @tr("Normalization, switched off");
+                                choices: root.modes;
+                                current: root.mode;
+                                enabled: false;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            Switch {
+                                label: @tr("Normalize volume");
+                                on: root.normalize;
+                                flipped(on) => {
+                                    root.normalize = on;
+                                }
+                            }
+
+                            BodyText {
+                                text: root.normalize ? @tr("Volume is normalized") : @tr("Volume is as recorded");
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        LabelText {
+                            label: @tr("Progress");
+                        }
+
+                        Progress {
+                            label: @tr("Scanning music folders");
+                            done: root.level;
+                        }
+
+                        Progress {
+                            label: @tr("Scan finished");
+                            done: 1;
+                            running: false;
+                        }
+
+                        Progress {
+                            label: @tr("Looking for plugins");
+                            unknown: true;
+                        }
+
+                        HeadingText {
+                            text: @tr("Rows");
+                        }
+
+                        VerticalLayout {
+                            spacing: Tokens.space-1;
+                            for track[index] in [
+                                { title: "So What", length: "09:22" },
+                                { title: "Freddie Freeloader", length: "09:46" },
+                                { title: "Blue in Green", length: "05:37" },
+                            ]: Row {
+                                label: track.title;
+                                selected: index == root.picked;
+                                clicked => {
+                                    root.picked = index;
+                                }
+                                if index == root.picked: BodyStrongText {
+                                    text: track.title;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    accessible-role: none;
+                                    accessible-label: "";
+                                }
+                                if index != root.picked: BodyText {
+                                    text: track.title;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    accessible-role: none;
+                                    accessible-label: "";
+                                }
+                                DataText {
+                                    text: track.length;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                    accessible-label: "";
+                                }
+                            }
+                        }
+
+                        HeadingText {
+                            text: @tr("States");
+                        }
+
+                        StatusLine {
+                            kind: StatusKind.good;
+                            word: @tr("Running");
+                            text: @tr("FLAC decoder 2.0.0");
+                        }
+
+                        StatusLine {
+                            kind: StatusKind.attention;
+                            word: @tr("Slow");
+                            text: @tr("Equalizer took 4 ms a block");
+                        }
+
+                        StatusLine {
+                            kind: StatusKind.failure;
+                            word: @tr("Stopped");
+                            text: @tr("Scene visualizer failed; start it again from Plugins");
+                        }
+                    }
+                }
+
+                SurfacePanel {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        spacing: Tokens.space-4;
+                        alignment: start;
+
+                        HeadingText {
+                            text: @tr("Type");
+                        }
+
+                        Specimen {
+                            name: "title";
+                            TitleText {
+                                text: "Kind of Blue";
+                            }
+                        }
+
+                        Specimen {
+                            name: "heading";
+                            HeadingText {
+                                text: "Play queue";
+                            }
+                        }
+
+                        Specimen {
+                            name: "body";
+                            BodyText {
+                                text: "Scanned 1,284 files in 3 folders.";
+                            }
+                        }
+
+                        Specimen {
+                            name: "body-strong";
+                            BodyStrongText {
+                                text: "So What";
+                            }
+                        }
+
+                        Specimen {
+                            name: "label";
+                            LabelText {
+                                label: "Album artist";
+                            }
+                        }
+
+                        Specimen {
+                            name: "caption";
+                            CaptionText {
+                                text: "Measured 14 s ago";
+                            }
+                        }
+
+                        Specimen {
+                            name: "data";
+                            DataText {
+                                text: "09:22  44.1 kHz  1 411 kbit/s";
+                            }
+                        }
+
+                        Specimen {
+                            name: "data-strong";
+                            DataStrongText {
+                                text: "-14.0 LUFS";
+                            }
+                        }
+
+                        HeadingText {
+                            text: @tr("Symbols");
+                        }
+
+                        // Every symbol the player uses, under the name
+                        // it has in the controls.
+                        for row in [0, 1, 2, 3]: HorizontalLayout {
+                            spacing: Tokens.space-3;
+                            alignment: start;
+                            for name in [root.symbols[row * 4], root.symbols[row * 4 + 1], root.symbols[row * 4 + 2], root.symbols[row * 4 + 3]]: VerticalLayout {
+                                width: 88px;
+                                spacing: Tokens.space-1;
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Glyph {
+                                        kind: name;
+                                    }
+                                }
+
+                                CaptionText {
+                                    text: name;
+                                    color: Tokens.ink-muted;
+                                    accessible-role: text;
+                                    accessible-label: @tr("Symbol {}", name);
+                                }
+                            }
+                        }
+
+                        HeadingText {
+                            text: @tr("Colours");
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "abyss"; colour: Tokens.abyss; }
+                            Swatch { name: "surface"; colour: Tokens.surface; }
+                            Swatch { name: "surface-sunken"; colour: Tokens.surface-sunken; }
+                            Swatch { name: "foam"; colour: Tokens.foam; }
+                            Swatch { name: "line"; colour: Tokens.line; }
+                            Swatch { name: "line-strong"; colour: Tokens.line-strong; }
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "ink"; colour: Tokens.ink; }
+                            Swatch { name: "ink-muted"; colour: Tokens.ink-muted; }
+                            Swatch { name: "tide"; colour: Tokens.tide; }
+                            Swatch { name: "glacier"; colour: Tokens.glacier; }
+                            Swatch { name: "focus"; colour: Tokens.focus; }
+                            Swatch { name: "skeleton"; colour: Tokens.skeleton; }
+                        }
+
+                        SwatchRow {
+                            Swatch { name: "success"; colour: Tokens.success; }
+                            Swatch { name: "warning"; colour: Tokens.warning; }
+                            Swatch { name: "danger"; colour: Tokens.danger; }
+                            Swatch { name: "raised-top"; colour: Tokens.raised-top; }
+                            Swatch { name: "raised-bottom"; colour: Tokens.raised-bottom; }
+                            Swatch { name: "edge"; colour: Tokens.edge; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

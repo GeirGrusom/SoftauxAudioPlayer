@@ -27,6 +27,7 @@ use softaux_playback_core::core::Command;
 use softaux_playback_core::state::{Change, EntryId, Notice, PlayState, QueueEntry, Repeat, State};
 
 mod chain;
+mod credits;
 pub mod library;
 mod lists;
 mod plugins;
@@ -62,6 +63,8 @@ mod keys {
     pub const HEIGHT: &str = "window.height";
     /// The colours: "dark", "light", or not kept to follow the system.
     pub const THEME: &str = "theme";
+    /// Motion: "reduced", or not kept for all of it.
+    pub const MOTION: &str = "motion";
 }
 
 /// What the shell asks of the Library. Nothing here waits: the answers come
@@ -325,6 +328,8 @@ struct Inner {
     diagnostics: DiagnosticsSource,
     /// The ids of the plugins in the order the plugins view lists them.
     listed_plugins: RefCell<Vec<String>>,
+    /// The credits window, once it has been opened.
+    credits: RefCell<Option<ui::CreditsWindow>>,
     plugin_rows: Rc<VecModel<ui::PluginRow>>,
     rejected_rows: Rc<VecModel<ui::RejectedRow>>,
     log_rows: Rc<VecModel<ui::LogRow>>,
@@ -633,6 +638,7 @@ impl Shell {
             preset_rows: Rc::clone(&preset_rows),
             diagnostics: parts.diagnostics,
             listed_plugins: RefCell::default(),
+            credits: RefCell::default(),
             plugin_rows: Rc::new(VecModel::default()),
             rejected_rows: Rc::new(VecModel::default()),
             log_rows: Rc::new(VecModel::default()),
@@ -779,12 +785,20 @@ impl Shell {
             }
         });
 
+        window.global::<ui::Shell>().on_show_credits({
+            let inner = Rc::clone(&inner);
+            move || inner.show_credits()
+        });
+
         window.global::<ui::Shell>().on_quit({
             let inner = Rc::clone(&inner);
             move || {
                 inner.save_geometry();
                 // With its windows hidden, the player's run comes to an end.
                 inner.set_detached(false);
+                if let Some(credits) = inner.credits.borrow().as_ref() {
+                    let _ = credits.hide();
+                }
                 if let Some(window) = inner.window() {
                     let _ = window.hide();
                 }
@@ -795,6 +809,10 @@ impl Shell {
             let inner = Rc::clone(&inner);
             move || {
                 inner.save_geometry();
+                // The credits do not keep the player running.
+                if let Some(credits) = inner.credits.borrow().as_ref() {
+                    let _ = credits.hide();
+                }
                 CloseRequestResponse::HideWindow
             }
         });
@@ -821,6 +839,12 @@ impl Shell {
 
     pub fn window(&self) -> &ui::AppWindow {
         &self.window
+    }
+
+    /// Shows the page of every control the player draws, in place of the
+    /// panes.
+    pub fn show_controls_page(&self) {
+        self.window.global::<ui::Shell>().set_controls_page(true);
     }
 
     /// Takes in a change Playback Core published and shows it.
@@ -930,6 +954,21 @@ impl Shell {
     /// The window the visualization is in, when it has one of its own.
     pub fn has_visualization_window(&self) -> bool {
         self.inner.visualization.borrow().window.is_some()
+    }
+
+    /// Opens the credits window, as Help → Show credits does.
+    pub fn show_credits(&self) {
+        self.inner.show_credits();
+    }
+
+    /// The credits window, while it is open.
+    pub fn credits_window(&self) -> Option<ui::CreditsWindow> {
+        self.inner
+            .credits
+            .borrow()
+            .as_ref()
+            .filter(|window| window.window().is_visible())
+            .map(ComponentHandle::clone_strong)
     }
 
     /// Takes in what the listener chose in one of the platform's dialogs.

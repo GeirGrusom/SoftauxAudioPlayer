@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
+use slint::ComponentHandle;
 use softaux_library::TrackRef;
 use softaux_library::database::views::{Range, TracksOf};
 use softaux_library::reading::Priority;
@@ -228,6 +229,15 @@ impl Rig {
     }
 
     /// Does what activating the control with this name does.
+    /// Makes the window tall enough to hold a whole pane that scrolls:
+    /// what is scrolled out of view is not there to be found.
+    pub fn make_tall(&self) {
+        self.shell
+            .window()
+            .window()
+            .set_size(slint::PhysicalSize::new(1400, 2400));
+    }
+
     pub fn activate(&self, label: &str) {
         self.control(label).invoke_accessible_default_action();
     }

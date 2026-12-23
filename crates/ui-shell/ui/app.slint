@@ -1,7 +1,7 @@
 // The player's window.
 
 import { Palette } from "std-widgets.slint";
-import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, ToolButton } from "common.slint";
+import { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow } from "common.slint";
 import { Transport, TransportBar } from "transport.slint";
 import { QueueView, QueuePane } from "queue.slint";
 import { Notices, NoticeList } from "notices.slint";
@@ -11,10 +11,14 @@ import { LibraryView, LibraryPane, LibraryRow, LibraryRowKind, LibraryName } fro
 import { ChainView, ChainPane, SlotRow, SlotState } from "chain.slint";
 import { Panel, ControlRow, ControlType, PresetRow } from "panel.slint";
 import { VisualizationView, VisualizationPane, VisualizationWindow } from "visualization.slint";
-import { PluginsView, PluginsPane, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails } from "plugins.slint";
+import { PluginsView, PluginsPane, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, PluginWork } from "plugins.slint";
 import { SettingsView, SettingsPane, MusicFolderRow } from "settings.slint";
+import { Tokens } from "tokens.slint";
+import { ControlsPage } from "gallery.slint";
+import { CreditsView, CreditsWindow, CreditRow, CreditKind } from "credits.slint";
+import { Button, ControlSize, SurfacePanel } from "controls.slint";
 
-export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, LibraryView, LibraryRow, LibraryRowKind, LibraryName, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, SettingsView, MusicFolderRow }
+export { PlayState, RepeatMode, QueueRow, NoticeRow, NoticeKind, NoticeLink, FileRow, PlaylistRow, DetailRow, Transport, QueueView, Notices, FilesView, PlaylistsView, LibraryView, LibraryRow, LibraryRowKind, LibraryName, ChainView, SlotRow, SlotState, Panel, ControlRow, ControlType, PresetRow, VisualizationView, VisualizationWindow, PluginsView, PluginRow, PluginType, PluginStatus, RejectedRow, LogRow, PluginDetails, PluginWork, SettingsView, MusicFolderRow, Tokens, CreditsView, CreditsWindow, CreditRow, CreditKind }
 
 export global Shell {
     // The pane that is open, by name.
@@ -23,6 +27,11 @@ export global Shell {
     callback pane-opened(string);
     // The listener asks for the player to be closed.
     callback quit();
+    // The listener asks for the credits.
+    callback show-credits();
+    // Whether the page that shows every control is shown in place of the
+    // panes.
+    in property <bool> controls-page;
 
     public function open(pane: string) {
         self.pane = pane;
@@ -30,8 +39,11 @@ export global Shell {
     }
 }
 
-component PaneButton inherits ToolButton {
+// The button of a pane, in the list of them. The one that is open stays
+// down.
+component PaneButton inherits Button {
     in property <string> pane;
+    size: ControlSize.small;
     checked: Shell.pane == pane;
     clicked => {
         Shell.pane = pane;
@@ -45,7 +57,9 @@ export component AppWindow inherits Window {
     preferred-height: 680px;
     min-width: 640px;
     min-height: 360px;
-    background: Palette.background;
+    background: Tokens.abyss;
+    default-font-family: Tokens.font-sans;
+    default-font-size: Tokens.text-size;
 
     // The colours follow the system unless the listener chose otherwise.
     property <int> theme: SettingsView.theme;
@@ -54,11 +68,24 @@ export component AppWindow inherits Window {
             : self.theme == 2 ? ColorScheme.light
             : ColorScheme.unknown;
     }
+    // The design's theme follows the colours: ice when they are light,
+    // deep when they are dark.
+    property <bool> light: Palette.color-scheme == ColorScheme.light;
+    // Less motion, where the listener asked for it.
+    property <bool> less-motion: SettingsView.less-motion;
     init => {
         self.use-theme();
+        Tokens.ice = self.light;
+        Tokens.still = self.less-motion;
+    }
+    changed less-motion => {
+        Tokens.still = self.less-motion;
     }
     changed theme => {
         self.use-theme();
+    }
+    changed light => {
+        Tokens.ice = self.light;
     }
 
     // Every action the player has, with its shortcut. The buttons in the
@@ -374,20 +401,34 @@ export component AppWindow inherits Window {
                 }
             }
         }
+
+        Menu {
+            title: @tr("Help");
+            MenuItem {
+                title: @tr("Show credits");
+                activated => {
+                    Shell.show-credits();
+                }
+            }
+        }
     }
 
-    VerticalLayout {
+    if Shell.controls-page: ControlsPage { }
+
+    if !Shell.controls-page: VerticalLayout {
         NoticeList { }
 
         HorizontalLayout {
             vertical-stretch: 1;
+            padding: Tokens.space-4;
+            padding-bottom: Tokens.space-2;
+            spacing: Tokens.space-4;
 
-            Rectangle {
-                width: 150px;
-                background: Palette.alternate-background;
+            SurfacePanel {
+                width: 168px;
+                inset: Tokens.space-3;
                 VerticalLayout {
-                    padding: 8px;
-                    spacing: 4px;
+                    spacing: Tokens.space-2;
                     alignment: start;
                     PaneButton {
                         pane: "queue";
@@ -439,19 +480,26 @@ export component AppWindow inherits Window {
                 }
             }
 
-            Rectangle {
+            SurfacePanel {
                 horizontal-stretch: 1;
-                if Shell.pane == "queue": QueuePane { }
-                if Shell.pane == "files": FilesPane { }
-                if Shell.pane == "playlists": PlaylistsPane { }
-                if Shell.pane == "library": LibraryPane { }
-                if Shell.pane == "chain": ChainPane { }
-                if Shell.pane == "visualization": VisualizationPane { }
-                if Shell.pane == "plugins": PluginsPane { }
-                if Shell.pane == "settings": SettingsPane { }
+                inset: Tokens.space-2;
+                Rectangle {
+                    if Shell.pane == "queue": QueuePane { }
+                    if Shell.pane == "files": FilesPane { }
+                    if Shell.pane == "playlists": PlaylistsPane { }
+                    if Shell.pane == "library": LibraryPane { }
+                    if Shell.pane == "chain": ChainPane { }
+                    if Shell.pane == "visualization": VisualizationPane { }
+                    if Shell.pane == "plugins": PluginsPane { }
+                    if Shell.pane == "settings": SettingsPane { }
+                }
             }
         }
 
-        TransportBar { }
+        HorizontalLayout {
+            padding: Tokens.space-4;
+            padding-top: Tokens.space-2;
+            TransportBar { }
+        }
     }
 }

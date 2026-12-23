@@ -5,12 +5,13 @@ mod common;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use i_slint_backend_testing::ElementHandle;
 use slint::{ComponentHandle, Model};
 use softaux_playback_core::core::{Command, PluginCommand};
 use softaux_playback_core::state::{
     AudioSettings, ChainSlot, Change, DecoderConfig, Measuring, Origin, OutputDevice, PluginInfo,
     PluginKind, Plugins, RejectedPackage, ReplayGainMode, Settings, SlotId, SlotStatus, State,
-    Visualizer,
+    Visualizer, Work,
 };
 use softaux_ui_shell::shell::{DETAILS_INTERVAL, Dialog, DialogResult, PluginDiagnostics};
 use softaux_ui_shell::ui;
@@ -27,10 +28,27 @@ fn plugin(id: &str, name: &str, kind: PluginKind, origin: Origin) -> PluginInfo 
         author: Some("Ada".into()),
         description: Some("What it does.".into()),
         license: Some("\nMIT License\n\nPermission is hereby granted".into()),
+        works: if id == "reverb" {
+            vec![room()]
+        } else {
+            Vec::new()
+        },
         params: Vec::new(),
         presets: Vec::new(),
         extensions: Vec::new(),
         media_types: Vec::new(),
+    }
+}
+
+/// A work the reverb contains.
+fn room() -> Work {
+    Work {
+        name: "room".into(),
+        version: "0.3.1".into(),
+        authors: vec!["Ada".into(), "Bo".into()],
+        licence: "BSD-3-Clause".into(),
+        source: "https://example.org/room".into(),
+        notice: "Copyright 2020 Ada\nAll rights reserved.".into(),
     }
 }
 
@@ -108,10 +126,12 @@ fn row(rig: &Rig, name: &str) -> ui::PluginRow {
         .unwrap_or_else(|| panic!("no plugin is listed as {name}"))
 }
 
-/// A shell showing the plugins pane.
+/// A shell showing the plugins pane, in a window tall enough to hold every
+/// plugin: what is scrolled out of view is not there to be found.
 fn listing() -> Rig {
     let rig = showing(with_plugins());
     rig.activate("Plugins");
+    rig.make_tall();
     rig
 }
 
@@ -521,6 +541,36 @@ fn details_show_the_whole_licence_that_came_with_the_plugin() {
     );
 }
 
+// nornheim: SOFT-148/AC10
+#[test]
+fn details_show_each_work_the_plugin_contains_with_its_licence_source_and_notice() {
+    let rig = with_details();
+
+    let works: Vec<ui::PluginWork> = view(&rig).get_details().works.iter().collect();
+    assert_eq!(
+        works,
+        [ui::PluginWork {
+            title: "room 0.3.1".into(),
+            licence: "BSD-3-Clause".into(),
+            authors: "Ada, Bo".into(),
+            source: "https://example.org/room".into(),
+            notice: "Copyright 2020 Ada\nAll rights reserved.".into(),
+        }]
+    );
+}
+
+// nornheim: SOFT-148/AC10
+#[test]
+fn details_draw_a_contained_work_as_its_name_and_version_with_its_licence() {
+    let rig = with_details();
+
+    let drawn: Vec<String> =
+        ElementHandle::find_by_accessible_label(rig.shell.window(), "Contained work")
+            .filter_map(|element| element.accessible_value().map(Into::into))
+            .collect();
+    assert_eq!(drawn, ["room 0.3.1 · BSD-3-Clause"]);
+}
+
 // nornheim: SOFT-34
 #[test]
 fn details_of_a_plugin_that_has_not_run_say_so() {
@@ -820,4 +870,35 @@ fn settings_say_that_nothing_is_measured_while_normalization_is_off() {
         measuring_text(ReplayGainMode::Off, 3, 12),
         "Loudness is not measured while volume normalization is off."
     );
+}
+
+/// The status lines of the plugins pane, as they are read out.
+fn status_lines(rig: &Rig) -> Vec<String> {
+    i_slint_backend_testing::ElementHandle::find_by_element_type_name(
+        rig.shell.window(),
+        "StatusLine",
+    )
+    .filter_map(|line| line.accessible_label())
+    .map(|label| label.to_string())
+    .collect()
+}
+
+// nornheim: SOFT-144/AC2
+#[test]
+fn effect_that_was_switched_off_has_a_status_line_with_the_word_and_the_reason() {
+    let rig = listing();
+
+    assert!(
+        status_lines(&rig).contains(&"Switched off: it trapped".to_string()),
+        "the status lines are {:?}",
+        status_lines(&rig)
+    );
+}
+
+// nornheim: SOFT-144/AC2
+#[test]
+fn plugins_have_a_status_line_each() {
+    let rig = listing();
+
+    assert_eq!(status_lines(&rig).len(), rows(&rig).len());
 }

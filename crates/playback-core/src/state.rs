@@ -5,6 +5,7 @@ use std::time::Duration;
 
 pub use softaux_library::TrackRef;
 pub use softaux_plugin_host::catalog::Origin;
+pub use softaux_plugin_host::credits::Work;
 pub use softaux_plugin_host::manifest::{Param, ParamKind, PluginKind, Scale};
 pub use softaux_plugin_host::params::ParamValue;
 pub use softaux_plugin_host::presets::Preset;
@@ -279,6 +280,8 @@ pub struct PluginInfo {
     pub description: Option<String>,
     /// The text of the licence that came in the plugin's package.
     pub license: Option<String>,
+    /// The works of others the plugin says it contains.
+    pub works: Vec<Work>,
     pub params: Vec<Param>,
     /// The presets that ship with the plugin.
     pub presets: Vec<Preset>,

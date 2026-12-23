@@ -27,6 +27,7 @@ fn visualizer(id: &str, name: &str) -> PluginInfo {
         author: None,
         description: None,
         license: None,
+        works: Vec::new(),
         params: vec![Param {
             id: "speed".into(),
             name: "Speed".into(),

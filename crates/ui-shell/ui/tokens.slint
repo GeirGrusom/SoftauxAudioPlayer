@@ -1,0 +1,233 @@
+// The design's tokens: every colour, size and timing the player's own
+// controls and panes are drawn with. They are those of the Nornheim
+// Analytics design system, by its names.
+//
+// Design: "UI Redesign and Credits Design" in Nornheim Architect.
+
+import "fonts/Sora-SemiBold.ttf";
+import "fonts/IBMPlexSans-Regular.ttf";
+import "fonts/IBMPlexSans-SemiBold.ttf";
+import "fonts/IBMPlexMono-Regular.ttf";
+import "fonts/IBMPlexMono-Medium.ttf";
+
+export global Tokens {
+    // The theme: `ice`, the light one, or else `deep`, the dark one. The
+    // window sets it from the listener's setting.
+    in-out property <bool> ice;
+
+    // Grounds.
+    out property <color> abyss: ice ? #e4eef6 : #06121f;
+    out property <color> surface: ice ? #f6fafd : #0c1e30;
+    out property <color> surface-sunken: ice ? #dbe7f0 : #040d17;
+
+    // The face of a raised control, top to bottom, and the lip under it.
+    out property <color> raised-top: ice ? #ffffff : #1e4467;
+    out property <color> raised-bottom: ice ? #e6eff6 : #143049;
+    out property <color> edge: ice ? #a9bfd0 : #030b14;
+
+    // Hairlines, and borders that mark a control's boundary.
+    out property <color> line: ice ? #cfdde8 : #1c3a55;
+    out property <color> line-strong: ice ? #64839c : #4f7fa6;
+
+    // The rim of a bevelled well: one gradient, shade above, light below.
+    out property <color> bevel-shade: ice ? #64839c : #030b14;
+    out property <color> bevel-light: ice ? #ffffff : #4f7fa6;
+
+    // Text.
+    out property <color> ink: ice ? #0b2236 : #e8f4fb;
+    out property <color> ink-muted: ice ? #46627b : #9fbdd3;
+
+    // The brand blue: the action.
+    out property <color> tide: ice ? #0c6ea6 : #2bb0e6;
+    out property <color> tide-top: ice ? #1079b3 : #5cc8f2;
+    out property <color> tide-edge: ice ? #063f61 : #0b5f86;
+    out property <color> on-tide: ice ? #ffffff : #031623;
+
+    // What is hovered or selected, and small highlights that are not
+    // actions.
+    out property <color> foam: ice ? #d5e9f5 : #123b59;
+    out property <color> glacier: ice ? #0a7d78 : #63e0d2;
+    out property <color> focus: ice ? #0a5a8a : #9ae6ff;
+
+    // Placeholders for what is still loading.
+    out property <color> skeleton: ice ? #bfd1df : #16324a;
+    out property <color> skeleton-sheen: ice ? #e9f1f8 : #34638a;
+
+    // States. Always with a word or a shape beside them.
+    out property <color> success: ice ? #076c61 : #41d1b5;
+    out property <color> warning: ice ? #855700 : #f0c04f;
+    out property <color> danger: ice ? #b5391f : #ff8d78;
+    out property <color> danger-edge: ice ? #6e1f0e : #8f3524;
+    out property <color> on-danger: ice ? #ffffff : #2a0a04;
+
+    // The parts of the design's shadows that Slint draws one at a time:
+    // the line of light along the top of a raised face, at rest, hovered
+    // and pressed, and on a tide or danger face; and what a raised control
+    // and a panel cast on the ground under them.
+    out property <color> highlight: ice ? #ffffff : #ffffff2e;
+    out property <color> highlight-hover: ice ? #ffffff : #ffffff3d;
+    out property <color> highlight-pressed: ice ? #ffffff : #ffffff1a;
+    out property <color> highlight-strong: ice ? #ffffff59 : #ffffff73;
+    out property <color> highlight-panel: ice ? #ffffff : #ffffff14;
+    out property <color> cast: ice ? #0b223629 : #00000073;
+    out property <color> cast-tide: ice ? #0c6ea640 : #2bb0e63d;
+    out property <color> cast-danger: ice ? #b5391f40 : #ff8d7833;
+    out property <color> cast-panel: ice ? #0b22361f : #00000073;
+    out property <color> cast-floating: ice ? #0b223640 : #000000a6;
+    // The shade at the top of a well's floor, and the light along its
+    // bottom.
+    out property <color> well-shade: ice ? #0b223638 : #000000b3;
+    out property <color> well-light: ice ? #ffffff : #ffffff14;
+
+    // The lip of a raised control, and how far it lifts and drops.
+    out property <length> lip: 3px;
+    out property <length> lift: 1px;
+    out property <length> drop: 2px;
+    // The rim of a bevelled well, and of a small one (a checkbox).
+    out property <length> bevel: 3px;
+    out property <length> bevel-small: 2px;
+    // The focus ring, and how far off the control it is.
+    out property <length> focus-ring: 2px;
+    out property <length> focus-offset: 2px;
+
+    // Space.
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+    out property <length> space-7: 48px;
+
+    // Radii.
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 10px;
+    out property <length> radius-lg: 16px;
+
+    // The height of a control: small, as it mostly is, and large.
+    // The size of ordinary text, for what cannot be one of the type
+    // styles: a text that is typed into.
+    out property <length> text-size: 14px;
+    // What a visualizer draws on, in either theme.
+    out property <color> stage: #000000;
+    // The size a symbol is shown at.
+    out property <length> icon: 20px;
+    out property <length> control-sm: 28px;
+    out property <length> control: 36px;
+    out property <length> control-lg: 44px;
+
+    // Durations.
+    // Whether the listener has asked for less motion. Every duration is
+    // nothing then, so each change is at its end at once, and nothing
+    // loops.
+    in-out property <bool> still;
+    out property <duration> dur-fast: still ? 0ms : 120ms;
+    out property <duration> dur-base: still ? 0ms : 220ms;
+    out property <duration> dur-slow: still ? 0ms : 480ms;
+    out property <duration> dur-draw: still ? 0ms : 900ms;
+    // How long work in progress takes to loop. It does not loop when
+    // less motion is asked for, so it keeps its length.
+    out property <duration> dur-tide: 2400ms;
+    // How long after the row before it a row arrives, and after how many
+    // rows the rest arrive together.
+    out property <duration> stagger: still ? 0ms : 30ms;
+    out property <int> stagger-rows: 12;
+    // How long a list that is new takes to have all its rows in place.
+    out property <duration> arrival: 600ms;
+    // One frame: how long a thing that was just made is drawn where it
+    // starts from, before it moves.
+    out property <duration> frame: 16ms;
+    // The light that crosses a button as the pointer comes onto it, in
+    // either theme.
+    out property <color> glint: #ffffff40;
+    // How far below its place a thing starts when it arrives.
+    out property <length> rise: 8px;
+
+    // The families of the type styles.
+    out property <string> font-display: "Sora";
+    out property <string> font-sans: "IBM Plex Sans";
+    out property <string> font-mono: "IBM Plex Mono";
+}
+
+// The design's curves: settling, with a little overshoot for what springs
+// back, and even at both ends. They are apart from the other tokens
+// because a curve cannot be read from Rust, as the tokens are in tests.
+export global Curves {
+    out property <easing> ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+    out property <easing> ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    out property <easing> ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+// The type styles. Each is a text of its own, so that a pane names the
+// style and sets no size or weight itself.
+
+// Page titles.
+export component TitleText inherits Text {
+    font-family: Tokens.font-display;
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.24px;
+    color: Tokens.ink;
+}
+
+// Panel and list titles.
+export component HeadingText inherits Text {
+    font-family: Tokens.font-display;
+    font-size: 16px;
+    font-weight: 600;
+    color: Tokens.ink;
+}
+
+// Text as it mostly is: rows, control labels, menu items.
+export component BodyText inherits Text {
+    font-family: Tokens.font-sans;
+    font-size: 14px;
+    font-weight: 400;
+    color: Tokens.ink;
+}
+
+// Button labels, what is selected, emphasis.
+export component BodyStrongText inherits Text {
+    font-family: Tokens.font-sans;
+    font-size: 14px;
+    font-weight: 600;
+    color: Tokens.ink;
+}
+
+// Field labels and column headers. The text is written in sentence case
+// and shown in capitals.
+export component LabelText inherits Text {
+    in property <string> label;
+    text: label.to-uppercase();
+    accessible-role: text;
+    accessible-label: label;
+    font-family: Tokens.font-sans;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.72px;
+    color: Tokens.ink-muted;
+}
+
+// Hints and times of day.
+export component CaptionText inherits Text {
+    font-family: Tokens.font-sans;
+    font-size: 12px;
+    font-weight: 400;
+    color: Tokens.ink-muted;
+}
+
+// Numbers, lengths, rates and identifiers: every digit as wide as another.
+export component DataText inherits Text {
+    font-family: Tokens.font-mono;
+    font-size: 13px;
+    font-weight: 400;
+    color: Tokens.ink;
+}
+
+// A number that stands out among numbers.
+export component DataStrongText inherits Text {
+    font-family: Tokens.font-mono;
+    font-size: 13px;
+    font-weight: 500;
+    color: Tokens.ink;
+}

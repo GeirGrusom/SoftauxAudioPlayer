@@ -41,6 +41,7 @@ fn with_panel() -> Rig {
         author: None,
         description: None,
         license: None,
+        works: Vec::new(),
         params: vec![
             param(
                 "gain",
@@ -163,6 +164,7 @@ fn generated_control_for_a_choice_is_a_combo_box_named_for_its_parameter() {
 fn settings_controls_carry_the_names_shown_beside_them() {
     let rig = showing(playing());
     rig.activate("Settings");
+    rig.make_tall();
 
     assert_eq!(
         roles(
@@ -205,4 +207,15 @@ fn level_is_disabled_while_normalization_is_off() {
 #[test]
 fn level_is_enabled_while_normalization_is_on() {
     assert_eq!(level_is_enabled(ReplayGainMode::Track), Some(true));
+}
+
+// nornheim: SOFT-144/AC1
+#[test]
+fn generated_control_for_a_choice_is_the_players_dropdown() {
+    let rig = with_panel();
+
+    assert_eq!(
+        rig.control("Shape").type_name().as_deref(),
+        Some("Dropdown")
+    );
 }
