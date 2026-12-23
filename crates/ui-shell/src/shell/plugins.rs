@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ComponentHandle, SharedString, TimerMode};
+use slint::{ComponentHandle, ModelRc, SharedString, TimerMode, VecModel};
 use softaux_playback_core::core::{Command, PluginCommand, Target};
 use softaux_playback_core::state::{
     AudioSettings, FolderStatus, PluginInfo, PluginKind, ReplayGainMode, Scan, SlotStatus, State,
@@ -264,6 +264,9 @@ impl Inner {
                 .map(licence_text)
                 .unwrap_or_default()
                 .into(),
+            works: ModelRc::new(VecModel::from(
+                plugin.works.iter().map(work_of).collect::<Vec<_>>(),
+            )),
             has_run,
             calls: figures.calls.to_string().into(),
             average: time_text(figures.average).into(),
@@ -532,6 +535,17 @@ impl Inner {
                 });
             }
         });
+    }
+}
+
+/// A work a plugin contains, for its details.
+fn work_of(work: &softaux_playback_core::state::Work) -> ui::PluginWork {
+    ui::PluginWork {
+        title: plain(format!("{} {}", work.name, work.version).trim(), NAME_CHARS).into(),
+        licence: plain(&work.licence, NAME_CHARS).into(),
+        authors: plain(&work.authors.join(", "), TEXT_CHARS).into(),
+        source: plain(&work.source, TEXT_CHARS).into(),
+        notice: licence_text(&work.notice).into(),
     }
 }
 

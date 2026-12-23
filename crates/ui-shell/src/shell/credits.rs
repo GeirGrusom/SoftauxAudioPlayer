@@ -38,8 +38,20 @@ fn work_row(work: &Work) -> ui::CreditRow {
     row(ui::CreditKind::Work, title.trim(), &detail, 0)
 }
 
+/// A work a plugin contains: its name with its version, and beside it its
+/// licence and those it names as its authors.
+fn plugin_work_row(work: &softaux_playback_core::state::Work) -> ui::CreditRow {
+    let title = format!("{} {}", work.name, work.version);
+    let detail = if work.authors.is_empty() {
+        work.licence.clone()
+    } else {
+        format!("{} · {}", work.licence, work.authors.join(", "))
+    };
+    row(ui::CreditKind::Work, title.trim(), &detail, 0)
+}
+
 /// The rows of the credits: the player, each licence with the works under
-/// it, and each plugin with its own licence.
+/// it, and each plugin with its own licence and the works it contains.
 pub(crate) fn rows(state: &State) -> Vec<ui::CreditRow> {
     let mut rows = vec![row(
         ui::CreditKind::Player,
@@ -68,6 +80,7 @@ pub(crate) fn rows(state: &State) -> Vec<ui::CreditRow> {
             licence,
             0,
         ));
+        rows.extend(plugin.works.iter().map(plugin_work_row));
     }
     rows
 }

@@ -12,6 +12,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use crate::component::{ComponentError, check_component};
+use crate::credits::Work;
 use crate::manifest::Manifest;
 use crate::package::{Asset, PACKAGE_EXTENSION, PackageError, PackageLimits, read_package};
 
@@ -44,6 +45,8 @@ pub struct ValidatedPlugin {
     pub assets: Vec<Asset>,
     pub presets: Vec<String>,
     pub license: Option<String>,
+    /// The works of others the plugin contains.
+    pub works: Vec<Work>,
 }
 
 /// What became of a package.
@@ -75,6 +78,7 @@ pub fn load_package(
         assets: package.assets,
         presets: package.presets,
         license: package.license,
+        works: package.works,
     };
     Ok((plugin, package.component))
 }

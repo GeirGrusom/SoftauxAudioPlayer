@@ -93,6 +93,7 @@ mod tests {
             author: None,
             description: None,
             license: None,
+            works: Vec::new(),
             params: Vec::new(),
             presets: Vec::new(),
             extensions: Vec::new(),

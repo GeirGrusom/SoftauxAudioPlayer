@@ -50,6 +50,7 @@ fn plugin(id: &str, kind: PluginKind, params: Vec<Param>) -> PluginInfo {
         author: None,
         description: None,
         license: None,
+        works: Vec::new(),
         params,
         presets: Vec::new(),
         extensions: Vec::new(),

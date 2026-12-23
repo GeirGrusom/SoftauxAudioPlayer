@@ -8,6 +8,7 @@ pub mod bindings;
 pub mod catalog;
 pub mod compile;
 pub mod component;
+pub mod credits;
 pub mod decoder;
 pub mod decoder_registry;
 pub mod decoders;

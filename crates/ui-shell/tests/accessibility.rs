@@ -41,6 +41,7 @@ fn with_panel() -> Rig {
         author: None,
         description: None,
         license: None,
+        works: Vec::new(),
         params: vec![
             param(
                 "gain",

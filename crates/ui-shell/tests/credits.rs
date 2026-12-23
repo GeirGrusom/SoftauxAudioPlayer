@@ -5,13 +5,15 @@ mod common;
 
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
-use softaux_playback_core::state::{Origin, PluginInfo, PluginKind, Plugins, Settings, State};
+use softaux_playback_core::state::{
+    Origin, PluginInfo, PluginKind, Plugins, Settings, State, Work,
+};
 use softaux_ui_shell::credits::{LICENCES, WORKS};
 use softaux_ui_shell::ui;
 
 use common::{Rig, playing, showing};
 
-fn plugin(name: &str, license: Option<&str>) -> PluginInfo {
+fn plugin(name: &str, license: Option<&str>, works: Vec<Work>) -> PluginInfo {
     PluginInfo {
         id: name.to_lowercase(),
         name: name.into(),
@@ -21,6 +23,7 @@ fn plugin(name: &str, license: Option<&str>) -> PluginInfo {
         author: None,
         description: None,
         license: license.map(Into::into),
+        works,
         params: Vec::new(),
         presets: Vec::new(),
         extensions: Vec::new(),
@@ -28,8 +31,18 @@ fn plugin(name: &str, license: Option<&str>) -> PluginInfo {
     }
 }
 
-/// A player with two plugins: one with a licence in its package, one
-/// without.
+fn work(name: &str, version: &str, licence: &str, authors: &[&str]) -> Work {
+    Work {
+        name: name.into(),
+        version: version.into(),
+        authors: authors.iter().map(|author| (*author).to_owned()).collect(),
+        licence: licence.into(),
+        ..Work::default()
+    }
+}
+
+/// A player with two plugins: one with a licence and a credits file in its
+/// package, one with neither.
 fn with_plugins() -> State {
     State {
         plugins: Plugins {
@@ -37,8 +50,12 @@ fn with_plugins() -> State {
                 plugin(
                     "Opus",
                     Some("\nMozilla Public License Version 2.0\n\n1. Definitions"),
+                    vec![
+                        work("opuscule", "0.2.2", "MPL-2.0", &["Ada", "Bo"]),
+                        work("Opus reference decoder", "", "BSD-3-Clause", &[]),
+                    ],
                 ),
-                plugin("Bare", None),
+                plugin("Bare", None, Vec::new()),
             ],
             ..Plugins::default()
         },
@@ -233,6 +250,32 @@ fn plugin_without_a_credits_file_is_listed_by_its_name_and_its_own_licence() {
                 "Mozilla Public License Version 2.0".to_owned()
             ),
             ("Bare 1.2.0".to_owned(), String::new()),
+        ]
+    );
+}
+
+// nornheim: SOFT-149/AC7
+#[test]
+fn works_of_a_plugins_credits_file_follow_the_plugin_with_their_licences_and_authors() {
+    let rig = showing(with_plugins());
+
+    let window = credits(&rig);
+
+    let under: Vec<(String, String)> = lines(&window)
+        .into_iter()
+        .skip_while(|(_, title, _)| title != "Opus 1.2.0")
+        .skip(1)
+        .take_while(|(kind, ..)| *kind == ui::CreditKind::Work)
+        .map(|(_, title, detail)| (title, detail))
+        .collect();
+    assert_eq!(
+        under,
+        [
+            ("opuscule 0.2.2".to_owned(), "MPL-2.0 · Ada, Bo".to_owned()),
+            (
+                "Opus reference decoder".to_owned(),
+                "BSD-3-Clause".to_owned()
+            ),
         ]
     );
 }

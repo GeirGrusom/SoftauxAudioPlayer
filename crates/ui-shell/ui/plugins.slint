@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Panel, ParamPanel } from "panel.slint";
-import { Tokens, BodyText, BodyStrongText, LabelText } from "tokens.slint";
+import { Tokens, BodyText, BodyStrongText, CaptionText, LabelText } from "tokens.slint";
 import { Button, ControlSize, StatusKind, StatusLine } from "controls.slint";
 
 export enum PluginType { decoder, effect, visualizer }
@@ -43,12 +43,23 @@ export struct LogRow {
     text: string,
 }
 
+// A work of others that a plugin contains.
+export struct PluginWork {
+    // Its name with its version.
+    title: string,
+    licence: string,
+    authors: string,
+    source: string,
+    notice: string,
+}
+
 export struct PluginDetails {
     name: string,
     version: string,
     author: string,
     description: string,
     licence: string,
+    works: [PluginWork],
     // Whether the plugin has run since the player started. Without that
     // there are no figures.
     has-run: bool,
@@ -245,6 +256,36 @@ component Details inherits VerticalLayout {
                     wrap: word-wrap;
                     accessible-role: text;
                     accessible-label: @tr("Licence");
+                    accessible-value: self.text;
+                }
+            }
+
+            if PluginsView.details.works.length > 0: BodyStrongText {
+                text: @tr("Contains");
+            }
+            for work in PluginsView.details.works: VerticalLayout {
+                spacing: Tokens.space-1;
+                BodyText {
+                    text: work.title + " · " + work.licence;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: @tr("Contained work");
+                    accessible-value: self.text;
+                }
+
+                if work.authors != "": CaptionText {
+                    text: work.authors;
+                    wrap: word-wrap;
+                }
+                if work.source != "": CaptionText {
+                    text: work.source;
+                    wrap: word-wrap;
+                }
+                if work.notice != "": CaptionText {
+                    text: work.notice;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                    accessible-label: @tr("Notice of {}", work.title);
                     accessible-value: self.text;
                 }
             }

@@ -5,12 +5,13 @@ mod common;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use i_slint_backend_testing::ElementHandle;
 use slint::{ComponentHandle, Model};
 use softaux_playback_core::core::{Command, PluginCommand};
 use softaux_playback_core::state::{
     AudioSettings, ChainSlot, Change, DecoderConfig, Measuring, Origin, OutputDevice, PluginInfo,
     PluginKind, Plugins, RejectedPackage, ReplayGainMode, Settings, SlotId, SlotStatus, State,
-    Visualizer,
+    Visualizer, Work,
 };
 use softaux_ui_shell::shell::{DETAILS_INTERVAL, Dialog, DialogResult, PluginDiagnostics};
 use softaux_ui_shell::ui;
@@ -27,10 +28,27 @@ fn plugin(id: &str, name: &str, kind: PluginKind, origin: Origin) -> PluginInfo 
         author: Some("Ada".into()),
         description: Some("What it does.".into()),
         license: Some("\nMIT License\n\nPermission is hereby granted".into()),
+        works: if id == "reverb" {
+            vec![room()]
+        } else {
+            Vec::new()
+        },
         params: Vec::new(),
         presets: Vec::new(),
         extensions: Vec::new(),
         media_types: Vec::new(),
+    }
+}
+
+/// A work the reverb contains.
+fn room() -> Work {
+    Work {
+        name: "room".into(),
+        version: "0.3.1".into(),
+        authors: vec!["Ada".into(), "Bo".into()],
+        licence: "BSD-3-Clause".into(),
+        source: "https://example.org/room".into(),
+        notice: "Copyright 2020 Ada\nAll rights reserved.".into(),
     }
 }
 
@@ -521,6 +539,36 @@ fn details_show_the_whole_licence_that_came_with_the_plugin() {
         view(&rig).get_details().licence,
         "\nMIT License\n\nPermission is hereby granted"
     );
+}
+
+// nornheim: SOFT-148/AC10
+#[test]
+fn details_show_each_work_the_plugin_contains_with_its_licence_source_and_notice() {
+    let rig = with_details();
+
+    let works: Vec<ui::PluginWork> = view(&rig).get_details().works.iter().collect();
+    assert_eq!(
+        works,
+        [ui::PluginWork {
+            title: "room 0.3.1".into(),
+            licence: "BSD-3-Clause".into(),
+            authors: "Ada, Bo".into(),
+            source: "https://example.org/room".into(),
+            notice: "Copyright 2020 Ada\nAll rights reserved.".into(),
+        }]
+    );
+}
+
+// nornheim: SOFT-148/AC10
+#[test]
+fn details_draw_a_contained_work_as_its_name_and_version_with_its_licence() {
+    let rig = with_details();
+
+    let drawn: Vec<String> =
+        ElementHandle::find_by_accessible_label(rig.shell.window(), "Contained work")
+            .filter_map(|element| element.accessible_value().map(Into::into))
+            .collect();
+    assert_eq!(drawn, ["room 0.3.1 · BSD-3-Clause"]);
 }
 
 // nornheim: SOFT-34
