@@ -141,14 +141,12 @@ jobs:
           echo "$reported"
           case "$reported" in *"($GITHUB_SHA)") ;; *) exit 1 ;; esac
       # The window is opened, a picture is taken of it, and it closes. The
-      # picture shows the notice that no audio output is available.
+      # picture shows the notice that no audio output is available. No user
+      # paths are given, so this also exercises the Windows directory resolver.
       - name: The player starts and opens its window
         shell: bash
         run: |
           timeout 120 target/release/softaux-player.exe --no-desktop \
-            --plugins "$RUNNER_TEMP/plugins" --cache "$RUNNER_TEMP/cache" \
-            --config "$RUNNER_TEMP/config" --playlists "$RUNNER_TEMP/playlists" \
-            --library "$RUNNER_TEMP/library.db" \
             --snapshot "$RUNNER_TEMP/window-windows-x86_64.png"
           test -s "$RUNNER_TEMP/window-windows-x86_64.png"
       - uses: actions/upload-artifact@v4
