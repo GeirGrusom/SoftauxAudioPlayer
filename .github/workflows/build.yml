@@ -117,39 +117,87 @@ jobs:
           path: ${{ runner.temp }}/window-linux-${{ matrix.arch }}.png
           if-no-files-found: error
 
-  # Windows has no audio output or media integration yet: those platform
-  # layers are for a later project. The build is here to catch what does not
-  # compile or link, and it starts and says that there is no audio output.
+  # Windows carries the same relocatable install tree as Linux: the player in
+  # bin and its bundled plugins in share. The player finds that tree from its
+  # own executable, wherever the archive is unpacked.
   windows:
     name: Windows x86_64
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      SOFTAUX_CREDITS_FILE: ${{ github.workspace }}/target/package/CREDITS-windows-x86_64.txt
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-windows
-      - run: cargo build --release --locked -p softaux-player
+      - name: Download the bundled plugins
+        shell: bash
+        run: ci/fetch-plugins.sh "$RUNNER_TEMP/plugins"
+      - name: Build the player and its credits
+        shell: bash
+        run: |
+          mkdir -p target/package
+          cargo build --release --locked -p softaux-player
+      - name: Stage the install tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 |
+            sed -n 's/.*"name":"softaux-player","version":"\([^"]*\)".*/\1/p')
+          tree="target/package/softaux-audio-player-$version-windows-x86_64"
+          plugins="$tree/share/softaux-audio-player/plugins"
+          mkdir -p "$tree/bin" "$plugins"
+          cp target/release/softaux-player.exe "$tree/bin/"
+          for package in "$RUNNER_TEMP/plugins"/*.softaux-plugin; do
+            [ -e "$package" ] || continue
+            cp "$package" "$plugins/"
+            if [ -f "$package.cwasm" ]; then
+              cp "$package.cwasm" "$plugins/"
+            fi
+          done
+          while read -r release file sum; do
+            case "$release" in '' | '#'*) continue ;; esac
+            test -f "$plugins/$file"
+          done < packaging/bundled-plugins.txt
+          cp LICENSE "$tree/"
+          cp target/package/CREDITS-windows-x86_64.txt "$tree/CREDITS.txt"
+          echo "PLAYER_TREE=$tree" >> "$GITHUB_ENV"
       - name: The binary reports the commit it was built from
         shell: bash
         run: |
-          reported=$(target/release/softaux-player.exe --version)
+          reported=$("$PLAYER_TREE/bin/softaux-player.exe" --version)
           echo "$reported"
           case "$reported" in *"($GITHUB_SHA)") ;; *) exit 1 ;; esac
-      # The window is opened, a picture is taken of it, and it closes. The
-      # picture shows the notice that no audio output is available. No user
+      - name: The packaged player finds every bundled plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(printf 'quit\n' | "$PLAYER_TREE/bin/softaux-player.exe" \
+            --headless --no-sound --no-desktop \
+            --plugins "$RUNNER_TEMP/installed-plugins" \
+            --cache "$RUNNER_TEMP/plugin-cache" \
+            --config "$RUNNER_TEMP/player-config" \
+            --playlists "$RUNNER_TEMP/player-playlists" \
+            --library "$RUNNER_TEMP/player-library.db" 2>&1 | tr -d '\r')
+          printf '%s\n' "$output"
+          actual=$(printf '%s\n' "$output" | grep -m1 '^plugins:')
+          expected='plugins: org.softaux.decoder.dsd org.softaux.dsp.equalizer org.softaux.decoder.flac org.softaux.decoder.mp3 org.softaux.decoder.opus org.softaux.visualizer.spectrum org.softaux.dsp.tempo org.softaux.decoder.wav'
+          test "$actual" = "$expected"
+      # The window is opened, a picture is taken of it, and it closes. No user
       # paths are given, so this also exercises the Windows directory resolver.
       - name: The player starts and opens its window
         shell: bash
         run: |
-          timeout 120 target/release/softaux-player.exe --no-desktop \
+          timeout 120 "$PLAYER_TREE/bin/softaux-player.exe" --no-desktop \
             --snapshot "$RUNNER_TEMP/window-windows-x86_64.png"
           test -s "$RUNNER_TEMP/window-windows-x86_64.png"
       - uses: actions/upload-artifact@v4
         with:
           name: softaux-audio-player-windows-x86_64-${{ github.sha }}
-          path: target/release/softaux-player.exe
+          path: ${{ env.PLAYER_TREE }}/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

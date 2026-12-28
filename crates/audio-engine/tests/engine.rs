@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use softaux_audio_engine::attribution::UnderrunCause;
 use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, Retired, UpdateEntry};
 use softaux_audio_engine::decode::{PipelineFormat, TrackFailure, TrackRequest};
-use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
+use softaux_audio_engine::engine::{DECODED_BUFFER, Engine, EngineConfig, EngineEvent};
 use softaux_audio_engine::output::{DEFAULT_BUFFER, RAMP};
 use softaux_platform::audio_device::{
     AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputBuffer,
@@ -505,7 +505,7 @@ fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
     );
 }
 
-// nornheim: SOFT-16/AC7
+// nornheim: SOFT-16/AC7, SOFT-16/AC13
 #[test]
 fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_one() {
     let mut rig = rig();
@@ -514,11 +514,40 @@ fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_on
     let second_track = rig.track("b.sxpcm", &pcm(RATE, &second));
 
     rig.engine.play(first_track);
+    // Let rendering reach the end before it is told what follows, while the
+    // device is still short of the join.
+    let mut played = rig.play_until(|rig| {
+        rig.engine
+            .render_status()
+            .is_some_and(|status| status.frames_rendered() >= 15_000)
+    });
+    assert!(rig.engine.frames_played() < 15_000);
     rig.engine.set_next(Some(second_track));
-    let played = rig.play_to_the_end();
+    // Have the continuation rendered before the device crosses the join, so
+    // the end and the start are both waiting to be reported.
+    played.extend(rig.play_until(|rig| {
+        rig.engine.frames_played() >= 14_000
+            && rig
+                .engine
+                .render_status()
+                .is_some_and(|status| status.frames_rendered() > 15_000)
+    }));
+    assert!(rig.engine.frames_played() < 15_000);
+    played.extend(rig.play_to_the_end());
 
     let expected = [as_f32(&first), as_f32(&second)].concat();
     assert_eq!(first_difference(&played, &expected), None);
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
 }
 
 // nornheim: SOFT-16/AC13
@@ -609,7 +638,11 @@ fn tone_split_across_two_files_of_different_rates_continues_smoothly_across_the_
 #[test]
 fn next_track_replaced_before_the_boundary_is_the_one_that_follows() {
     let mut rig = rig();
-    let first = counting(60_000);
+    // Keep the first track longer than both buffers and the blocks in flight
+    // can hold. Otherwise decoding can reach the boundary before the
+    // replacement is sent, even though the device has played only a little.
+    let read_ahead = DECODED_BUFFER + DEFAULT_BUFFER + Duration::from_secs(1);
+    let first = counting((u128::from(RATE) * read_ahead.as_micros() / 1_000_000) as usize);
     let replacement = counting(5_000);
     let first_track = rig.track("a.sxpcm", &pcm(RATE, &first));
     let unwanted = rig.track("b.sxpcm", &pcm(RATE, &vec![1000; 10_000]));
