@@ -84,14 +84,11 @@ mod tests {
     #[test]
     fn folder_that_is_not_there_is_reported_with_the_reason() {
         let directory = TempDir::new().unwrap();
+        let gone = directory.path().join("gone");
+        let reason = std::fs::read_dir(&gone).unwrap_err().to_string();
 
-        let listing = list(&directory.path().join("gone"), &Extensions::default());
+        let listing = list(&gone, &Extensions::default());
 
-        assert!(
-            listing
-                .as_ref()
-                .is_err_and(|reason| reason.contains("No such file")),
-            "the listing was {listing:?}"
-        );
+        assert_eq!(listing, Err(reason));
     }
 }

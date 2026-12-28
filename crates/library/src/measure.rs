@@ -633,8 +633,12 @@ mod tests {
         ended: Receiver<bool>,
     }
 
+    fn item_key(name: &str) -> ItemKey {
+        local::item(&track(name).path)
+    }
+
     fn root() -> RootKey {
-        let key = local::item(&Path::new(FOLDER).join("any.flac"));
+        let key = item_key("any.flac");
         RootKey {
             source: key.source,
             container: key.container,
@@ -644,6 +648,7 @@ mod tests {
     /// A piece of a file of the library, with no ReplayGain tags.
     fn piece(name: &str, subsong: u32) -> Stored {
         let mut record = read(&format!("{FOLDER}/{name}"));
+        record.item = item_key(name);
         record.root = Some(root());
         record.subsong = subsong;
         if let Ok(metadata) = &mut record.outcome {
@@ -741,7 +746,7 @@ mod tests {
         fn measuring(&self, name: &str, subsong: u32) -> Option<Measuring> {
             Reader::open(self.database.path())
                 .unwrap()
-                .measuring(&local::item(&Path::new(FOLDER).join(name)), subsong)
+                .measuring(&item_key(name), subsong)
                 .unwrap()
         }
 

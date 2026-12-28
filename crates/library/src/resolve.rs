@@ -26,10 +26,11 @@ pub fn resolve(track: &TrackRef) -> Result<TrackRef, Unplayable> {
         ErrorKind::PermissionDenied => Unplayable::NoPermission,
         _ => Unplayable::Unreadable(error.to_string()),
     };
-    let file = File::open(&track.path).map_err(unplayable)?;
-    if !file.metadata().map_err(unplayable)?.is_file() {
+    let metadata = std::fs::metadata(&track.path).map_err(unplayable)?;
+    if !metadata.is_file() {
         return Err(Unplayable::NotAFile);
     }
+    File::open(&track.path).map_err(unplayable)?;
     Ok(track.clone())
 }
 
