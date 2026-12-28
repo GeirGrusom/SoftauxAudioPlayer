@@ -10,7 +10,13 @@ use std::time::Duration;
 
 use slint::ComponentHandle;
 use slint::wgpu_30::WGPUConfiguration;
+#[cfg(target_os = "windows")]
+use slint::winit_030::WinitWindowAccessor;
+#[cfg(target_os = "windows")]
+use softaux_platform::media_integration;
 use softaux_playback_core::control::Message;
+#[cfg(target_os = "windows")]
+use softaux_playback_core::media::MediaBridge;
 use softaux_playback_core::state::{Change, PlayState, State};
 use softaux_plugin_host::bindings::types::TrackInfo;
 use softaux_plugin_host::diagnostics::Diagnostics;
@@ -286,8 +292,9 @@ pub fn run(
         library,
         library_events,
         runtime,
+        media_identity: _media_identity,
         ..
-    } = startup::start(options, Discovery::InBackground, true, gpu)?;
+    } = startup::start(options, Discovery::InBackground, true, gpu, cfg!(windows))?;
     let mut host = None;
     let mut frames = None;
     let mut visualizations: Box<dyn VisualizationPort> = Box::new(NoVisualization);
@@ -324,6 +331,47 @@ pub fn run(
         shell.show_controls_page();
     }
     SHELL.set(Some(Rc::clone(&shell)));
+    #[cfg(target_os = "windows")]
+    if let Some(identity) = _media_identity {
+        let shell = Rc::clone(&shell);
+        let messages = control.sender();
+        let changes = control.subscribe();
+        let spawned = slint::spawn_local(async move {
+            // Slint creates the native window when the event loop first runs.
+            // Wait for that exact window rather than using a foreground HWND.
+            let window = match shell.window().window().winit_window().await {
+                Ok(window) => window,
+                Err(error) => {
+                    eprintln!("the desktop's media integration could not be reached: {error}");
+                    return;
+                }
+            };
+            let bridge = MediaBridge::start(
+                messages,
+                changes,
+                move |on_command| {
+                    let dispatch = Arc::new(|call: media_integration::WindowCall| {
+                        slint::invoke_from_event_loop(call).map_err(|error| {
+                            media_integration::MediaError::Unavailable(error.to_string())
+                        })
+                    });
+                    media_integration::start_for_window(
+                        identity,
+                        on_command,
+                        window.as_ref(),
+                        dispatch,
+                    )
+                },
+                |_| {},
+            );
+            if let Err(error) = bridge {
+                eprintln!("{error}");
+            }
+        });
+        if let Err(error) = spawned {
+            eprintln!("the desktop's media integration could not be started: {error}");
+        }
+    }
     forward(control.subscribe(), |shell, change| shell.apply(&change));
     forward(library_events, Shell::library_event);
     if let Some(frames) = frames {
@@ -359,6 +407,8 @@ pub fn run(
     }
 
     let result = shell.run().map_err(text);
+    #[cfg(target_os = "windows")]
+    media_integration::close_window_resources();
     SHELL.set(None);
     drop(shell);
     // The visualization thread ends, and its visualizer with it.

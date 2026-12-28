@@ -5262,9 +5262,11 @@ version = "2.0.0"
 dependencies = [
  "audio_thread_priority",
  "cpal",
+ "raw-window-handle",
  "tempfile",
  "thiserror 2.0.21",
  "uds_windows",
+ "windows",
  "zbus",
 ]
 
