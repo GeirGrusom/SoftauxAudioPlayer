@@ -2,9 +2,12 @@
 //!
 //! The interface the player publishes track, state and position through and
 //! receives transport commands from. On Linux that is MPRIS over D-Bus. On
-//! Windows it is SMTC, attached to the player's own window. On other systems
-//! there is no implementation yet and [`start`] says so.
+//! Windows, SMTC provides the system media session and `ITaskbarList3` the
+//! buttons below the player's taskbar thumbnail, both for its own window. On
+//! other systems there is no implementation yet and [`start`] says so.
 
+#[cfg(target_os = "windows")]
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -122,6 +125,15 @@ pub enum MediaError {
     Unavailable(String),
 }
 
+/// Work that must run on the thread that owns the player's window.
+#[cfg(target_os = "windows")]
+pub type WindowCall = Box<dyn FnOnce() + Send + 'static>;
+
+/// Posts work to the thread that owns the player's window.
+#[cfg(target_os = "windows")]
+pub type WindowDispatcher =
+    Arc<dyn Fn(WindowCall) -> Result<(), MediaError> + Send + Sync + 'static>;
+
 /// Starts the media integration of the operating system.
 #[cfg(target_os = "linux")]
 pub fn start(
@@ -146,13 +158,22 @@ pub fn start(
 ///
 /// The window must be the live Win32 window on whose UI thread this is called.
 /// SMTC cannot be attached to a desktop app before that window exists.
+/// `dispatch` posts taskbar work to that same thread.
 #[cfg(target_os = "windows")]
 pub fn start_for_window(
     identity: Identity,
     on_command: OnCommand,
     window: &impl raw_window_handle::HasWindowHandle,
+    dispatch: WindowDispatcher,
 ) -> Result<Box<dyn MediaIntegration + Send>, MediaError> {
     Ok(Box::new(smtc::Smtc::on_window(
-        identity, on_command, window,
+        identity, on_command, window, dispatch,
     )?))
+}
+
+/// Releases window-thread resources after the UI event loop returns.
+/// Call this on the window's UI thread before dropping the window itself.
+#[cfg(target_os = "windows")]
+pub fn close_window_resources() {
+    smtc::close_window_resources();
 }

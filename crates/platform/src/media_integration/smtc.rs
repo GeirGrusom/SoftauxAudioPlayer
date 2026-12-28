@@ -5,6 +5,8 @@
 //! Construction happens on the window's UI thread. The resulting WinRT objects
 //! are agile, so the media bridge can publish updates from its own thread.
 
+mod taskbar;
+
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,9 +29,10 @@ use windows::Win32::System::WinRT::{
 };
 use windows::core::{Error, HRESULT, HSTRING, Interface, Ref};
 
+use self::taskbar::Taskbar;
 use super::{
     Identity, LoopStatus, MediaCommand, MediaError, MediaIntegration, NowPlaying, OnCommand,
-    PlaybackStatus, TrackDescription,
+    PlaybackStatus, TrackDescription, WindowDispatcher,
 };
 
 const TICKS_PER_SECOND: u64 = 10_000_000;
@@ -295,6 +298,7 @@ pub struct Smtc {
     timeline: SystemMediaTransportControlsTimelineProperties,
     shared: Arc<Shared>,
     tokens: EventTokens,
+    taskbar: Option<Taskbar>,
     /// The metadata last accepted by Windows. The outer `None` means that
     /// no metadata publication has succeeded yet.
     shown_track: Option<Option<TrackDescription>>,
@@ -311,6 +315,7 @@ impl Smtc {
         identity: Identity,
         on_command: OnCommand,
         window: &impl HasWindowHandle,
+        dispatch: WindowDispatcher,
     ) -> Result<Self, MediaError> {
         let hwnd = hwnd_of(window)?;
         initialize_winrt()?;
@@ -329,6 +334,7 @@ impl Smtc {
             timeline,
             shared,
             tokens: EventTokens::default(),
+            taskbar: None,
             shown_track: None,
             shown_transport: None,
             errors: BTreeMap::new(),
@@ -357,6 +363,16 @@ impl Smtc {
             .controls
             .AutoRepeatModeChangeRequested(&repeat_handler(Arc::clone(&this.shared))))?;
         this.tokens.repeat = Some(token);
+
+        // The thumbnail toolbar is independent of SMTC. A taskbar failure
+        // must not take away the working lock-screen media session.
+        this.taskbar = match Taskbar::on_window(hwnd, Arc::clone(&this.shared), dispatch) {
+            Ok(taskbar) => Some(taskbar),
+            Err(error) => {
+                eprintln!("Windows taskbar media buttons are unavailable: {error}");
+                None
+            }
+        };
         Ok(this)
     }
 
@@ -484,6 +500,9 @@ impl MediaIntegration for Smtc {
         // has a timeline that must be moved as playback advances.
         let result = self.update_timeline(now);
         self.published("timeline", result);
+        if let Some(taskbar) = &self.taskbar {
+            taskbar.update(now);
+        }
     }
 
     fn seeked(&mut self, position: Duration) {
@@ -518,6 +537,11 @@ impl Drop for Smtc {
             let _ = self.controls.RemoveAutoRepeatModeChangeRequested(token);
         }
     }
+}
+
+/// Releases resources that must be dropped on the window's UI thread.
+pub(super) fn close_window_resources() {
+    taskbar::close_window_resources();
 }
 
 #[cfg(test)]

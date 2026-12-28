@@ -350,7 +350,17 @@ pub fn run(
                 messages,
                 changes,
                 move |on_command| {
-                    media_integration::start_for_window(identity, on_command, window.as_ref())
+                    let dispatch = Arc::new(|call: media_integration::WindowCall| {
+                        slint::invoke_from_event_loop(call).map_err(|error| {
+                            media_integration::MediaError::Unavailable(error.to_string())
+                        })
+                    });
+                    media_integration::start_for_window(
+                        identity,
+                        on_command,
+                        window.as_ref(),
+                        dispatch,
+                    )
                 },
                 |_| {},
             );
@@ -397,6 +407,8 @@ pub fn run(
     }
 
     let result = shell.run().map_err(text);
+    #[cfg(target_os = "windows")]
+    media_integration::close_window_resources();
     SHELL.set(None);
     drop(shell);
     // The visualization thread ends, and its visualizer with it.
