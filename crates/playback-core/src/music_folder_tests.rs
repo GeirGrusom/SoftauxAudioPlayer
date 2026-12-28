@@ -7,14 +7,15 @@ use crate::core::{Command, SAVE_DELAY};
 use crate::persist::{Saved, SavedFile, SavedSettings, settings_from_text};
 use crate::ports::{EngineReport, FolderNews, FolderReport, PluginReport};
 use crate::state::{Change, FolderStatus, MusicFolder, Notice, Plugins, Scan};
-use crate::testing::{Rig, bare, rig, rig_of};
+use crate::testing::{Rig, bare, fixture_path, rig, rig_of};
 
 fn folder(path: &str) -> MusicFolder {
-    MusicFolder::new(path.into())
+    MusicFolder::new(fixture_path(path))
 }
 
 fn add(rig: &mut Rig, path: &str) {
-    rig.core.command(Command::AddMusicFolder(path.into()));
+    rig.core
+        .command(Command::AddMusicFolder(fixture_path(path)));
 }
 
 /// A rig with these music folders, and nothing published yet.
@@ -33,7 +34,7 @@ fn given(rig: &Rig) -> Option<Vec<PathBuf>> {
 }
 
 fn paths(paths: &[&str]) -> Vec<PathBuf> {
-    paths.iter().map(PathBuf::from).collect()
+    paths.iter().map(|path| fixture_path(path)).collect()
 }
 
 fn restored_with(folders: &[&str]) -> Rig {
@@ -105,6 +106,17 @@ fn music_folder_given_relative_is_kept_under_the_working_directory() {
     );
 }
 
+// nornheim: SOFT-82/AC3
+#[test]
+fn music_folder_given_relative_is_removed_under_the_working_directory() {
+    let mut rig = rig(0);
+    add(&mut rig, "music");
+
+    rig.core.command(Command::RemoveMusicFolder("music".into()));
+
+    assert_eq!(rig.core.state().music_folders, []);
+}
+
 // nornheim: SOFT-82/AC1
 #[test]
 fn music_folder_added_is_given_to_the_library_with_the_others() {
@@ -169,7 +181,7 @@ fn music_folder_removed_is_published_as_gone() {
     let mut rig = with_folders(&["/music", "/mnt/more"]);
 
     rig.core
-        .command(Command::RemoveMusicFolder("/music".into()));
+        .command(Command::RemoveMusicFolder(fixture_path("/music")));
 
     assert_eq!(
         rig.published(),
@@ -183,7 +195,7 @@ fn library_is_given_the_music_folders_without_the_one_removed() {
     let mut rig = with_folders(&["/music", "/mnt/more"]);
 
     rig.core
-        .command(Command::RemoveMusicFolder("/music".into()));
+        .command(Command::RemoveMusicFolder(fixture_path("/music")));
 
     assert_eq!(given(&rig), Some(paths(&["/mnt/more"])));
 }
@@ -195,7 +207,7 @@ fn removing_a_folder_that_is_not_a_music_folder_leaves_the_state_as_it_was() {
     let before = rig.core.state().clone();
 
     rig.core
-        .command(Command::RemoveMusicFolder("/elsewhere".into()));
+        .command(Command::RemoveMusicFolder(fixture_path("/elsewhere")));
 
     assert_eq!(rig.core.state(), &before);
 }
@@ -205,7 +217,7 @@ fn removing_a_folder_that_is_not_a_music_folder_leaves_the_state_as_it_was() {
 fn music_folders_written_after_one_is_removed_are_the_ones_left() {
     let mut rig = with_folders(&["/music", "/mnt/more"]);
     rig.core
-        .command(Command::RemoveMusicFolder("/music".into()));
+        .command(Command::RemoveMusicFolder(fixture_path("/music")));
 
     rig.advance(SAVE_DELAY);
 
@@ -230,7 +242,7 @@ fn music_folder_the_library_has_read_is_published_as_read() {
     let mut rig = with_folders(&["/music", "/mnt/more"]);
 
     rig.core.music_folder_reported(FolderReport {
-        folder: "/mnt/more".into(),
+        folder: fixture_path("/mnt/more"),
         news: FolderNews::Status(FolderStatus::Read),
     });
 
@@ -252,7 +264,7 @@ fn music_folder_that_cannot_be_watched_is_published_with_the_reason() {
     let mut rig = with_folders(&["/music"]);
 
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Unwatched("the limit on watches was reached".into()),
     });
 
@@ -268,7 +280,7 @@ fn music_folder_that_is_not_there_is_published_as_missing() {
     let mut rig = with_folders(&["/music"]);
 
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Status(FolderStatus::Missing),
     });
 
@@ -285,7 +297,7 @@ fn report_of_a_folder_that_is_no_longer_a_music_folder_leaves_the_state_as_it_wa
     let before = rig.core.state().clone();
 
     rig.core.music_folder_reported(FolderReport {
-        folder: "/removed".into(),
+        folder: fixture_path("/removed"),
         news: FolderNews::Status(FolderStatus::Read),
     });
 
@@ -299,7 +311,7 @@ fn what_the_library_says_of_a_music_folder_is_not_written_to_the_settings_file()
     rig.advance(SAVE_DELAY);
     let written = rig.shared.borrow().saves.len();
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Status(FolderStatus::Read),
     });
 
@@ -332,7 +344,7 @@ fn progress_of_the_scan_is_published() {
 fn subscriber_that_comes_later_is_sent_the_music_folders_as_the_library_last_reported_them() {
     let mut rig = with_folders(&["/music"]);
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Status(FolderStatus::Read),
     });
     let (subscriber, changes) = std::sync::mpsc::channel();
@@ -375,7 +387,7 @@ fn library_is_told_that_the_formats_may_have_changed_when_the_plugins_have_been_
 
 fn unwatched(rig: &mut Rig, folder: &str, reason: &str) {
     rig.core.music_folder_reported(FolderReport {
-        folder: folder.into(),
+        folder: fixture_path(folder),
         news: FolderNews::Unwatched(reason.into()),
     });
 }
@@ -404,7 +416,7 @@ fn music_folder_that_stops_being_watched_is_announced_with_the_reason() {
     assert_eq!(
         notices(&rig.published()),
         [Notice::MusicFolderUnwatched {
-            folder: "/music".into(),
+            folder: fixture_path("/music"),
             reason: "the limit on watched folders was reached".into(),
         }]
     );
@@ -434,7 +446,7 @@ fn music_folder_reported_as_not_watched_a_second_time_is_announced_once() {
 fn music_folder_that_is_not_watched_keeps_what_the_library_said_of_its_contents() {
     let mut rig = with_folders(&["/music"]);
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Status(FolderStatus::Read),
     });
 
@@ -458,7 +470,7 @@ fn music_folder_that_is_watched_again_is_published_without_a_reason() {
     );
 
     rig.core.music_folder_reported(FolderReport {
-        folder: "/music".into(),
+        folder: fixture_path("/music"),
         news: FolderNews::Watched,
     });
 
@@ -482,7 +494,7 @@ fn subscriber_that_comes_later_is_told_of_a_music_folder_that_is_not_watched() {
     assert_eq!(
         notices(&told),
         [Notice::MusicFolderUnwatched {
-            folder: "/music".into(),
+            folder: fixture_path("/music"),
             reason: "the limit on watched folders was reached".into(),
         }]
     );

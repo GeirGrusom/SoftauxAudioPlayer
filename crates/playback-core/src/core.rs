@@ -1036,6 +1036,7 @@ impl<E: EnginePort + PluginPort, L: LibraryPort> Core<E, L> {
                 }
             }
             Command::RemoveMusicFolder(folder) => {
+                let folder = MusicFolder::new(std::path::absolute(&folder).unwrap_or(folder)).path;
                 let folders = &mut self.state.music_folders;
                 let before = folders.len();
                 folders.retain(|named| named.path != folder);

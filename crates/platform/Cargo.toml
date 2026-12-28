@@ -16,6 +16,10 @@ thiserror.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# The standard library's Windows Unix-socket API is not stable yet.
+uds_windows = "1.2.1"
+
 [dev-dependencies]
 tempfile.workspace = true
 

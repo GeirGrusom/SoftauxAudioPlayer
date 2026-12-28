@@ -23,15 +23,22 @@ pub fn default_socket(application: &str) -> Option<PathBuf> {
     Some(PathBuf::from(runtime).join(format!("{application}.sock")))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod imp {
     use std::io::{self, Read, Write};
+    #[cfg(unix)]
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    #[cfg(unix)]
     use std::os::unix::net::{UnixListener, UnixStream};
+    #[cfg(windows)]
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::thread::{self, JoinHandle};
+
+    #[cfg(windows)]
+    use uds_windows::{UnixListener, UnixStream};
 
     use super::Claim;
 
@@ -39,6 +46,7 @@ mod imp {
     const MESSAGE_LIMIT: u64 = 16 * 1024 * 1024;
 
     /// The files as bytes: each path, then a zero byte, which no path holds.
+    #[cfg(unix)]
     fn encode(files: &[PathBuf]) -> Vec<u8> {
         let mut bytes = Vec::new();
         for file in files {
@@ -48,11 +56,41 @@ mod imp {
         bytes
     }
 
+    /// The files as UTF-16 bytes: each path, then a zero unit, which no path
+    /// holds.
+    #[cfg(windows)]
+    fn encode(files: &[PathBuf]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for file in files {
+            for unit in file.as_os_str().encode_wide() {
+                bytes.extend_from_slice(&unit.to_le_bytes());
+            }
+            bytes.extend_from_slice(&0u16.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[cfg(unix)]
     fn decode(bytes: &[u8]) -> Vec<PathBuf> {
         bytes
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())
             .map(|path| std::ffi::OsString::from_vec(path.to_vec()).into())
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn decode(bytes: &[u8]) -> Vec<PathBuf> {
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        units
+            .split(|unit| *unit == 0)
+            .filter(|path| !path.is_empty())
+            .map(|path| std::ffi::OsString::from_wide(path).into())
             .collect()
     }
 
@@ -144,7 +182,7 @@ mod imp {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod imp {
     use std::io;
     use std::path::{Path, PathBuf};
@@ -175,7 +213,7 @@ pub fn claim(socket: &Path, files: &[PathBuf]) -> io::Result<Claim> {
     imp::claim(socket, files)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
@@ -255,7 +293,10 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let socket = directory.path().join("player.sock");
         // Bound and dropped without being taken away, as after a crash.
+        #[cfg(unix)]
         drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        #[cfg(windows)]
+        drop(uds_windows::UnixListener::bind(&socket).unwrap());
 
         let next = claim(&socket, &files()).unwrap();
 
