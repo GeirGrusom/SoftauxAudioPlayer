@@ -19,11 +19,15 @@ out=${1:-$root/target/bundled-plugins}
 mkdir -p "$out"
 
 sum_of() {
-    sha256sum "$1" | cut -d ' ' -f 1
+    # MSYS sha256sum prefixes the hash with a backslash when it escapes a
+    # Windows path. CRLF output must not become part of the hash either.
+    sha256sum "$1" | cut -d ' ' -f 1 | sed 's/^\\//' | tr -d '\r\n'
 }
 
 wanted=""
 while read -r release file sum; do
+    # A Windows checkout may give the manifest CRLF line endings.
+    sum=${sum%"$(printf '\r')"}
     case "$release" in '' | '#'*) continue ;; esac
     wanted="$wanted $file"
     if [ -f "$out/$file" ] && [ "$(sum_of "$out/$file")" = "$sum" ]; then
