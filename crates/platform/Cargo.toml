@@ -19,6 +19,14 @@ zbus.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
 # The standard library's Windows Unix-socket API is not stable yet.
 uds_windows = "1.2.1"
+raw-window-handle = "0.6"
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Media",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

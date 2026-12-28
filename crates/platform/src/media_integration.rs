@@ -2,12 +2,15 @@
 //!
 //! The interface the player publishes track, state and position through and
 //! receives transport commands from. On Linux that is MPRIS over D-Bus. On
-//! other systems there is no implementation yet and [`start`] says so.
+//! Windows it is SMTC, attached to the player's own window. On other systems
+//! there is no implementation yet and [`start`] says so.
 
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 pub mod mpris;
+#[cfg(target_os = "windows")]
+mod smtc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlaybackStatus {
@@ -137,4 +140,19 @@ pub fn start(
     _on_command: OnCommand,
 ) -> Result<Box<dyn MediaIntegration + Send>, MediaError> {
     Err(MediaError::Unsupported)
+}
+
+/// Starts Windows' media integration for the player's own window.
+///
+/// The window must be the live Win32 window on whose UI thread this is called.
+/// SMTC cannot be attached to a desktop app before that window exists.
+#[cfg(target_os = "windows")]
+pub fn start_for_window(
+    identity: Identity,
+    on_command: OnCommand,
+    window: &impl raw_window_handle::HasWindowHandle,
+) -> Result<Box<dyn MediaIntegration + Send>, MediaError> {
+    Ok(Box::new(smtc::Smtc::on_window(
+        identity, on_command, window,
+    )?))
 }

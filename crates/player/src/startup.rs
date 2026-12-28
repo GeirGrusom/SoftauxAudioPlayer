@@ -83,6 +83,9 @@ pub struct Started {
     /// The Library's answers that are for the user interface.
     pub library_events: Receiver<LibraryEvent>,
     pub runtime: Arc<PluginRuntime>,
+    /// The identity to use when a windowed platform starts media integration
+    /// after its native window has been created.
+    pub media_identity: Option<media_integration::Identity>,
     _listening: Option<Listening>,
 }
 
@@ -95,12 +98,14 @@ pub struct Visualization {
 
 /// Starts the engine, the Library and Playback Core, and takes part in the
 /// desktop when asked to. With `play_files`, the files named at the start
-/// are played, not only queued.
+/// are played, not only queued. When `defer_media` is true, the caller starts
+/// media integration later with the identity in [`Started::media_identity`].
 pub fn start(
     mut options: Options,
     discovery: Discovery,
     play_files: bool,
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
+    defer_media: bool,
 ) -> Result<Started, String> {
     let text = |error: wasmtime::Error| error.to_string();
     let runtime = Arc::new(
@@ -281,17 +286,22 @@ pub fn start(
             }));
         })
     });
+    let mut media_identity = None;
     if options.desktop {
         let identity = desktop::identity(mime_types);
-        // The media keys are a convenience: without them the player plays.
-        let bridge = MediaBridge::start(
-            control.sender(),
-            control.subscribe(),
-            |on_command| media_integration::start(identity, on_command),
-            |_| {},
-        );
-        if let Err(error) = bridge {
-            eprintln!("{error}");
+        if defer_media {
+            media_identity = Some(identity);
+        } else {
+            // The media keys are a convenience: without them the player plays.
+            let bridge = MediaBridge::start(
+                control.sender(),
+                control.subscribe(),
+                |on_command| media_integration::start(identity, on_command),
+                |_| {},
+            );
+            if let Err(error) = bridge {
+                eprintln!("{error}");
+            }
         }
         if let (Some(directory), Ok(executable)) = (
             desktop_entry::applications_directory(),
@@ -315,6 +325,7 @@ pub fn start(
         library,
         library_events,
         runtime,
+        media_identity,
         _listening: listening,
     })
 }

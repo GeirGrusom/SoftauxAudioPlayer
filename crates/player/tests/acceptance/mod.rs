@@ -234,6 +234,7 @@ impl Player {
             Discovery::First,
             false,
             Some(gpu),
+            false,
         )
         .unwrap();
         let changes = started.control.subscribe();

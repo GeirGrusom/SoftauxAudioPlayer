@@ -138,7 +138,7 @@ pub fn run(
 ) -> Result<(), String> {
     // The plugins are found before anything can be played, so that a
     // command given at once has the decoders it needs.
-    let started = startup::start(options, Discovery::First, false, None)?;
+    let started = startup::start(options, Discovery::First, false, None, false)?;
     let control = &started.control;
     // Where the code of the plugins found came from.
     let counts = started.code.counts();
