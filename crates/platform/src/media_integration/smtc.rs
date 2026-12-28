@@ -5,6 +5,7 @@
 //! Construction happens on the window's UI thread. The resulting WinRT objects
 //! are agile, so the media bridge can publish updates from its own thread.
 
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -294,7 +295,13 @@ pub struct Smtc {
     timeline: SystemMediaTransportControlsTimelineProperties,
     shared: Arc<Shared>,
     tokens: EventTokens,
-    shown: Option<NowPlaying>,
+    /// The metadata last accepted by Windows. The outer `None` means that
+    /// no metadata publication has succeeded yet.
+    shown_track: Option<Option<TrackDescription>>,
+    /// The transport last accepted by Windows.
+    shown_transport: Option<NowPlaying>,
+    /// The last error for each kind of publication, to avoid repeated logs.
+    errors: BTreeMap<&'static str, String>,
     com_thread: Option<std::thread::ThreadId>,
 }
 
@@ -314,6 +321,7 @@ impl Smtc {
             now: Mutex::new(NowPlaying::default()),
             on_command,
         });
+        let initial = NowPlaying::default();
         let mut this = Self {
             identity,
             controls,
@@ -321,11 +329,15 @@ impl Smtc {
             timeline,
             shared,
             tokens: EventTokens::default(),
-            shown: None,
+            shown_track: None,
+            shown_transport: None,
+            errors: BTreeMap::new(),
             com_thread: Some(std::thread::current().id()),
         };
-        os(this.show_transport(&NowPlaying::default()))?;
+        os(this.show_transport(&initial))?;
         os(this.show_track(None))?;
+        this.shown_transport = Some(initial);
+        this.shown_track = Some(None);
 
         // Register through a fully constructed value so an error part-way
         // through still runs Drop and removes the handlers already added.
@@ -355,6 +367,25 @@ impl Smtc {
             self.com_thread = Some(thread);
         }
         Ok(())
+    }
+
+    /// Reports a failed publication once, and says whether Windows accepted
+    /// it. A success clears the old error so a later failure is visible too.
+    fn published(&mut self, operation: &'static str, result: windows::core::Result<()>) -> bool {
+        match result {
+            Ok(()) => {
+                self.errors.remove(operation);
+                true
+            }
+            Err(error) => {
+                let message = format!("{error} [HRESULT 0x{:08X}]", error.code().0 as u32);
+                if self.errors.get(operation) != Some(&message) {
+                    eprintln!("Windows SMTC {operation} publication failed: {message}");
+                }
+                self.errors.insert(operation, message);
+                false
+            }
+        }
     }
 
     fn show_transport(&self, now: &NowPlaying) -> windows::core::Result<()> {
@@ -429,14 +460,13 @@ impl MediaIntegration for Smtc {
             eprintln!("{error}");
             return;
         }
-        let before = self.shown.replace(now.clone());
-        if before
-            .as_ref()
-            .is_none_or(|before| before.track != now.track)
-        {
-            let _ = self.show_track(now.track.as_ref());
+        if self.shown_track.as_ref() != Some(&now.track) {
+            let result = self.show_track(now.track.as_ref());
+            if self.published("metadata", result) {
+                self.shown_track = Some(now.track.clone());
+            }
         }
-        if before.as_ref().is_none_or(|before| {
+        if self.shown_transport.as_ref().is_none_or(|before| {
             before.status != now.status
                 || before.shuffle != now.shuffle
                 || before.loop_status != now.loop_status
@@ -445,11 +475,15 @@ impl MediaIntegration for Smtc {
                 || before.can_go_previous != now.can_go_previous
                 || before.can_seek != now.can_seek
         }) {
-            let _ = self.show_transport(now);
+            let result = self.show_transport(now);
+            if self.published("transport", result) {
+                self.shown_transport = Some(now.clone());
+            }
         }
         // Position is not part of the change announcement on MPRIS, but SMTC
         // has a timeline that must be moved as playback advances.
-        let _ = self.update_timeline(now);
+        let result = self.update_timeline(now);
+        self.published("timeline", result);
     }
 
     fn seeked(&mut self, position: Duration) {
@@ -461,7 +495,8 @@ impl MediaIntegration for Smtc {
             position,
             ..self.shared.now()
         };
-        let _ = self.update_timeline(&now);
+        let result = self.update_timeline(&now);
+        self.published("timeline", result);
     }
 }
 
