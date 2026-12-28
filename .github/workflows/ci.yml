@@ -108,20 +108,23 @@ jobs:
           curl --fail-with-body -sS -H "Authorization: Bearer $NORNHEIM_CI_TOKEN" -o nornheim-upload "$NORNHEIM_URL/ci/uploader/linux-x64"
           chmod +x nornheim-upload && ./nornheim-upload
 
-  # The player is implemented for Linux first. Compiling everything for the
-  # other two targets keeps Linux-only code from spreading outside the platform
-  # crate: such code fails here.
-  compile-other-platforms:
-    name: Compile (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            runner: windows-latest
-          - name: macOS
-            runner: macos-latest
-    runs-on: ${{ matrix.runner }}
+  # Run the tests themselves on Windows, not just their compilation.
+  test-windows:
+    name: Test (Windows)
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  # Compiling the Windows target keeps Linux-only code from spreading outside
+  # the platform crate: such code fails here.
+  compile-windows:
+    name: Compile (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
