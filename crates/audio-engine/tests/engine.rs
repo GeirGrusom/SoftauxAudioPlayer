@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use softaux_audio_engine::attribution::UnderrunCause;
 use softaux_audio_engine::chain::{ChainUpdate, PreparedSlot, Retired, UpdateEntry};
 use softaux_audio_engine::decode::{PipelineFormat, TrackFailure, TrackRequest};
-use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
+use softaux_audio_engine::engine::{DECODED_BUFFER, Engine, EngineConfig, EngineEvent};
 use softaux_audio_engine::output::{DEFAULT_BUFFER, RAMP};
 use softaux_platform::audio_device::{
     AudioHost, CallbackTiming, DeviceChoice, DeviceError, DeviceInfo, MakeCallback, OutputBuffer,
@@ -609,7 +609,11 @@ fn tone_split_across_two_files_of_different_rates_continues_smoothly_across_the_
 #[test]
 fn next_track_replaced_before_the_boundary_is_the_one_that_follows() {
     let mut rig = rig();
-    let first = counting(60_000);
+    // Keep the first track longer than both buffers and the blocks in flight
+    // can hold. Otherwise decoding can reach the boundary before the
+    // replacement is sent, even though the device has played only a little.
+    let read_ahead = DECODED_BUFFER + DEFAULT_BUFFER + Duration::from_secs(1);
+    let first = counting((u128::from(RATE) * read_ahead.as_micros() / 1_000_000) as usize);
     let replacement = counting(5_000);
     let first_track = rig.track("a.sxpcm", &pcm(RATE, &first));
     let unwanted = rig.track("b.sxpcm", &pcm(RATE, &vec![1000; 10_000]));
