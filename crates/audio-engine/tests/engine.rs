@@ -505,7 +505,7 @@ fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
     );
 }
 
-// nornheim: SOFT-16/AC7
+// nornheim: SOFT-16/AC7, SOFT-16/AC13
 #[test]
 fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_one() {
     let mut rig = rig();
@@ -514,11 +514,40 @@ fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_on
     let second_track = rig.track("b.sxpcm", &pcm(RATE, &second));
 
     rig.engine.play(first_track);
+    // Let rendering reach the end before it is told what follows, while the
+    // device is still short of the join.
+    let mut played = rig.play_until(|rig| {
+        rig.engine
+            .render_status()
+            .is_some_and(|status| status.frames_rendered() >= 15_000)
+    });
+    assert!(rig.engine.frames_played() < 15_000);
     rig.engine.set_next(Some(second_track));
-    let played = rig.play_to_the_end();
+    // Have the continuation rendered before the device crosses the join, so
+    // the end and the start are both waiting to be reported.
+    played.extend(rig.play_until(|rig| {
+        rig.engine.frames_played() >= 14_000
+            && rig
+                .engine
+                .render_status()
+                .is_some_and(|status| status.frames_rendered() > 15_000)
+    }));
+    assert!(rig.engine.frames_played() < 15_000);
+    played.extend(rig.play_to_the_end());
 
     let expected = [as_f32(&first), as_f32(&second)].concat();
     assert_eq!(first_difference(&played, &expected), None);
+    assert_eq!(
+        rig.heard(),
+        [
+            EngineEvent::TrackStarted {
+                track: 1,
+                position: 0
+            },
+            EngineEvent::TrackBoundary { from: 1, to: 2 },
+            EngineEvent::EndOfAudio,
+        ]
+    );
 }
 
 // nornheim: SOFT-16/AC13

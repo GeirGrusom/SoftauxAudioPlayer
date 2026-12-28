@@ -939,10 +939,20 @@ impl Engine {
                 }
                 Timed::Marker(StreamMarker::EndOfStream { .. } | StreamMarker::Flush { .. }) => {}
                 Timed::StreamEnded => {
-                    self.audible = None;
-                    self.ended = None;
-                    self.playing = false;
-                    events.push(EngineEvent::EndOfAudio);
+                    // Decoding can reach the end before it learns what
+                    // follows. A track starting at this same output frame
+                    // leaves the listener no end to report: keep the state
+                    // that makes its start a boundary from the previous one.
+                    let continues = self.timeline.front().is_some_and(|(next_at, next)| {
+                        *next_at == at_frame
+                            && matches!(next, Timed::Marker(StreamMarker::TrackStart { .. }))
+                    });
+                    if !continues {
+                        self.audible = None;
+                        self.ended = None;
+                        self.playing = false;
+                        events.push(EngineEvent::EndOfAudio);
+                    }
                 }
             }
         }
