@@ -80,8 +80,10 @@ and are not built here.
 `packaging/bundled-plugins.txt` names the release and the SHA-256 of each
 package the player is bundled with. `ci/fetch-plugins.sh` downloads them
 into `target/bundled-plugins` and checks the sums. The build workflow does
-that for every build and puts the packages into the install tree, where
-`ci/package-linux.sh` compiles each for the tree's architecture.
+that for every build and puts the packages into the install tree.
+`ci/package-linux.sh` compiles each for the tree's architecture. The Windows
+tree carries the packages without precompiled code, so the player compiles
+them into the listener's cache on first use.
 
 The tests that play files with the bundled plugins need the packages, so
 they are ignored until the script has been run. They are not needed for
