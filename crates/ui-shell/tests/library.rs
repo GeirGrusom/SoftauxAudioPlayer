@@ -842,7 +842,12 @@ fn statuses(rig: &Rig) -> Vec<String> {
 // nornheim: SOFT-88/AC1
 #[test]
 fn settings_list_the_music_folders() {
-    let rig = with_settings(vec![folder("/music"), folder("/mnt/more")]);
+    let folders = vec![folder("/music"), folder("/mnt/more")];
+    let expected: Vec<String> = folders
+        .iter()
+        .map(|folder| folder.path.to_string_lossy().into_owned())
+        .collect();
+    let rig = with_settings(folders);
 
     let paths: Vec<String> = settings_view(&rig)
         .get_music_folders()
@@ -850,7 +855,7 @@ fn settings_list_the_music_folders() {
         .map(|row| row.path.to_string())
         .collect();
 
-    assert_eq!(paths, ["/music", "/mnt/more"]);
+    assert_eq!(paths, expected);
 }
 
 // nornheim: SOFT-88/AC1

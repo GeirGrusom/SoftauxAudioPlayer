@@ -281,6 +281,7 @@ fn details_show_every_tag_and_the_format_of_the_row_picked() {
 
     queue_view(&rig).invoke_picked(0);
 
+    let file = track(1).path.to_string_lossy().into_owned();
     assert_eq!(
         details(&rig),
         [
@@ -290,7 +291,7 @@ fn details_show_every_tag_and_the_format_of_the_row_picked() {
             (":duration", "3:07"),
             (":format", "FLAC"),
             (":sample-rate", "44100 Hz"),
-            (":file", "/music/Album/01 Track.flac"),
+            (":file", file.as_str()),
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
     );
@@ -304,10 +305,8 @@ fn details_of_a_track_without_tags_show_its_file() {
 
     queue_view(&rig).invoke_picked(0);
 
-    assert_eq!(
-        details(&rig),
-        [(":file".to_owned(), "/music/Album/01 Track.flac".to_owned())]
-    );
+    let file = track(1).path.to_string_lossy().into_owned();
+    assert_eq!(details(&rig), [(":file".to_owned(), file)]);
 }
 
 // nornheim: SOFT-31/AC8
