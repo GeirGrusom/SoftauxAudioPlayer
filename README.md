@@ -56,7 +56,7 @@ work over.
 | Dependency licences | `cargo deny check licenses sources` (needs `cargo-deny`) |
 | Miri, for modules that use unsafe | `ci/miri-unsafe-modules.sh` (needs a nightly toolchain with `miri`) |
 
-CI also compiles the workspace on Windows and macOS, and writes the test
+CI runs the workspace tests on Linux and Windows, and writes the Linux test
 results as TRX files with `ci/test-trx.py`.
 
 ## Bundled plugins

@@ -383,7 +383,7 @@ mod tests {
             .unwrap()
             .items
             .into_iter()
-            .map(|item| String::from_utf8(item.item).unwrap())
+            .map(|item| from_bytes(&item.item).to_string_lossy().into_owned())
             .collect();
         names.sort();
         names
@@ -407,7 +407,7 @@ mod tests {
             .unwrap()
             .items
             .into_iter()
-            .find(|item| item.item == name.as_bytes())
+            .find(|item| item.item == to_bytes(OsStr::new(name)))
             .unwrap()
             .stamp
     }
@@ -502,7 +502,8 @@ mod tests {
     #[test]
     fn stamps_of_the_same_size_at_two_times_differ() {
         let time = UNIX_EPOCH + std::time::Duration::from_secs(1_764_547_200);
-        let later = time + std::time::Duration::from_nanos(1);
+        // A millisecond is distinct even with Windows SystemTime's 100 ns precision.
+        let later = time + std::time::Duration::from_millis(1);
 
         assert_ne!(stamp(5, Some(time)), stamp(5, Some(later)));
     }

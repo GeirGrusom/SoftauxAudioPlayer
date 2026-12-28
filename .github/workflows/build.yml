@@ -3,9 +3,6 @@ name: Build
 # Builds the player for release and keeps each build as an artifact of the
 # run. It pushes nothing, tags nothing and publishes no release.
 #
-# There is no macOS build: nobody has hardware to run one on, so none is
-# paid for (the decision "Whether GitHub Actions builds for macOS"). CI
-# still checks that the workspace compiles for macOS.
 on:
   push:
     branches: [main]
@@ -141,14 +138,12 @@ jobs:
           echo "$reported"
           case "$reported" in *"($GITHUB_SHA)") ;; *) exit 1 ;; esac
       # The window is opened, a picture is taken of it, and it closes. The
-      # picture shows the notice that no audio output is available.
+      # picture shows the notice that no audio output is available. No user
+      # paths are given, so this also exercises the Windows directory resolver.
       - name: The player starts and opens its window
         shell: bash
         run: |
           timeout 120 target/release/softaux-player.exe --no-desktop \
-            --plugins "$RUNNER_TEMP/plugins" --cache "$RUNNER_TEMP/cache" \
-            --config "$RUNNER_TEMP/config" --playlists "$RUNNER_TEMP/playlists" \
-            --library "$RUNNER_TEMP/library.db" \
             --snapshot "$RUNNER_TEMP/window-windows-x86_64.png"
           test -s "$RUNNER_TEMP/window-windows-x86_64.png"
       - uses: actions/upload-artifact@v4

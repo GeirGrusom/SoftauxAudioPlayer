@@ -331,7 +331,7 @@ mod tests {
     use super::super::tests::{item, place, read, stamp, store};
     use super::super::{Change, Database, LAYOUT_VERSION, Opened, RootKey, Stored};
     use super::*;
-    use crate::source::Stamp;
+    use crate::source::{Stamp, local};
 
     const METHOD: u32 = 1;
     const FOLDER: &str = "/music/album";
@@ -429,7 +429,13 @@ mod tests {
             .to_measure(METHOD, &first, most)
             .unwrap()
             .into_iter()
-            .map(|piece| String::from_utf8(piece.item.item).unwrap())
+            .map(|piece| {
+                local::file(&piece.item)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect()
     }
 

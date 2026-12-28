@@ -764,10 +764,13 @@ mod tests {
     // nornheim: SOFT-26/AC5, SOFT-26/AC6
     #[test]
     fn m3u8_keeps_urls_and_unknown_comments_as_they_were_read() {
-        let text =
-            "#EXTM3U\n#PLAYLIST:Mix\nhttps://example.com/a.mp3\n#EXTGRP:Slow\n/music/b.flac\n";
+        let directory = TempDir::new().unwrap();
+        let text = "#EXTM3U\n#PLAYLIST:Mix\nhttps://example.com/a.mp3\n#EXTGRP:Slow\nb.flac\n";
 
-        assert_eq!(to_m3u8(&parse_m3u(text, music()), None), text);
+        assert_eq!(
+            to_m3u8(&parse_m3u(text, directory.path()), Some(directory.path())),
+            text
+        );
     }
 
     // nornheim: SOFT-26
@@ -917,9 +920,17 @@ mod tests {
     fn mix() -> Playlist {
         Playlist {
             items: vec![
-                entry("/music/a.flac", Some("A"), Some(100)),
+                Item::Entry(PlaylistEntry {
+                    target: Target::Track(TrackRef::file("/music/a.flac")),
+                    title: Some("A".into()),
+                    duration: Some(Duration::from_secs(100)),
+                }),
                 Item::Comment("#EXTGRP:Slow".into()),
-                entry("/music/b.flac", None, None),
+                Item::Entry(PlaylistEntry {
+                    target: Target::Track(TrackRef::file("/music/b.flac")),
+                    title: None,
+                    duration: None,
+                }),
             ],
         }
     }

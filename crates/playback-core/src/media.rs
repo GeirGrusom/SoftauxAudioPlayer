@@ -36,15 +36,28 @@ pub enum AppRequest {
 /// A file's location as a `file://` URL.
 pub fn file_url(path: &Path) -> String {
     #[cfg(unix)]
-    let bytes = {
+    let (prefix, bytes, allow_colon) = {
         use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
+        ("file://", path.as_os_str().as_bytes().to_vec(), false)
     };
     #[cfg(not(unix))]
-    let bytes = path.to_string_lossy().replace('\\', "/").into_bytes();
-    let mut url = String::from("file://");
+    let (prefix, bytes, allow_colon) = {
+        let path = path.to_string_lossy().replace('\\', "/");
+        let prefix = if path.starts_with("//") {
+            // A UNC path already has the two slashes that introduce the host.
+            "file:"
+        } else if path.starts_with('/') {
+            "file://"
+        } else {
+            // Drive and relative paths need an empty host and an absolute path.
+            "file:///"
+        };
+        (prefix, path.into_bytes(), true)
+    };
+    let mut url = String::from(prefix);
     for byte in bytes {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) || (allow_colon && byte == b':')
+        {
             url.push(char::from(byte));
         } else {
             url.push_str(&format!("%{byte:02X}"));
@@ -75,8 +88,40 @@ pub fn path_of_url(url: &str) -> Option<PathBuf> {
     }
     #[cfg(not(unix))]
     {
-        Some(String::from_utf8(bytes).ok()?.into())
+        let text = String::from_utf8(bytes).ok()?;
+        #[cfg(windows)]
+        {
+            Some(windows_path_of_url(&text))
+        }
+        #[cfg(not(windows))]
+        {
+            Some(text.into())
+        }
     }
+}
+
+#[cfg(windows)]
+fn windows_path_of_url(text: &str) -> PathBuf {
+    let path = text.replace('/', "\\");
+    if path.is_empty() {
+        return PathBuf::new();
+    }
+    let bytes = path.as_bytes();
+    let drive = |start: usize| {
+        bytes
+            .get(start)
+            .is_some_and(|byte| byte.is_ascii_alphabetic())
+            && bytes.get(start + 1) == Some(&b':')
+    };
+    // file:///D:/... has one slash before the drive, which is not part of the path.
+    if bytes.first() == Some(&b'\\') && drive(1) {
+        return PathBuf::from(&path[1..]);
+    }
+    // file://server/share names a UNC host, unlike a drive path.
+    if !path.starts_with('\\') && !drive(0) {
+        return PathBuf::from(format!("\\\\{path}"));
+    }
+    PathBuf::from(path)
 }
 
 /// What the desktop is told for a state.
@@ -235,13 +280,14 @@ impl MediaBridge {
 mod tests {
     use super::*;
     use crate::state::{Output, Queue, QueueEntry, TrackRef, Transport};
+    use crate::testing::fixture_path;
 
     /// Entry 3 of two entries is playing, 30 seconds into a five minute
     /// track.
     fn state() -> State {
         let entry = |id: u64, path: &str| QueueEntry {
             id: EntryId(id),
-            track: TrackRef::file(path),
+            track: TrackRef::file(fixture_path(path)),
             unplayable: None,
         };
         State {
@@ -272,6 +318,10 @@ mod tests {
     #[test]
     fn playing_state_is_shown_with_the_current_entry_as_the_track() {
         let now = now_playing(&state());
+        #[cfg(windows)]
+        let expected_url = "file:///D:/music/Blue%20in%20Green.flac";
+        #[cfg(not(windows))]
+        let expected_url = "file:///music/Blue%20in%20Green.flac";
 
         assert_eq!(
             now.track,
@@ -281,7 +331,7 @@ mod tests {
                 artists: Vec::new(),
                 album: None,
                 length: Some(Duration::from_secs(300)),
-                url: Some("file:///music/Blue%20in%20Green.flac".into()),
+                url: Some(expected_url.into()),
                 art_url: None,
             })
         );
@@ -397,12 +447,16 @@ mod tests {
     // nornheim: SOFT-23
     #[test]
     fn open_uri_of_a_file_becomes_adding_and_playing_that_file() {
-        let command = MediaCommand::OpenUri("file:///music/My%20Song.flac".into());
+        #[cfg(windows)]
+        let url = "file:///D:/music/My%20Song.flac";
+        #[cfg(not(windows))]
+        let url = "file:///music/My%20Song.flac";
+        let command = MediaCommand::OpenUri(url.into());
 
         assert_eq!(
             command_for(command, &state()),
             Some(Command::Add {
-                sources: vec![PathBuf::from("/music/My Song.flac")],
+                sources: vec![fixture_path("/music/My Song.flac")],
                 place: Place::End,
                 play: true,
             })
@@ -420,9 +474,33 @@ mod tests {
     // nornheim: SOFT-23
     #[test]
     fn file_url_reads_back_as_the_path_it_was_made_from() {
-        let path = Path::new("/music/Ærø & co/100% (live).flac");
+        let path = fixture_path("/music/Ærø & co/100% (live).flac");
 
-        assert_eq!(path_of_url(&file_url(path)).as_deref(), Some(path));
+        assert_eq!(
+            path_of_url(&file_url(&path)).as_deref(),
+            Some(path.as_path())
+        );
+    }
+
+    // nornheim: SOFT-23
+    #[cfg(windows)]
+    #[test]
+    fn unc_file_url_uses_the_server_as_its_host() {
+        let path = Path::new("\\\\server\\share\\Blue in Green.flac");
+
+        assert_eq!(file_url(path), "file://server/share/Blue%20in%20Green.flac");
+    }
+
+    // nornheim: SOFT-23
+    #[cfg(windows)]
+    #[test]
+    fn unc_file_url_reads_back_as_the_path_it_was_made_from() {
+        let path = PathBuf::from("\\\\server\\share\\Blue in Green.flac");
+
+        assert_eq!(
+            path_of_url(&file_url(&path)).as_deref(),
+            Some(path.as_path())
+        );
     }
 
     /// An integration that passes what it is told to a test.

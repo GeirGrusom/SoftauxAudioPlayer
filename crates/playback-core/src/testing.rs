@@ -344,6 +344,16 @@ pub fn rig_of(
     rig
 }
 
+/// A fixture path, with Unix-style root paths made drive-absolute on Windows.
+/// The fixed drive keeps expectations independent of the runner's current drive.
+pub fn fixture_path(path: &str) -> PathBuf {
+    #[cfg(windows)]
+    if path.starts_with('/') {
+        return PathBuf::from("D:\\").join(path.trim_start_matches('/'));
+    }
+    PathBuf::from(path)
+}
+
 pub fn track(number: u32) -> TrackRef {
     TrackRef::file(format!("/music/{number}.flac"))
 }
