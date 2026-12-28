@@ -69,10 +69,11 @@ fn write_credits() -> Result<(), String> {
         println!("cargo::rerun-if-changed={}", watched.display());
     }
 
-    // The graph as Cargo resolves it for the platform being built, from
-    // the lock file and what is already downloaded.
+    // The graph as Cargo resolves it for the platform being built. Metadata
+    // covers the whole workspace, so it can need a package the player build
+    // itself did not download. The lock file still fixes every version.
     let output = Command::new(variable("CARGO")?)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        .args(["metadata", "--format-version", "1", "--locked"])
         .args(["--filter-platform", &variable("TARGET")?])
         .current_dir(&here)
         .output()
