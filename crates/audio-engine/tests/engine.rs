@@ -355,6 +355,33 @@ impl Rig {
         played
     }
 
+    /// Lets the device take audio until `done` holds, without reaching
+    /// `before`. Audio is taken only with the usual block and fade margin
+    /// buffered. If another block would cross `before`, waits for rendering
+    /// instead of taking audio across it.
+    fn play_until_before(&mut self, done: impl Fn(&Rig) -> bool, before: u64) -> Vec<f32> {
+        let mut played = Vec::new();
+        let deadline = Instant::now() + WAIT;
+        let enough = (DEVICE_BLOCK + 2 * RAMP_FRAMES) as u64;
+        while !done(self) {
+            assert!(
+                Instant::now() < deadline,
+                "still waiting; events so far: {:?}",
+                self.events
+            );
+            if self.engine.buffered_frames() >= enough
+                && self.engine.frames_played() + (DEVICE_BLOCK as u64) < before
+            {
+                played.extend(self.device_takes_a_block());
+            } else {
+                self.poll();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert!(self.engine.frames_played() < before);
+        played
+    }
+
     fn play_to_the_end(&mut self) -> Vec<f32> {
         self.play_until(|rig| rig.events.contains(&EngineEvent::EndOfAudio))
     }
@@ -505,7 +532,7 @@ fn one_track_is_reported_as_started_and_then_as_the_end_of_audio() {
     );
 }
 
-// nornheim: SOFT-16/AC7, SOFT-16/AC13
+// nornheim: SOFT-157, SOFT-16/AC7, SOFT-16/AC13
 #[test]
 fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_one() {
     let mut rig = rig();
@@ -516,23 +543,27 @@ fn next_track_reaches_the_device_directly_after_the_last_frame_of_the_current_on
     rig.engine.play(first_track);
     // Let rendering reach the end before it is told what follows, while the
     // device is still short of the join.
-    let mut played = rig.play_until(|rig| {
-        rig.engine
-            .render_status()
-            .is_some_and(|status| status.frames_rendered() >= 15_000)
-    });
-    assert!(rig.engine.frames_played() < 15_000);
+    let mut played = rig.play_until_before(
+        |rig| {
+            rig.engine
+                .render_status()
+                .is_some_and(|status| status.frames_rendered() >= 15_000)
+        },
+        15_000,
+    );
     rig.engine.set_next(Some(second_track));
     // Have the continuation rendered before the device crosses the join, so
     // the end and the start are both waiting to be reported.
-    played.extend(rig.play_until(|rig| {
-        rig.engine.frames_played() >= 14_000
-            && rig
-                .engine
-                .render_status()
-                .is_some_and(|status| status.frames_rendered() > 15_000)
-    }));
-    assert!(rig.engine.frames_played() < 15_000);
+    played.extend(rig.play_until_before(
+        |rig| {
+            rig.engine.frames_played() >= 14_000
+                && rig
+                    .engine
+                    .render_status()
+                    .is_some_and(|status| status.frames_rendered() > 15_000)
+        },
+        15_000,
+    ));
     played.extend(rig.play_to_the_end());
 
     let expected = [as_f32(&first), as_f32(&second)].concat();
