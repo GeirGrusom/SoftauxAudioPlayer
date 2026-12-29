@@ -2,10 +2,10 @@
 //! whether or not visualizers run, are switched, or misbehave.
 //!
 //! The engine plays a file to an output that takes audio at a device's
-//! pace. What it delivers is read from the analysis tap, which is a copy of
-//! every frame handed to the device. One run has no visualizer. The other
-//! has the visualization thread drawing from the tap while the visualizer
-//! is switched through every way of misbehaving the fixture has.
+//! pace. What it delivers is recorded at the device. One run has no
+//! visualizer. The other has the visualization thread drawing from the
+//! analysis tap while the visualizer is switched through every way of
+//! misbehaving the fixture has.
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use softaux_audio_engine::engine::{Engine, EngineConfig, EngineEvent};
 use softaux_audio_engine::output::DEFAULT_BUFFER;
 use softaux_audio_engine::output_device::IDLE_CLOSE;
 use softaux_audio_engine::render::DEFAULT_BLOCK_FRAMES;
-use softaux_platform::audio_device::{DeviceChoice, null_host};
+use softaux_platform::audio_device::{DeviceChoice, Recording, recording_host};
 use softaux_player::plugins::{self, PluginPaths};
 use softaux_plugin_host::bindings::types::ParamValue;
 use softaux_plugin_host::engine as wasm_engine;
@@ -48,9 +48,9 @@ const MODES: [Mode; 7] = [
     Mode::LateShader,
 ];
 
-fn spec(runtime: &PluginRuntime, mode: Mode) -> VisualizerSpec {
+fn spec(component: &Component, mode: Mode) -> VisualizerSpec {
     VisualizerSpec {
-        component: Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap(),
+        component: component.clone(),
         config: InstanceConfig {
             kind: PluginKind::Visualizer,
             plugin: None,
@@ -79,7 +79,7 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
         Fixture::PcmDecoder.package(),
     )
     .unwrap();
-    // A signal that never repeats within the file and is never silent.
+    // A signal with no silent frames.
     let header = sxpcm::Header {
         sample_rate: 48_000,
         channels: 2,
@@ -101,6 +101,8 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
         PluginRuntime::with_visualizer_imports(wasm_engine::new().unwrap(), &gpu::add_to_linker)
             .unwrap(),
     );
+    let visualizer_component =
+        Component::new(runtime.engine(), Fixture::Visualizer.component()).unwrap();
     let paths = PluginPaths {
         bundled: None,
         installed: plugin_directory,
@@ -108,8 +110,9 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
     };
     let workers = plugins::compile_workers(&runtime, &paths);
     let decoders = Arc::new(RwLock::new(plugins::scan(&paths, &workers).decoders));
+    let recording = Recording::default();
     let mut engine = Engine::start(EngineConfig {
-        host: null_host(),
+        host: recording_host(recording.clone()),
         device: DeviceChoice::Default,
         idle_close: IDLE_CLOSE,
         runtime: Arc::clone(&runtime),
@@ -150,12 +153,10 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
         start_frame: 0,
     });
 
-    let mut heard = Vec::new();
-    let mut read_to = tap.frames_written();
     let mut ended = None;
     let started = Instant::now();
     let mut next_mode = 0;
-    // What the tap holds is read a little at a time, well within its length.
+    // The device takes audio at its own pace while the visualizers change.
     while ended.is_none_or(|ended: Instant| ended.elapsed() < Duration::from_millis(600)) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
@@ -168,7 +169,10 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
             // Another visualizer every third of a second.
             if started.elapsed() >= Duration::from_millis(330) * next_mode as u32 {
                 let mode = MODES[next_mode % MODES.len()];
-                host.send(Command::Select(Some(Box::new(spec(&runtime, mode)))));
+                host.send(Command::Select(Some(Box::new(spec(
+                    &visualizer_component,
+                    mode,
+                )))));
                 next_mode += 1;
             }
             // The user interface's part: frames are taken and their
@@ -177,23 +181,23 @@ fn delivered(with_visualizers: bool) -> Vec<f32> {
                 let _ = channels.returns.send(frame.texture);
             }
         }
-        let written = tap.frames_written();
-        if written > read_to {
-            let slice = tap
-                .read_ending_at(written, (written - read_to) as usize)
-                .expect("the tap still holds what was written since the last look");
-            heard.extend(slice.samples);
-            read_to = written;
-        }
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let first = heard.iter().position(|sample| *sample != 0.0).unwrap_or(0);
-    let last = heard.iter().rposition(|sample| *sample != 0.0).unwrap_or(0);
-    heard[first..=last].to_vec()
+    let heard = recording.from(0);
+    let frames = heard.as_chunks::<2>().0;
+    let first = frames
+        .iter()
+        .position(|frame| frame.iter().any(|sample| *sample != 0.0))
+        .unwrap_or(0);
+    let last = frames
+        .iter()
+        .rposition(|frame| frame.iter().any(|sample| *sample != 0.0))
+        .unwrap_or(0);
+    heard[first * 2..(last + 1) * 2].to_vec()
 }
 
-// nornheim: SOFT-28/AC11, SOFT-29/AC10
+// nornheim: SOFT-155, SOFT-28/AC11, SOFT-29/AC10
 #[test]
 fn audio_delivered_is_the_same_with_visualizers_switched_and_misbehaving_as_with_none() {
     let reference = delivered(false);

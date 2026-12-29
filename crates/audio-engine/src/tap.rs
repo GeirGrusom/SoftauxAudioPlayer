@@ -32,8 +32,10 @@ struct Shared {
     /// Samples, as the bits of `f32`s: the channels of each frame next to
     /// each other, frame `n` at index `n % capacity`.
     samples: Vec<AtomicU32>,
-    /// Frames written since the tap was made.
+    /// Frames whose writing has completed since the tap was made.
     written: AtomicU64,
+    /// Frames whose writing has started, including one still in progress.
+    started: AtomicU64,
     /// When the frame at `anchor_frame` is heard, in nanoseconds since
     /// `epoch`, with a counter that is odd while the pair is being changed.
     anchor_sequence: AtomicU64,
@@ -66,6 +68,7 @@ pub fn tap(sample_rate: u32, channels: u16, length: Duration) -> (TapWriter, Tap
             .map(|_| AtomicU32::new(0))
             .collect(),
         written: AtomicU64::new(0),
+        started: AtomicU64::new(0),
         anchor_sequence: AtomicU64::new(0),
         anchor_frame: AtomicU64::new(0),
         anchor_nanos: AtomicU64::new(0),
@@ -94,11 +97,16 @@ impl TapWriter {
         shared.anchor_sequence.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Writes one sample. Samples are written frame by frame, the channels of
-    /// a frame one after the other; [`TapWriter::end_frame`] follows each
-    /// frame.
+    /// Writes one sample. Samples are written frame by frame, starting with
+    /// channel 0 and taking the channels one after the other;
+    /// [`TapWriter::end_frame`] follows each frame.
     pub fn sample(&mut self, channel: usize, value: f32) {
         let shared = &self.shared;
+        if channel == 0 {
+            // A reader must see that this slot is being overwritten before it
+            // can see the first new sample, not only when the frame completes.
+            shared.started.store(self.written + 1, Ordering::Release);
+        }
         let index = (self.written % shared.capacity as u64) as usize * shared.channels + channel;
         shared.samples[index].store(value.to_bits(), Ordering::Relaxed);
     }
@@ -149,6 +157,11 @@ impl TapReader {
         self.shared.written.load(Ordering::Acquire)
     }
 
+    /// Frames whose writing has started, including one still in progress.
+    fn frames_started(&self) -> u64 {
+        self.shared.started.load(Ordering::Acquire)
+    }
+
     /// The mark as the writer last set it: a frame and when it is heard.
     fn anchor(&self) -> (u64, u64) {
         let shared = &self.shared;
@@ -187,10 +200,12 @@ impl TapReader {
         }
         for _ in 0..READ_ATTEMPTS {
             let written = self.frames_written();
+            let started = self.frames_started();
             let end = end.min(written);
             let first_frame = end.checked_sub(frames as u64)?;
-            // Frames this old have been overwritten.
-            if written - first_frame > shared.capacity as u64 {
+            // Frames this old have been overwritten, including a frame whose
+            // overwrite has started but not completed.
+            if started - first_frame > shared.capacity as u64 {
                 return None;
             }
 
@@ -204,9 +219,9 @@ impl TapReader {
                 }
             }
 
-            // The copy is good if the writer has not come round to the first
-            // frame copied.
-            if self.frames_written() - first_frame <= shared.capacity as u64 {
+            // The copy is good if the writer has not started coming round to
+            // the first frame copied.
+            if self.frames_started() - first_frame <= shared.capacity as u64 {
                 return Some(TapSlice {
                     first_frame,
                     samples,
@@ -383,6 +398,18 @@ mod tests {
         writer.write(&counting(0, 14_400));
 
         assert_eq!(writer.frames_written(), 14_400);
+    }
+
+    // nornheim: SOFT-155, SOFT-18/AC4
+    #[test]
+    fn frame_whose_overwrite_has_started_is_not_returned_as_readable() {
+        let (mut writer, reader) = mono();
+        writer.write(&counting(0, 4_800));
+
+        // Slot zero is being overwritten, but the frame is not complete yet.
+        writer.sample(0, 99.0);
+
+        assert!(reader.read_ending_at(4_800, 4_800).is_none());
     }
 
     // nornheim: SOFT-18
