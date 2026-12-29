@@ -476,3 +476,53 @@ fn thread_hands_over_frames_at_the_pace_it_is_given() {
         "ten frames took {taken:?}"
     );
 }
+
+// nornheim: SOFT-156, SOFT-37/AC6
+#[test]
+fn frames_continue_while_surface_changes_keep_arriving() {
+    let (device, queue) = device();
+    let runtime = runtime();
+    let (host, channels) = VisualizationHost::start(Arc::clone(&runtime), device, queue);
+    host.send(Command::Surface(Some(SURFACE)));
+    host.send(Command::Select(Some(Box::new(spec(
+        &runtime,
+        Mode::Good,
+        1.0,
+    )))));
+    let first = channels
+        .frames
+        .recv_timeout(Duration::from_secs(30))
+        .unwrap();
+    channels.returns.send(first.texture).unwrap();
+
+    let surface = |number: u32| {
+        Command::Surface(Some(SurfaceSize {
+            width: SURFACE.width + 16 * (number % 2),
+            height: SURFACE.height,
+            scale: 1.0,
+        }))
+    };
+    for number in 0..1_000 {
+        host.send(surface(number));
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sending = host.sender().unwrap();
+    let producer_stop = Arc::clone(&stop);
+    let producer = std::thread::spawn(move || {
+        let mut number = 1_000;
+        while !producer_stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if sending.send(surface(number)).is_err() {
+                return;
+            }
+            number += 1;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+
+    let frame = channels.frames.recv_timeout(Duration::from_secs(2));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    producer.join().unwrap();
+
+    let frame = frame.expect("no frame while surface changes kept arriving");
+    channels.returns.send(frame.texture).unwrap();
+}

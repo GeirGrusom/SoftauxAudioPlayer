@@ -64,6 +64,25 @@ pub struct Channels {
     pub events: Receiver<Event>,
 }
 
+/// Applies one command to the scheduler. The thread coalesces surface
+/// changes before calling this.
+fn apply_command(scheduler: &mut Scheduler, command: Command) {
+    match command {
+        Command::Select(spec) => scheduler.select(spec.map(|spec| *spec)),
+        Command::SetParam(param, value) => scheduler.set_param(param, value),
+        Command::TrackChanged(track) => scheduler.track_changed(&track),
+        Command::Surface(surface) => scheduler.set_surface(surface),
+        Command::Visible(visible) => scheduler.set_visible(visible),
+        Command::Audio(audio) => scheduler.set_audio(audio),
+        Command::Playback { playing, position } => {
+            scheduler.set_playback(playing, position);
+        }
+        Command::Pace { refresh_hz, cap_hz } => {
+            scheduler.set_pace(refresh_hz, cap_hz);
+        }
+    }
+}
+
 impl VisualizationHost {
     /// Starts the visualization thread, drawing on the application's
     /// device.
@@ -95,24 +114,27 @@ impl VisualizationHost {
                     if stop.load(Ordering::SeqCst) {
                         return;
                     }
-                    // Everything asked for is taken in before the next
-                    // frame is drawn.
+                    // Take in what is asked before the next frame, but
+                    // coalesce surface changes and do not let a full inbox
+                    // postpone a frame that is due.
+                    let mut deferred_surface = None;
                     while let Some(command) = next {
                         match command {
-                            Command::Select(spec) => scheduler.select(spec.map(|spec| *spec)),
-                            Command::SetParam(param, value) => scheduler.set_param(param, value),
-                            Command::TrackChanged(track) => scheduler.track_changed(&track),
-                            Command::Surface(surface) => scheduler.set_surface(surface),
-                            Command::Visible(visible) => scheduler.set_visible(visible),
-                            Command::Audio(audio) => scheduler.set_audio(audio),
-                            Command::Playback { playing, position } => {
-                                scheduler.set_playback(playing, position);
-                            }
-                            Command::Pace { refresh_hz, cap_hz } => {
-                                scheduler.set_pace(refresh_hz, cap_hz);
+                            Command::Surface(surface) => deferred_surface = Some(surface),
+                            command => {
+                                if let Some(surface) = deferred_surface.take() {
+                                    scheduler.set_surface(surface);
+                                }
+                                apply_command(&mut scheduler, command);
                             }
                         }
+                        if scheduler.next_due().is_none_or(|due| due <= Instant::now()) {
+                            break;
+                        }
                         next = inbox.try_recv().ok();
+                    }
+                    if let Some(surface) = deferred_surface {
+                        scheduler.set_surface(surface);
                     }
                     scheduler.tick(Instant::now());
                 }
