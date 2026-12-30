@@ -159,6 +159,14 @@ impl VisualizationHost {
         self.commands.clone()
     }
 
+    /// Whether the visualization thread is still running. This is false if
+    /// it could not be spawned or has ended, including by panicking.
+    pub fn is_running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+    }
+
     pub fn send(&self, command: Command) {
         if let Some(commands) = &self.commands {
             let _ = commands.send(command);
