@@ -388,6 +388,45 @@ impl Player {
         }
     }
 
+    /// Waits until the selected visualizer has handed over a frame, so the
+    /// next run starts with it active rather than still loading.
+    pub fn wait_for_visualizer(&mut self) {
+        let drawn = self.frames_drawn;
+        let started = Instant::now();
+        loop {
+            self.pump();
+            assert!(
+                self.started
+                    .visualization
+                    .as_ref()
+                    .is_some_and(|visualization| visualization.host.is_running()),
+                "the visualization host is not running; notices {:?}",
+                self.notices
+            );
+            assert!(
+                !self
+                    .notices
+                    .iter()
+                    .any(|notice| matches!(notice, Notice::VisualizerStopped { .. })),
+                "the visualizer stopped before the run; notices {:?}",
+                self.notices
+            );
+            if self.frames_drawn > drawn {
+                return;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "waited a minute for the visualizer to draw; host running: {}, notices {:?}",
+                self.started
+                    .visualization
+                    .as_ref()
+                    .is_some_and(|visualization| visualization.host.is_running()),
+                self.notices
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Gives the visualization area another size, as a resized window does.
     pub fn resize(&mut self) {
         self.resizes += 1;
@@ -404,7 +443,8 @@ impl Player {
     }
 
     /// Writes a folder of small files with tags, and has the Library walk
-    /// it and read the tags of every file in it.
+    /// it and read the tags of every file in it. The window's part is done
+    /// between files, so frames and resizes continue during the scan.
     pub fn scan_a_folder(&mut self, files: u64) {
         let folder = self.directory.path().join("library");
         std::fs::create_dir_all(&folder).unwrap();
@@ -422,6 +462,10 @@ impl Player {
                 TrackRef::file(&path),
                 Priority::Background,
             );
+            self.pump();
+            if self.resized.elapsed() >= Duration::from_millis(200) {
+                self.resize();
+            }
         }
         self.tickets += 1;
         self.started.library.expand(self.tickets, vec![folder]);

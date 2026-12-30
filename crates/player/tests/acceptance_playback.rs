@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use softaux_playback_core::core::PluginCommand;
-use softaux_playback_core::state::ParamValue;
+use softaux_playback_core::state::{Notice, ParamValue, Visualizer};
+use softaux_plugin_host::compile::LoadCounts;
+use softaux_plugin_host::diagnostics::Snapshot;
 use softaux_test_fixtures::Fixture;
 use softaux_test_fixtures::model::gain;
 
@@ -24,7 +26,14 @@ struct BusyRun {
     frames_drawn: u64,
     tags_read: u64,
     resizes: u32,
+    frames_during_scan: u64,
+    resizes_during_scan: u32,
     software_gpu: bool,
+    visualizer: Visualizer,
+    visualization_running: bool,
+    notices: Vec<Notice>,
+    diagnostics: Option<Snapshot>,
+    code_loads: LoadCounts,
 }
 
 const TAGGED_FILES: u64 = 3000;
@@ -46,18 +55,41 @@ fn busy_run() -> &'static BusyRun {
         }
         player.add_effect(Fixture::Gain, &[("gain", ParamValue::Number(0.5))]);
         player.show_visualizer();
+        player.wait_for_visualizer();
+        let frames_before = player.frames_drawn;
+        let resizes_before = player.resizes;
 
         player.play(queue);
+        let frames_before_scan = player.frames_drawn;
+        let resizes_before_scan = player.resizes;
         player.scan_a_folder(TAGGED_FILES);
+        let frames_during_scan = player.frames_drawn - frames_before_scan;
+        let resizes_during_scan = player.resizes - resizes_before_scan;
         player.play_to_the_end();
 
+        let diagnostics = player
+            .started
+            .runtime
+            .diagnostics_of(Fixture::Visualizer.id())
+            .map(|diagnostics| diagnostics.snapshot());
         BusyRun {
             heard: player.heard(),
             reference: trimmed(&through_gain(&input, 0.5)).to_vec(),
-            frames_drawn: player.frames_drawn,
+            frames_drawn: player.frames_drawn - frames_before,
             tags_read: player.tags_read,
-            resizes: player.resizes,
+            resizes: player.resizes - resizes_before,
+            frames_during_scan,
+            resizes_during_scan,
             software_gpu: player.software_gpu,
+            visualizer: player.state.visualizer.clone(),
+            visualization_running: player
+                .started
+                .visualization
+                .as_ref()
+                .is_some_and(|visualization| visualization.host.is_running()),
+            notices: player.notices.clone(),
+            diagnostics,
+            code_loads: player.started.code.counts(),
         }
     })
 }
@@ -74,6 +106,20 @@ fn queue_through_a_chain_reaches_the_device_frame_for_frame_while_the_player_is_
 #[test]
 fn every_tag_asked_for_during_the_busy_run_was_read() {
     assert_eq!(busy_run().tags_read, TAGGED_FILES);
+}
+
+// nornheim: SOFT-37/AC6
+#[test]
+fn visualizer_draws_and_the_area_is_resized_while_the_folder_is_scanned() {
+    let run = busy_run();
+
+    assert!(
+        run.frames_during_scan > 0 && run.resizes_during_scan > 0,
+        "during the scan: {} frames and {} resizes; notices: {:?}",
+        run.frames_during_scan,
+        run.resizes_during_scan,
+        run.notices
+    );
 }
 
 /// Frames a second the visualizer is to keep up through the busy run, with
@@ -94,12 +140,20 @@ fn visualizer_kept_drawing_through_the_busy_run() {
     } else {
         FRAME_RATE_ON_A_GPU
     };
-    eprintln!("measured: {rate:.1} frames a second");
+    eprintln!(
+        "measured: {rate:.1} frames a second (software GPU: {}, wanted over {wanted:.1})",
+        run.software_gpu
+    );
     assert!(
         rate > wanted,
-        "{} frames in {seconds} s, with {} resizes",
+        "{} frames in {seconds} s, with {} resizes; visualizer: {:?}; host running: {}; notices: {:?}; diagnostics: {:?}; code loads: {:?}",
         run.frames_drawn,
-        run.resizes
+        run.resizes,
+        run.visualizer,
+        run.visualization_running,
+        run.notices,
+        run.diagnostics,
+        run.code_loads
     );
 }
 
