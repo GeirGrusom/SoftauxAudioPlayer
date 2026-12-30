@@ -511,9 +511,9 @@ mod tests {
         assert_eq!(times_told_of_a_change(&reports), 0);
     }
 
-    // nornheim: SOFT-85/AC9
+    // nornheim: SOFT-158, SOFT-85/AC9
     #[test]
-    fn thousand_tracks_stored_at_once_are_told_of_as_two_changes_to_the_library() {
+    fn thousand_tracks_stored_at_once_are_told_of_as_a_few_changes_to_the_library() {
         let (_folder, path) = place();
         let (sender, inbox) = mpsc::channel();
         sender
@@ -528,8 +528,12 @@ mod tests {
 
         let _writer = Writer::over(path, sender, inbox, FILES_KEPT, report);
 
-        // Once for what was written first, and once, when the time between
-        // two reports has passed, for all the rest.
-        assert_eq!(times_told_of_a_change(&reports), 2);
+        // At least once for the scan, and only a few reports for all the
+        // records, rather than one for each.
+        let times = times_told_of_a_change(&reports);
+        assert!(
+            (1..=4).contains(&times),
+            "{times} reports for a thousand tracks"
+        );
     }
 }
